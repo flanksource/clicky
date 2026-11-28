@@ -14,9 +14,9 @@ import (
 // FormatWithContext formats data with an optional caller context that is
 // forwarded to registered format callbacks.
 func (f *FormatManager) FormatWithContext(ctx any, options FormatOptions, data ...any) (string, error) {
-	defer rpchttp.Track(callerContext(ctx), "format")()
+	defer rpchttp.Track(CallerContext(ctx), "format")()
 	if ctx != nil || options.Context == nil {
-		options.Context = callerContext(ctx)
+		options.Context = CallerContext(ctx)
 	}
 	options.NoColor = options.NoColor || f.noColor
 	before := collapseFormatInput(data...)
@@ -36,7 +36,7 @@ func (f *FormatManager) FormatWithContext(ctx any, options FormatOptions, data .
 // to registered format callbacks.
 func (f *FormatManager) FormatWithSchemaContext(ctx any, prettyData *api.PrettyData, options FormatOptions) (string, error) {
 	if ctx != nil || options.Context == nil {
-		options.Context = callerContext(ctx)
+		options.Context = CallerContext(ctx)
 	}
 	options.NoColor = options.NoColor || f.noColor
 	before := any(prettyData)
@@ -108,7 +108,10 @@ func IsBinaryFormat(format string) bool {
 	return declared && isBinaryContentType(contentType)
 }
 
-func callerContext(value any) context.Context {
+// CallerContext is the context a caller handed to a WithContext helper: the
+// context itself, the context of a value that has one (an *http.Request, a
+// *cobra.Command), or the background context.
+func CallerContext(value any) context.Context {
 	if ctx, ok := value.(context.Context); ok {
 		return ctx
 	}

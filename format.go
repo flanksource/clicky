@@ -83,7 +83,7 @@ func Tracef(format string, args ...any) {
 }
 
 func Format(o any, opts ...FormatOptions) (string, error) {
-	options := formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts...)...)
+	options := mergeOptions(nil, opts...)
 	if writer, ok := o.(FormatWriter); ok {
 		var output bytes.Buffer
 		if err := writer.WriteFormat(&output, options); err != nil {
@@ -153,7 +153,7 @@ func MustPrint(o any, opts ...FormatOptions) {
 
 	// Terminate the output. Without this the shell prompt lands on the last
 	// rendered line, and line-oriented consumers of a redirect drop it.
-	options := formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts...)...)
+	options := mergeOptions(nil, opts...)
 	if result != "" && !strings.HasSuffix(result, "\n") && !formatters.IsBinaryFormat(options.ResolveFormat()) {
 		result += "\n"
 	}
@@ -166,7 +166,7 @@ func MustPrint(o any, opts ...FormatOptions) {
 // --no-color nor NO_COLOR/COLOR/TERM turn it off, whatever stdout is.
 func MustPrintStderr(o any, opts ...FormatOptions) {
 	_ = task.Wait()
-	options := formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts...)...)
+	options := mergeOptions(nil, opts...)
 	options.NoColor = options.NoColor || formatters.IsNoColor() || !term.IsTerminal(int(os.Stderr.Fd()))
 	result, err := Formatter.FormatWithOptions(options, cliFormatData(o, options))
 	if err != nil {
