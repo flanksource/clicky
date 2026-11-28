@@ -28,13 +28,13 @@ func ClearFormatCallbacks() {
 // FormatWithContext formats using the shared clicky formatter while forwarding
 // ctx to registered format callbacks.
 func FormatWithContext(ctx any, o any, opts ...FormatOptions) (string, error) {
-	return Formatter.FormatWithContext(ctx, formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts...)...), o)
+	return Formatter.FormatWithContext(ctx, mergeOptions(ctx, opts...), o)
 }
 
 // MustFormatWithContext formats using the shared clicky formatter and panics on
 // error.
 func MustFormatWithContext(ctx any, o any, opts ...FormatOptions) string {
-	result, err := Formatter.FormatWithContext(ctx, formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts...)...), o)
+	result, err := Formatter.FormatWithContext(ctx, mergeOptions(ctx, opts...), o)
 	if err != nil {
 		panic(err)
 	}
@@ -57,6 +57,6 @@ func MustPrintWithContext(ctx any, o any, opts ...FormatOptions) {
 // output to file, and forwards ctx to registered format callbacks.
 func FormatToFileWithContext(ctx any, o any, opts FormatOptions, file string) error {
 	opts.Output = file
-	_opts := formatters.MergeOptions(append([]FormatOptions{defaultOpts}, opts)...)
+	_opts := mergeOptions(ctx, opts)
 	return Formatter.FormatToFileWithContext(ctx, _opts, o)
 }

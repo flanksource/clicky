@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/entity"
 	"github.com/flanksource/commons/logger"
 	"github.com/spf13/cobra"
@@ -94,9 +95,13 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
 		execCmd.Flags().AddFlag(flag)
 	})
-	if ctx != nil {
-		execCmd.SetContext(ctx)
+	// The child-less copy skips the root's pre-run hook, which is where a CLI run
+	// applies clicky's format flags to the process, so the request's format
+	// travels to the command in its context instead.
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	execCmd.SetContext(clicky.ContextWithFormatFlags(ctx, lookupAnyFlag(cmd, "format")))
 
 	return captureGlobal(execCmd, opts.Args)
 }
