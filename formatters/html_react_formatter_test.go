@@ -183,7 +183,7 @@ func TestHTMLReactConvertTable(t *testing.T) {
 			api.Text{Content: "Status"},
 		},
 		Columns: []api.PrettyField{
-			{Name: "Name", Label: "Name"},
+			{Name: "Name", Label: "Name", MaxWidthChars: 12},
 			{Name: "Status", Label: "Status", Kind: "status", Type: api.ColumnTypeKeyValue, FilterKey: "filter.status", SortKey: "status", MinWidth: 360, MaxWidth: 720, Grow: true},
 		},
 		Rows: []api.TableRow{
@@ -223,6 +223,19 @@ func TestHTMLReactConvertTable(t *testing.T) {
 	}
 	if node.Columns[1].MinWidth != 360 || node.Columns[1].MaxWidth != 720 || !node.Columns[1].Grow {
 		t.Fatalf("expected pixel widths and grow to survive clicky conversion, got %#v", node.Columns[1])
+	}
+	if node.Columns[0].MaxWidthChars != 12 || node.Columns[0].MaxWidth != 0 {
+		t.Fatalf("expected a character max width beside an unset pixel one to survive clicky conversion, got %#v", node.Columns[0])
+	}
+	if node.Columns[1].MaxWidthChars != 0 {
+		t.Fatalf("expected no character max width on a pixel-only column, got %#v", node.Columns[1])
+	}
+	encoded, err := json.Marshal(node.Columns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"maxWidthChars":12`) {
+		t.Fatalf("expected the clicky column JSON to carry maxWidthChars, got %s", encoded)
 	}
 	if len(node.Rows) != 2 {
 		t.Fatalf("expected 2 rows, got %d", len(node.Rows))
