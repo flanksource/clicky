@@ -55,6 +55,7 @@ type PrettyField struct {
 	SortKey       string            `json:"sortKey,omitempty" yaml:"sortKey,omitempty"`
 	MinWidth      int               `json:"minWidth,omitempty" yaml:"minWidth,omitempty"`
 	MaxWidth      int               `json:"maxWidth,omitempty" yaml:"maxWidth,omitempty"`
+	MaxWidthChars int               `json:"maxWidthChars,omitempty" yaml:"maxWidthChars,omitempty"`
 	Grow          bool              `json:"grow,omitempty" yaml:"grow,omitempty"`
 	DefaultHidden bool              `json:"defaultHidden,omitempty" yaml:"defaultHidden,omitempty"`
 	Label         string            `json:"label,omitempty" yaml:"label,omitempty"`

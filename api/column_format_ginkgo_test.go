@@ -24,12 +24,19 @@ var _ = Describe("Column formatting", func() {
 		Entry("binary byte rate", 1536, ColumnUnitBinaryBytesPerSecond, "1.5 KB/s"),
 		Entry("milliseconds", 1500, ColumnUnitMilliseconds, "1.5 s"),
 		Entry("seconds", 90, ColumnUnitSeconds, "1.5 min"),
+		// Jaeger stores span durations in microseconds and OTLP in nanoseconds,
+		// so a column must be able to say so rather than be read as ms.
+		Entry("microseconds", 1_280_840, ColumnUnitMicroseconds, "1.3 s"),
+		Entry("microseconds below a millisecond", 250, ColumnUnitMicroseconds, "250 µs"),
+		Entry("nanoseconds", 1_500_000_000, ColumnUnitNanoseconds, "1.5 s"),
+		Entry("nanoseconds below a millisecond", 250_000, ColumnUnitNanoseconds, "250 µs"),
+		Entry("nanoseconds below a microsecond", 800, ColumnUnitNanoseconds, "800 ns"),
 	)
 
 	It("publishes the canonical profile format and unit values", func() {
 		Expect(ColumnFormatValues()).To(Equal([]string{"date", "float", "integer", "duration", "bytes", "currency"}))
 		Expect(ColumnUnitValues()).To(Equal([]string{
-			"none", "short", "percent", "percentunit", "bytes", "decbytes", "Bps", "binBps", "ms", "s",
+			"none", "short", "percent", "percentunit", "bytes", "decbytes", "Bps", "binBps", "ns", "us", "ms", "s",
 		}))
 	})
 

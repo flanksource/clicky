@@ -43,6 +43,8 @@ const (
 	ColumnUnitDecimalBytes         = "decbytes"
 	ColumnUnitBytesPerSecond       = "Bps"
 	ColumnUnitBinaryBytesPerSecond = "binBps"
+	ColumnUnitNanoseconds          = "ns"
+	ColumnUnitMicroseconds         = "us"
 	ColumnUnitMilliseconds         = "ms"
 	ColumnUnitSeconds              = "s"
 )

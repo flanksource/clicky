@@ -111,7 +111,10 @@ func (b *ColumnBuilder) FormatOption(key, value string) *ColumnBuilder {
 	return b
 }
 
-// MaxWidth sets the maximum display width in characters.
+// MaxWidth sets the maximum display width in characters. It truncates the cell
+// text everywhere and, in the browser, also bounds the table column itself
+// (PrettyField.MaxWidthChars). When MaxWidthPixels is set too, the narrower
+// bound wins.
 func (b *ColumnBuilder) MaxWidth(width int) *ColumnBuilder {
 	b.col.MaxWidth = width
 	return b
@@ -196,6 +199,9 @@ func NewEmptyTable(columns []ColumnDef) TextTable {
 		table.Headers = append(table.Headers, Text{Content: col.DisplayLabel(), Style: col.HeaderStyle})
 		table.FieldNames = append(table.FieldNames, col.Name)
 
+		// The cell style keeps truncating the text for renderers with no table
+		// column to bound (terminal, markdown, tui); the browser also gets
+		// MaxWidthChars so the column itself stops at the same width.
 		style := col.Style
 		if col.MaxWidth > 0 {
 			style = fmt.Sprintf("%s max-w-[%dch] truncate", style, col.MaxWidth)
@@ -214,6 +220,7 @@ func NewEmptyTable(columns []ColumnDef) TextTable {
 			SortKey:       col.SortKey,
 			MinWidth:      col.MinWidthPixels,
 			MaxWidth:      col.MaxWidthPixels,
+			MaxWidthChars: col.MaxWidth,
 			Grow:          col.Grow,
 			FormatOptions: col.FormatOptions,
 			DefaultHidden: col.DefaultHidden,
