@@ -204,6 +204,19 @@ var _ = Describe("Column", func() {
 	})
 
 	Describe("NewTableFrom", func() {
+		DescribeTable("carries the character max width to the table column beside the pixel one, and keeps the cell truncation style",
+			func(column ColumnDef, wantChars int, wantPixels int, wantStyle string) {
+				table := NewEmptyTable([]ColumnDef{column})
+
+				Expect(table.Columns[0].MaxWidthChars).To(Equal(wantChars))
+				Expect(table.Columns[0].MaxWidth).To(Equal(wantPixels))
+				Expect(table.Columns[0].Style).To(Equal(wantStyle))
+			},
+			Entry("characters only", Column("service").MaxWidth(12).Build(), 12, 0, " max-w-[12ch] truncate"),
+			Entry("characters and pixels", Column("service").MaxWidth(12).MaxWidthPixels(720).Build(), 12, 720, " max-w-[12ch] truncate"),
+			Entry("pixels only", Column("service").MaxWidthPixels(720).Build(), 0, 720, ""),
+		)
+
 		DescribeTable("keeps a DefaultHidden column in the schema, flagged, while a Hidden one is dropped",
 			func(rows []defaultHiddenRow) {
 				table := NewTableFrom(rows)

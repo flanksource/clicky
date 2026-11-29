@@ -44,6 +44,8 @@ func ColumnUnitValues() []string {
 		ColumnUnitDecimalBytes,
 		ColumnUnitBytesPerSecond,
 		ColumnUnitBinaryBytesPerSecond,
+		ColumnUnitNanoseconds,
+		ColumnUnitMicroseconds,
 		ColumnUnitMilliseconds,
 		ColumnUnitSeconds,
 	}
@@ -93,6 +95,10 @@ func formatColumnUnit(value any, unit string) (string, bool) {
 		return formatByteValue(*number, 1000, ""), true
 	case ColumnUnitBytesPerSecond, ColumnUnitBinaryBytesPerSecond:
 		return formatByteValue(*number, 1024, "/s"), true
+	case ColumnUnitNanoseconds:
+		return formatFineDurationValue(*number / 1e6), true
+	case ColumnUnitMicroseconds:
+		return formatFineDurationValue(*number / 1e3), true
 	case ColumnUnitMilliseconds:
 		return formatDurationValue(*number), true
 	case ColumnUnitSeconds:
@@ -171,6 +177,21 @@ func formatByteValue(value, base float64, suffix string) string {
 		rendered = strings.TrimSuffix(fmt.Sprintf("%.1f", value), ".0")
 	}
 	return fmt.Sprintf("%s %s%s", rendered, units[unit], suffix)
+}
+
+// formatFineDurationValue is formatDurationValue for a column stored below a
+// millisecond (span durations): a sub-millisecond value keeps its precision as
+// µs or ns instead of rounding to "0 ms".
+func formatFineDurationValue(milliseconds float64) string {
+	abs := math.Abs(milliseconds)
+	switch {
+	case abs >= 1:
+		return formatDurationValue(milliseconds)
+	case abs >= 0.001:
+		return formatDecimal(milliseconds*1000) + " µs"
+	default:
+		return formatDecimal(milliseconds*1e6) + " ns"
+	}
 }
 
 func formatDurationValue(milliseconds float64) string {
