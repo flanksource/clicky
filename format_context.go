@@ -61,5 +61,22 @@ func mergeOptions(caller any, opts ...FormatOptions) FormatOptions {
 	if !ok {
 		base = defaultOpts
 	}
-	return formatters.MergeOptions(append([]FormatOptions{base}, opts...)...)
+	merged := base
+	for _, opt := range opts {
+		if selectsFormat(opt) {
+			merged = clearFormatSelector(merged)
+		}
+		merged = formatters.MergeOptions(merged, opt)
+	}
+	return merged
+}
+
+func selectsFormat(o FormatOptions) bool {
+	return o.Format != "" || len(o.Sinks) > 0 || o.JSON || o.YAML || o.CSV || o.Markdown || o.LLM || o.Pretty || o.HTML || o.PDF || o.Slack
+}
+
+func clearFormatSelector(o FormatOptions) FormatOptions {
+	o.Format, o.Sinks = "", nil
+	o.JSON, o.YAML, o.CSV, o.Markdown, o.LLM, o.Pretty, o.HTML, o.PDF, o.Slack = false, false, false, false, false, false, false, false, false
+	return o
 }
