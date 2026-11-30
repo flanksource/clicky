@@ -40,6 +40,14 @@ type Prompt struct {
 	Owner     string
 	Labels    map[string]string
 	CreatedAt time.Time
+	// Runtime selects the page runtime (e.g. "clicky-ui", "facet@1.2.0") that
+	// renders the form; empty renders the plain JSON Schema form.
+	Runtime string
+	// Page is an optional custom TSX/MDX entry (a key of Files) replacing the
+	// schema form; it submits via host.emit("submit", values).
+	Page string
+	// Files are the page and widget sources the runtime loads, keyed by path.
+	Files map[string]string
 }
 
 // Answer is the resolution of a Prompt. Values must satisfy the prompt's Schema
@@ -69,6 +77,9 @@ type PromptSnapshot struct {
 	CreatedAt   string            `json:"createdAt,omitempty"`  // RFC3339
 	ResolvedAt  string            `json:"resolvedAt,omitempty"` // RFC3339
 	ResolvedBy  string            `json:"resolvedBy,omitempty"`
+	Runtime     string            `json:"runtime,omitempty"`
+	Page        string            `json:"page,omitempty"`
+	Files       map[string]string `json:"files,omitempty"`
 }
 
 // Filter scopes a snapshot listing. Empty fields match everything; Labels entries
@@ -117,5 +128,8 @@ func (p Prompt) snapshot() PromptSnapshot {
 		Owner:     p.Owner,
 		Labels:    p.Labels,
 		CreatedAt: created.UTC().Format(time.RFC3339),
+		Runtime:   p.Runtime,
+		Page:      p.Page,
+		Files:     p.Files,
 	}
 }
