@@ -30,6 +30,7 @@ type TimingsOptions struct {
 // options stay copyable like the rest of AllFlags.
 type timingsRun struct {
 	mu       sync.Mutex
+	ctx      context.Context
 	timings  *rpchttp.Timings
 	started  time.Time
 	reported bool
@@ -80,8 +81,8 @@ func (o *TimingsOptions) StartTimings(ctx context.Context) context.Context {
 		return ctx
 	}
 	o.run = &timingsRun{started: time.Now()}
-	ctx, o.run.timings = rpchttp.WithTimings(ctx)
-	return ctx
+	o.run.ctx, o.run.timings = rpchttp.WithTimings(ctx)
+	return o.run.ctx
 }
 
 // StopTimings reports what the command accumulated. It reports once, so both
@@ -97,6 +98,7 @@ func (o *TimingsOptions) StopTimings() error {
 		return nil
 	}
 	run.reported = true
+	rpchttp.ReportTimings(run.ctx, run.timings)
 	report := run.report()
 	if o.Timings == TimingsStderr {
 		_, err := fmt.Fprintf(os.Stderr, "Server-Timing: total;dur=%.1f;desc=\"cpu_us=%d child_cpu_us=%d max_rss_bytes=%d child_max_rss_bytes=%d\", %s\n",

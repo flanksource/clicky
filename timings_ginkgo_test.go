@@ -15,6 +15,14 @@ import (
 	"github.com/spf13/pflag"
 )
 
+type reportCounter struct{ reports [][]rpchttp.TimingMetric }
+
+func (c *reportCounter) StartPhase(context.Context, string) func() { return func() {} }
+
+func (c *reportCounter) Report(_ context.Context, metrics []rpchttp.TimingMetric) {
+	c.reports = append(c.reports, metrics)
+}
+
 var _ = Describe("CLI timings", func() {
 	It("binds --timings, defaulting a bare flag to the stderr header", func() {
 		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
@@ -43,6 +51,17 @@ var _ = Describe("CLI timings", func() {
 		Expect(options.StopTimings()).To(Succeed())
 		_, err := os.Stat(path)
 		Expect(os.IsNotExist(err)).To(BeTrue(), "a second stop must not rewrite the report")
+	})
+
+	It("reports to timings observers exactly once, however often it is stopped", func() {
+		observer := &reportCounter{}
+		DeferCleanup(rpchttp.ObserveTimings(observer))
+		options := clicky.TimingsOptions{Timings: filepath.Join(GinkgoT().TempDir(), "timings.json")}
+		ctx := options.StartTimings(context.Background())
+		rpchttp.AddTiming(ctx, rpchttp.TimingMetric{Name: "git", Duration: time.Millisecond})
+		Expect(options.StopTimings()).To(Succeed())
+		Expect(options.StopTimings()).To(Succeed())
+		Expect(observer.reports).To(Equal([][]rpchttp.TimingMetric{{{Name: "git", Duration: time.Millisecond}}}))
 	})
 
 	It("reports the accumulated metrics, wall time and child-process usage", func() {

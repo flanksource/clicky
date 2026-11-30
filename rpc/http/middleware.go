@@ -19,6 +19,7 @@ func TimingMiddleware(next http.Handler) http.Handler {
 		// stamp; do it here so the header is emitted regardless. stamp() is
 		// idempotent, so a handler that already wrote is unaffected.
 		rec.stamp()
+		ReportTimings(ctx, timings)
 	})
 }
 
