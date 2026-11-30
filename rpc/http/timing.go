@@ -82,11 +82,16 @@ func AddTiming(ctx context.Context, metric TimingMetric) {
 
 // Track starts a timer for the named phase and returns a stop function that
 // records the elapsed time when called. Use as `defer Track(ctx, "parse")()` or
-// keep the returned func to stop explicitly inside a loop.
+// keep the returned func to stop explicitly inside a loop. Observers registered
+// with ObserveTimings see the phase start and stop even without an accumulator.
 func Track(ctx context.Context, name string) func() {
+	ends := startObservedPhase(ctx, name)
 	start := time.Now()
 	return func() {
 		AddTiming(ctx, TimingMetric{Name: name, Duration: time.Since(start)})
+		for _, end := range ends {
+			end()
+		}
 	}
 }
 
