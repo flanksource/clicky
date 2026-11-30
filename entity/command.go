@@ -424,17 +424,30 @@ func isStdinAvailable() bool {
 	return (stat.Mode() & os.ModeCharDevice) == 0
 }
 
-// renderableError reports whether err — or any error in its Unwrap chain —
-// carries a clicky rendering interface (Pretty / Textable / Tree*), so the
-// command runner can render it through the format pipeline instead of just
-// logging Error(). The chain is walked so a fmt-wrapped rich error still
-// renders. The returned value is the matched error, ready to hand to
+// renderableError reports whether err — or any error it wraps — carries a
+// clicky rendering interface (Pretty / Textable / Tree*), so the command
+// runner can render it through the format pipeline instead of just logging
+// Error(). The tree is walked depth-first, through both fmt-style wrapping and
+// errors.Join: a command that fails with a partial result has its error
+// joined with the result's render error, and errors.Unwrap returns nil for a
+// join. The returned value is the first matched error, ready to hand to
 // PrintAndWriteSinks.
 func renderableError(err error) (any, bool) {
-	for e := err; e != nil; e = errors.Unwrap(e) {
-		if api.TryTypedValue(e) != nil {
-			return e, true
+	if err == nil {
+		return nil, false
+	}
+	if api.TryTypedValue(err) != nil {
+		return err, true
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, inner := range wrapped.Unwrap() {
+			if rich, ok := renderableError(inner); ok {
+				return rich, true
+			}
 		}
+	case interface{ Unwrap() error }:
+		return renderableError(wrapped.Unwrap())
 	}
 	return nil, false
 }
