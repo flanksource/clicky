@@ -43,6 +43,23 @@ func TestRenderableError_WalksWrappedChain(t *testing.T) {
 	}
 }
 
+func TestRenderableError_WalksJoinedErrors(t *testing.T) {
+	// A command that fails with a partial result joins the error with the
+	// result's render error — errors.Join(err, nil) when that render succeeds.
+	// A joined error has no single Unwrap, so the rich cause must still be found.
+	for name, joined := range map[string]error{
+		"joined with a nil render error": errors.Join(&prettyErr{msg: "boom"}, nil),
+		"after a plain error":            errors.Join(errors.New("render failed"), &prettyErr{msg: "boom"}),
+		"wrapped inside a join":          errors.Join(fmt.Errorf("dispatching: %w", &prettyErr{msg: "boom"})),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rich, ok := renderableError(joined)
+			require.True(t, ok, "renderableError must walk every error of a join")
+			assert.IsType(t, &prettyErr{}, rich)
+		})
+	}
+}
+
 func TestRenderableError_PlainErrorIsNotRenderable(t *testing.T) {
 	// A plain error carries no rendering interface — the command runner
 	// must fall back to logging Error(), not the render pipeline.
