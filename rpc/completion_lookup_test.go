@@ -88,6 +88,36 @@ func TestInteractiveOffersAnOptionalIDFromTheEntityList(t *testing.T) {
 	}, options)
 }
 
+// A command that sets its argument's options (SetArgOptions) offers them in the
+// interactive form as given — labels, descriptions and badges — in place of
+// its shell completion's "value<TAB>description" entries.
+func TestInteractiveOffersAnArgumentsOwnOptions(t *testing.T) {
+	cmd := newPromptRunCommand()
+	given := []schemaform.Option{
+		{Value: "4242", Label: "orders-api  4242", Raw: "4242", Description: "/srv/bin/orders-api --port 8080", Badges: []schemaform.Badge{{Label: "agent"}}},
+		{Value: "4343", Label: "worker  4343", Raw: "4343"},
+	}
+	var asked context.Context
+	SetArgOptions(cmd, func(ctx context.Context) ([]schemaform.Option, error) {
+		asked = ctx
+		return given, nil
+	})
+
+	op, err := NewConverter(DefaultConfig()).ConvertCommand(cmd)
+	require.NoError(t, err)
+	completions, err := commandCompletions(cmd, *op, nil)
+	require.NoError(t, err)
+	require.Contains(t, completions, "name")
+	ctx := context.WithValue(context.Background(), struct{}{}, "form")
+	options, err := completions["name"](ctx, map[string]any{})
+	require.NoError(t, err)
+	assert.Equal(t, given, options)
+	assert.Equal(t, ctx, asked)
+	model, err := completions["model"](ctx, map[string]any{})
+	require.NoError(t, err)
+	assert.Len(t, model, 2, "a flag keeps its shell completion")
+}
+
 type formPromptRunFlags struct {
 	Vars string `flag:"vars" help:"JSON object of template variables"`
 }

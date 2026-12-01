@@ -267,6 +267,9 @@ func (m *inlineForm) key(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, false
 	case key.Matches(msg, m.keys.Edit):
 		m.editing = true
+		if f.typeahead != nil {
+			f.typeahead()
+		}
 		return f.input.Focus(), true
 	case vertical:
 		return m.move(delta), true
@@ -311,13 +314,26 @@ func singleLine(f *field) bool {
 	return false
 }
 
-// resize re-splits the fields for a terminal of width × height.
+// resize re-splits the fields for a terminal of width × height, and sizes each
+// list to the rows it leaves an open one.
 func (m *inlineForm) resize(width, height int) {
 	m.width, m.height = width, height
+	rows := m.listRows()
 	for _, f := range m.fields {
-		f.input = f.input.WithWidth(m.editorWidth(f))
+		f.width, f.listRows = m.editorWidth(f), rows
+		f.input = f.input.WithWidth(f.width)
+		if f.refresh != nil {
+			f.refresh()
+		}
 	}
 	m.split()
+}
+
+// listRows are the rows an open list may take: the height less the header,
+// the footer (blank, help), the field's own row, the highlighted option's
+// description, the typeahead filter and an error.
+func (m *inlineForm) listRows() int {
+	return m.height - len(m.headerLines()) - 2 - 1 - maxDescriptionLines - 1 - 1
 }
 
 // split folds what does not fit under Advanced. Only shown fields take room;

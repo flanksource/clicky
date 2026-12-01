@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/flanksource/clicky/api/icons"
 )
@@ -45,6 +46,13 @@ type field struct {
 	discriminator bool
 	// shown are the options the editor was last refreshed with.
 	shown []Option
+	// listRows is how many options an open list may show (the inline form
+	// sets it to what the terminal leaves room for); width is the editor's
+	// width, which each option is cut to. Zero leaves both to huh.
+	listRows, width int
+	// typeahead, set for a select, starts its filter when it opens with more
+	// than maxVisibleOptions options, so typing narrows them.
+	typeahead func()
 	// slot is the x-clicky-schema slot that built the field, if any.
 	slot *schemaSlot
 }
@@ -359,24 +367,48 @@ func (f *field) huhOptions(options []Option, single bool) []huh.Option[string] {
 		out = append(out, huh.NewOption("(none)", ""))
 	}
 	for _, o := range options {
-		out = append(out, huh.NewOption(o.display(), o.Value))
+		display := o.display()
+		if f.width > 0 {
+			// An option wider than the editor would wrap, and huh scrolls by
+			// option, not by line.
+			display = o.displayWithin(f.width - optionIndent)
+		}
+		out = append(out, huh.NewOption(display, o.Value))
 	}
 	return out
 }
+
+// optionIndent is the room huh takes before an option: its cursor and padding.
+const optionIndent = 4
 
 var badgeStyle = lipgloss.NewStyle().Faint(true)
 
 // display is the option as a select lists it: the icon's glyph, the label,
 // then each badge as a dim [label].
 func (o Option) display() string {
-	label := o.Label
+	return o.labelView() + o.badgesView()
+}
+
+// displayWithin is display cut to width: the label gives way, so the badges
+// stay whole.
+func (o Option) displayWithin(width int) string {
+	badges := o.badgesView()
+	return ansi.Truncate(o.labelView(), max(1, width-lipgloss.Width(badges)), "…") + badges
+}
+
+func (o Option) labelView() string {
 	if glyph := iconGlyph(o.Icon); glyph != "" {
-		label = glyph + " " + label
+		return glyph + " " + o.Label
 	}
+	return o.Label
+}
+
+func (o Option) badgesView() string {
+	var badges string
 	for _, b := range o.Badges {
-		label += " " + badgeStyle.Render("["+b.Label+"]")
+		badges += " " + badgeStyle.Render("["+b.Label+"]")
 	}
-	return label
+	return badges
 }
 
 // iconsByName resolves an icon by its clicky name ("database") or its
@@ -442,6 +474,11 @@ func (f *field) buildSelect(options func() []Option) {
 		f.st.withoutCommits(func() { sel.Options(opts...).Height(f.optionsHeight(len(opts))) })
 		return len(opts)
 	}
+	f.typeahead = func() {
+		if len(f.shown) > maxVisibleOptions {
+			sel.Filtering(true)
+		}
+	}
 	f.refresh()
 	f.input = sel
 }
@@ -481,16 +518,23 @@ func (f *field) buildMultiSelect(options func() []Option) {
 // model) scrolls instead of pushing the rest of the form off screen.
 const maxVisibleOptions = 10
 
+// visibleOptions is how many options an open list shows at most: the rows
+// the form leaves it, and never fewer than maxVisibleOptions.
+func (f *field) visibleOptions() int {
+	return max(maxVisibleOptions, f.listRows)
+}
+
 // optionsHeight is the huh field height (title and description included) that
-// shows at most maxVisibleOptions rows; 0 lets huh fit every option.
+// shows at most visibleOptions rows; 0 lets huh fit every option.
 func (f *field) optionsHeight(count int) int {
+	visible := f.visibleOptions()
 	switch {
-	case count <= maxVisibleOptions:
+	case count <= visible:
 		return 0
 	case f.inline:
-		return maxVisibleOptions
+		return visible
 	}
-	height := maxVisibleOptions + strings.Count(f.title(), "\n") + 1
+	height := visible + strings.Count(f.title(), "\n") + 1
 	if description := f.description(); description != "" {
 		height += strings.Count(description, "\n") + 1
 	}
