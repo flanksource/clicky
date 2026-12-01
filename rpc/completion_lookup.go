@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -16,6 +17,30 @@ import (
 // (an entity's ids, a filter's options) offers them in its form.
 type Completion func(ctx context.Context, values map[string]any) ([]schemaform.Option, error)
 
+// ArgOptionsFunc lists the values a command's positional argument offers in its
+// interactive form, each with what the form shows of it: label, description,
+// icon and badges.
+type ArgOptionsFunc func(ctx context.Context) ([]schemaform.Option, error)
+
+// argOptionsRegistry maps a command to its positional argument's options.
+var argOptionsRegistry sync.Map // map[*cobra.Command]ArgOptionsFunc
+
+// SetArgOptions has cmd's interactive form offer options for its positional
+// argument in place of what its shell completion's "value<TAB>description"
+// entries can say, such as badges for each choice. Shell completion is
+// unchanged.
+func SetArgOptions(cmd *cobra.Command, options ArgOptionsFunc) {
+	argOptionsRegistry.Store(cmd, options)
+}
+
+// argOptions is the ArgOptionsFunc SetArgOptions set for cmd, or nil.
+func argOptions(cmd *cobra.Command) ArgOptionsFunc {
+	if v, ok := argOptionsRegistry.Load(cmd); ok {
+		return v.(ArgOptionsFunc)
+	}
+	return nil
+}
+
 // commandCompletions returns a Completion for every argument of cmd whose shell
 // completion offers choices now: the positional arg's ValidArgsFunction or
 // ValidArgs, and each flag's registered completion func. Completions that offer
@@ -24,6 +49,12 @@ func commandCompletions(cmd *cobra.Command, op RPCOperation, args []string) (map
 	out := map[string]Completion{}
 	for _, param := range op.Parameters {
 		flag := cmd.Flags().Lookup(param.Name)
+		if options := argOptions(cmd); flag == nil && options != nil {
+			out[param.Name] = func(ctx context.Context, _ map[string]any) ([]schemaform.Option, error) {
+				return options(ctx)
+			}
+			continue
+		}
 		// An entity's <id> offers its items with names and descriptions.
 		if ids := entity.GetIDOptions(cmd); flag == nil && ids != nil {
 			out[param.Name] = func(ctx context.Context, _ map[string]any) ([]schemaform.Option, error) {
