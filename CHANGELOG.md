@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.102](https://github.com/flanksource/clicky/compare/v1.21.101...v1.21.102) (2026-12-01)
+
+
+### ✨ Features
+
+* **api:** add ns and us column units and char-based column max width ([c218081](https://github.com/flanksource/clicky/commit/c218081d59e2555ee207d7b286b7ebcfd236ecca))
+* **formatters:** Propagate MaxWidthChars to clicky table columns ([5b0850f](https://github.com/flanksource/clicky/commit/5b0850fb1552ab3136012fbe2f876074da344a5e))
+* **prompt:** add runtime, page and files fields to prompt snapshots ([2070996](https://github.com/flanksource/clicky/commit/207099695128ecd9c9c680da3aa78b5298a34e43))
+* **rpc:** add timings observer hook with otel span bridge ([b31bd94](https://github.com/flanksource/clicky/commit/b31bd94a3c5e411aea70e7f9f951004c6169572c))
+* **schemaform:** add argument options and fit long select lists to terminal ([5abc897](https://github.com/flanksource/clicky/commit/5abc897ee26dfd90a1e5e140993ccb039527cd0c))
+
+
+### 🐛 Bug Fixes
+
+* **deps:** tidy nested modules after the otel sdk v1.47.0 bump ([8ae5709](https://github.com/flanksource/clicky/commit/8ae57091dfad334846d7c15dbc4bc85c4bfc88d7))
+* **entity:** render a rich error joined with a command's partial result ([fb4ba6c](https://github.com/flanksource/clicky/commit/fb4ba6c1d84f1fe77e5cee1dd528e06c3c53c0ee))
+* **format:** let explicit format selectors override request format in mergeOptions ([8784471](https://github.com/flanksource/clicky/commit/87844717d4667dc8e04ef89ba2ebf7e8c668f84c))
+* **format:** Resolve format options from the request context instead of process defaults ([72a09ba](https://github.com/flanksource/clicky/commit/72a09ba344293f026f17a82dd4191e3560e2f551))
+
+
+### 🔧 Maintenance
+
+* **deps:** bump go.opentelemetry.io/otel/sdk ([9ca0669](https://github.com/flanksource/clicky/commit/9ca066907150b7e35149de9542a7206c4a076f65))
+
 ## [1.21.101](https://github.com/flanksource/clicky/compare/v1.21.100...v1.21.101) (2026-11-25)
 
 
