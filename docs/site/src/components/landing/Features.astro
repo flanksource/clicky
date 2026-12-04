@@ -1,0 +1,51 @@
+---
+import type { ComponentType } from 'react';
+import { UiCursorClick, UiFilter, UiRobotAi, UiStack, UiTable, UiTerminal } from '@flanksource/clicky-ui/icons';
+import { MagicCard } from '../magicui/magic-card';
+import { FEATURES, type FeatureIcon } from './content';
+import { docHref } from './links';
+import Section from './Section.astro';
+import Prose from './Prose.astro';
+
+const ICONS: Record<FeatureIcon, ComponentType<{ className?: string }>> = {
+  stack: UiStack,
+  table: UiTable,
+  action: UiCursorClick,
+  filter: UiFilter,
+  ai: UiRobotAi,
+  format: UiTerminal,
+};
+---
+
+<Section id="features" eyebrow="What you get" title="Write the handler once." titleMuted="Get the CLI, the API and the MCP tools.">
+  <ul class="m-0 grid list-none gap-4 p-0 md:grid-cols-3">
+    {
+      FEATURES.map(({ title, body, doc, icon, wide }) => {
+        const Icon = ICONS[icon];
+        return (
+          <li class:list={[wide && 'md:col-span-2']}>
+            <a
+              href={docHref(doc)}
+              class="group block h-full rounded-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
+            >
+              <MagicCard client:visible className="h-full rounded-card" gradientColor="#1b2350" gradientFrom="#6366f1" gradientTo="#a855f7">
+                <div class="flex h-full flex-col gap-3 p-6">
+                  <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-night-rail/15 text-night-purple" aria-hidden="true">
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <h3 class="mt-1 text-heading text-night-text">{title}</h3>
+                  <p class="text-night-muted">
+                    <Prose text={body} codeClass="text-night-text" />
+                  </p>
+                  <span class="mt-auto pt-2 text-sm font-medium text-night-purple transition-transform group-hover:translate-x-1" aria-hidden="true">
+                    Read the docs →
+                  </span>
+                </div>
+              </MagicCard>
+            </a>
+          </li>
+        );
+      })
+    }
+  </ul>
+</Section>

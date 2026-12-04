@@ -1,0 +1,48 @@
+---
+import { AnimatedGridPattern } from '../magicui/animated-grid-pattern';
+import { AnimatedShinyText } from '../magicui/animated-shiny-text';
+import { ShimmerButton } from '../magicui/shimmer-button';
+import { GO_GET } from './content';
+import CopyCommand from './CopyCommand.astro';
+import { docHref } from './links';
+import ProductPanel from './ProductPanel.astro';
+---
+
+<section aria-labelledby="hero-title" class="relative overflow-hidden border-b border-night-edge">
+  <AnimatedGridPattern
+    client:idle
+    numSquares={36}
+    maxOpacity={0.18}
+    duration={3}
+    className="text-night-rail [mask-image:radial-gradient(900px_circle_at_50%_30%,white,transparent)]"
+  />
+  <div class="pointer-events-none absolute -top-48 left-1/2 h-[480px] w-[880px] -translate-x-1/2 rounded-full bg-night-rail/25 blur-[120px]" aria-hidden="true"></div>
+
+  <div class="relative mx-auto max-w-6xl px-6 pt-16 pb-16 md:pt-24 md:pb-20">
+    <div class="mx-auto flex max-w-3xl flex-col items-center text-center">
+      <div class="mb-6 inline-flex rounded-full border border-night-edge bg-night-card/80 px-4 py-1.5 text-sm">
+        <AnimatedShinyText className="mx-0">Open-source Go toolkit · Apache-2.0</AnimatedShinyText>
+      </div>
+      <h1 id="hero-title" class="text-display text-balance text-night-text">
+        One Go registration, <span class="bg-linear-to-r from-night-rail to-night-rail-end bg-clip-text text-transparent">every interface.</span>
+      </h1>
+      <p class="mt-6 max-w-xl text-lead text-pretty text-night-muted">
+        Declare a resource once in Go. clicky generates the CLI subcommands, the REST routes and OpenAPI spec, the <span class="whitespace-nowrap">clicky-ui</span> explorer metadata and the MCP tools, all calling the same handlers.
+      </p>
+      <div class="mt-9 flex flex-wrap items-center justify-center gap-4">
+        <ShimmerButton href={docHref('quickStart')} className="min-h-12 text-base font-semibold">Build your first entity</ShimmerButton>
+        <a
+          href={docHref('concepts')}
+          class="flex min-h-12 items-center rounded-control border border-night-control px-6 text-base font-medium text-night-text transition-colors hover:border-night-purple hover:bg-night-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
+        >
+          Read the concepts
+        </a>
+      </div>
+      <CopyCommand command={GO_GET} class="mt-6 w-full sm:w-auto" />
+    </div>
+
+  </div>
+  <div class="relative mx-auto max-w-7xl px-6 pb-20">
+    <ProductPanel />
+  </div>
+</section>

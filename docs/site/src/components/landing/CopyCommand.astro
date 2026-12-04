@@ -1,0 +1,62 @@
+---
+// A one-line install command with a copy button. The command is plain selectable
+// text without JavaScript; the script adds the clipboard action.
+import { UiCheck, UiCopy } from '@flanksource/clicky-ui/icons';
+
+interface Props {
+  command: string;
+  class?: string;
+}
+const { command, class: className } = Astro.props;
+---
+
+<div
+  data-copy-command
+  class:list={['flex max-w-full items-center gap-3 rounded-control border border-night-edge bg-night-card/80 py-1.5 pr-1.5 pl-4 font-mono text-sm', className]}
+>
+  <span class="text-night-green select-none" aria-hidden="true">$</span>
+  <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-night-text" data-copy-source>{command}</code>
+  <button
+    type="button"
+    data-copy-button
+    aria-label={`Copy "${command}" to the clipboard`}
+    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-night-muted transition-colors hover:bg-night-raised hover:text-night-text focus-visible:outline-2 focus-visible:outline-night-purple"
+  >
+    <UiCopy className="h-5 w-5" data-copy-idle />
+    <UiCheck className="hidden h-5 w-5 text-night-green" data-copy-done />
+  </button>
+  <span class="sr-only" role="status" data-copy-status></span>
+</div>
+
+<script>
+  function wire(root: HTMLElement) {
+    const source = root.querySelector<HTMLElement>('[data-copy-source]');
+    const button = root.querySelector<HTMLButtonElement>('[data-copy-button]');
+    const idle = root.querySelector<SVGElement>('[data-copy-idle]');
+    const done = root.querySelector<SVGElement>('[data-copy-done]');
+    const status = root.querySelector<HTMLElement>('[data-copy-status]');
+    if (!source || !button || !idle || !done || !status) throw new Error('CopyCommand markup is incomplete');
+    const text = source.textContent ?? '';
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (error) {
+        const range = document.createRange();
+        range.selectNodeContents(source);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        status.textContent = 'Copy failed: the command is selected, copy it manually.';
+        throw error;
+      }
+      idle.classList.add('hidden');
+      done.classList.remove('hidden');
+      status.textContent = 'Copied to the clipboard.';
+      window.setTimeout(() => {
+        idle.classList.remove('hidden');
+        done.classList.add('hidden');
+        status.textContent = '';
+      }, 2000);
+    });
+  }
+  document.querySelectorAll<HTMLElement>('[data-copy-command]').forEach(wire);
+</script>

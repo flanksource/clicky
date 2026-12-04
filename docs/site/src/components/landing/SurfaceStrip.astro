@@ -1,0 +1,84 @@
+---
+// Every surface a registration produces and every output format the formatter
+// dispatches to (formatters/manager.go Format). pdf and excel need their
+// opt-in packages (formatters/pdf, formatters/excel).
+import type { ComponentType } from 'react';
+import { Csv, Html, Json, Markdown, Mcp, Pdf, Slack, Swagger, Xlsx, Yaml } from '@flanksource/icons/mi';
+import {
+  UiApi,
+  UiFileJson,
+  UiFileText,
+  UiForm,
+  UiKeyboard,
+  UiLayoutDashboard,
+  UiListTree,
+  UiRobotAi,
+  UiTable,
+  UiTerminal,
+} from '@flanksource/clicky-ui/icons';
+import { Marquee } from '../magicui/marquee';
+import { BUILT_ON_CLICKY } from './content';
+
+type Glyph = ComponentType<{ className?: string }>;
+type Item = { name: string; kind: 'surface' | 'format'; icon: Glyph; brand?: boolean };
+
+const ITEMS: Item[] = [
+  { name: 'Cobra CLI', kind: 'surface', icon: UiTerminal },
+  { name: 'REST', kind: 'surface', icon: UiApi },
+  { name: 'OpenAPI', kind: 'surface', icon: Swagger, brand: true },
+  { name: 'MCP', kind: 'surface', icon: Mcp, brand: true },
+  { name: 'clicky-ui', kind: 'surface', icon: UiLayoutDashboard },
+  { name: 'completion', kind: 'surface', icon: UiKeyboard },
+  { name: '-i forms', kind: 'surface', icon: UiForm },
+  { name: 'pretty', kind: 'format', icon: UiTable },
+  { name: 'tree', kind: 'format', icon: UiListTree },
+  { name: 'json', kind: 'format', icon: Json, brand: true },
+  { name: 'ndjson', kind: 'format', icon: UiFileJson },
+  { name: 'yaml', kind: 'format', icon: Yaml, brand: true },
+  { name: 'csv', kind: 'format', icon: Csv, brand: true },
+  { name: 'markdown', kind: 'format', icon: Markdown, brand: true },
+  { name: 'html', kind: 'format', icon: Html, brand: true },
+  { name: 'pdf', kind: 'format', icon: Pdf, brand: true },
+  { name: 'excel', kind: 'format', icon: Xlsx, brand: true },
+  { name: 'slack', kind: 'format', icon: Slack, brand: true },
+  { name: 'toon', kind: 'format', icon: UiFileText },
+  { name: 'llm', kind: 'format', icon: UiRobotAi },
+];
+---
+
+<section id="surfaces" aria-labelledby="surfaces-title" class="scroll-mt-16 border-b border-night-edge">
+  <h2 id="surfaces-title" class="sr-only">Surfaces and output formats</h2>
+  <div class="relative py-8">
+    <Marquee pauseOnHover className="[--duration:40s]" role="list" aria-label="Surfaces and output formats">
+      {
+        ITEMS.map(({ name, kind, icon: Icon, brand }) => (
+          <div role="listitem" class="flex items-center gap-3 rounded-xl border border-night-edge bg-night-card px-4 py-2.5">
+            <span
+              class:list={[
+                'flex h-8 w-8 items-center justify-center rounded-lg',
+                brand ? 'bg-night-text' : kind === 'surface' ? 'bg-night-orange text-night' : 'bg-night-purple text-night',
+              ]}
+              aria-hidden="true"
+            >
+              <Icon className="h-5 w-5" />
+            </span>
+            <span class="font-mono text-sm text-night-text">{name}</span>
+            <span class="font-mono text-[11px] tracking-wider text-night-subtle uppercase">{kind}</span>
+          </div>
+        ))
+      }
+    </Marquee>
+    <div class="pointer-events-none absolute inset-y-0 left-0 w-24 bg-linear-to-r from-night motion-reduce:hidden" aria-hidden="true"></div>
+    <div class="pointer-events-none absolute inset-y-0 right-0 w-24 bg-linear-to-l from-night motion-reduce:hidden" aria-hidden="true"></div>
+  </div>
+  <div class="mx-auto max-w-6xl px-6 pb-10">
+    <div class="rounded-card border border-night-edge px-5 py-4 lg:hidden">
+      <p class="font-mono text-eyebrow text-night-subtle uppercase">The CLI layer for</p>
+      <p class="mt-2 text-[15px] font-medium text-night-muted">{BUILT_ON_CLICKY.join(' · ')}</p>
+    </div>
+    <ul class="m-0 hidden list-none grid-cols-[auto_repeat(5,minmax(0,1fr))] overflow-hidden rounded-card border border-night-edge p-0 lg:grid" aria-label="Flanksource tools whose CLI is built on clicky">
+      <li class="flex items-center px-5 py-4 font-mono text-eyebrow whitespace-nowrap text-night-subtle uppercase">The CLI layer for</li>
+      {BUILT_ON_CLICKY.map((name) => <li class="flex items-center justify-center border-l border-night-edge px-4 py-4 text-center text-[15px] font-medium text-night-muted">{name}</li>)}
+    </ul>
+  </div>
+</section>

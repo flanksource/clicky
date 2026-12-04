@@ -1,0 +1,19 @@
+---
+import { BorderBeam } from '../magicui/border-beam';
+import { ShimmerButton } from '../magicui/shimmer-button';
+import { docHref } from './links';
+---
+
+<section aria-labelledby="cta-title" class="mx-auto max-w-6xl px-6 py-20 md:py-28">
+  <div class="relative overflow-hidden rounded-3xl border border-night-edge bg-linear-to-br from-night-card to-night px-6 py-16 text-center md:px-8">
+    <div class="pointer-events-none absolute -bottom-32 left-1/2 h-72 w-[640px] -translate-x-1/2 rounded-full bg-night-rail-end/20 blur-[100px]" aria-hidden="true"></div>
+    <h2 id="cta-title" class="relative text-title text-night-text">Register your first entity</h2>
+    <p class="relative mx-auto mt-4 max-w-xl text-lead text-balance text-night-muted">
+      The quick start builds a widgets entity with a filtered list, a get by ID and one action, then serves it from the CLI and over HTTP.
+    </p>
+    <div class="relative mt-9 flex justify-center">
+      <ShimmerButton href={docHref('quickStart')} className="min-h-12 text-base font-semibold">Build your first entity</ShimmerButton>
+    </div>
+    <BorderBeam client:visible size={160} duration={12} colorFrom="#4ade80" colorTo="#6366f1" />
+  </div>
+</section>

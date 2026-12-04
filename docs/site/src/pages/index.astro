@@ -1,0 +1,62 @@
+---
+// The clicky landing page, in the Flanksource night style. Hand-authored: the
+// Go docs generator (docs/*.go) scaffolds docs for CLIs built on clicky and does
+// not write this site. The Starlight docs keep every other route.
+import { getCollection } from 'astro:content';
+import '@fontsource-variable/inter';
+import '@fontsource/fira-code/400.css';
+import '@fontsource/fira-code/600.css';
+import '../styles/landing.css';
+import FinalCta from '../components/landing/FinalCta.astro';
+import Features from '../components/landing/Features.astro';
+import Generated from '../components/landing/Generated.astro';
+import Hero from '../components/landing/Hero.astro';
+import HowItWorks from '../components/landing/HowItWorks.astro';
+import { assertDocsExist, sitePath } from '../components/landing/links';
+import SiteFooter from '../components/landing/SiteFooter.astro';
+import SiteHeader from '../components/landing/SiteHeader.astro';
+import SurfaceStrip from '../components/landing/SurfaceStrip.astro';
+
+assertDocsExist((await getCollection('docs')).map((entry) => entry.id));
+
+const title = 'clicky: one Go registration, every interface';
+const description =
+  'clicky turns one typed Go registration into CLI subcommands, REST routes with OpenAPI, clicky-ui explorer metadata and MCP tools, all calling the same handlers.';
+---
+
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0b1023" />
+    <link rel="canonical" href={new URL(sitePath('/'), Astro.site)} />
+    <link rel="icon" href={sitePath('/favicon.svg')} type="image/svg+xml" />
+    <link rel="icon" href={sitePath('/favicon.ico')} sizes="48x48" />
+    <link rel="apple-touch-icon" href={sitePath('/apple-touch-icon.png')} />
+    <link rel="manifest" href={sitePath('/site.webmanifest')} />
+  </head>
+  <body class="min-h-screen bg-night font-sans text-night-text antialiased">
+    <a
+      href="#main"
+      class="sr-only z-[60] rounded-control bg-night-card px-4 py-2 text-night-text focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:outline-2 focus:outline-night-purple"
+    >
+      Skip to content
+    </a>
+    <SiteHeader />
+    <main id="main">
+      <Hero />
+      <SurfaceStrip />
+      <HowItWorks />
+      <Features />
+      <Generated />
+      <FinalCta />
+    </main>
+    <SiteFooter />
+  </body>
+</html>
