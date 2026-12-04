@@ -1,5 +1,7 @@
 import { defineConfig } from 'astro/config';
+import react from '@astrojs/react';
 import starlight from '@astrojs/starlight';
+import tailwindcss from '@tailwindcss/vite';
 import remarkBaseLinks from './src/plugins/remark-base-links.mjs';
 
 // Published as a GitHub Pages project site: https://flanksource.github.io/clicky/
@@ -14,7 +16,12 @@ export default defineConfig({
   site,
   base,
   markdown: { remarkPlugins: [[remarkBaseLinks, { base }]] },
+  // Tailwind is imported only by the landing page (src/styles/landing.css); the
+  // Starlight docs keep their own styles.
+  vite: { plugins: [tailwindcss()] },
   integrations: [
+    // React renders the landing page's Magic UI islands (src/components/magicui).
+    react(),
     starlight({
       title: 'clicky',
       description: 'Turn Go structs into a CLI, a REST/OpenAPI API, a web UI and MCP tools from one registration.',
@@ -36,7 +43,8 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start here',
-          items: ['index', 'getting-started', 'concepts'],
+          // The home page is the landing page in src/pages/index.astro, not a docs entry.
+          items: [{ label: 'Overview', link: '/' }, 'getting-started', 'concepts'],
         },
         {
           label: 'Pretty printing',

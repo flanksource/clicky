@@ -1,0 +1,30 @@
+---
+import { DiagramFrame } from './DiagramFrame';
+import { docHref, sitePath } from './links';
+import Section from './Section.astro';
+
+const TITLE =
+  'How clicky works: one Go registration fills the clicky registry, which produces Cobra CLI commands, REST routes with an OpenAPI spec, clicky-ui explorer metadata and MCP tools, all calling the same handlers.';
+---
+
+<Section id="how-it-works" eyebrow="How it works" title="Register once." titleMuted="Every surface calls the same handlers.">
+  <Fragment slot="lead">
+    <code class="font-mono text-[0.9em] text-night-text">NewEntity</code> records your handlers, flags and filters in one registry. <code
+      class="font-mono text-[0.9em] text-night-text">GenerateCLI</code
+    > turns it into Cobra commands, the rpc layer serves it as REST with an OpenAPI spec and <code class="font-mono text-[0.9em] text-night-text"
+      >x-clicky</code
+    > metadata for the clicky-ui explorer, and <code class="font-mono text-[0.9em] text-night-text">mcp serve</code> offers it to AI assistants as tools.
+  </Fragment>
+  <div class="hidden md:block">
+    <DiagramFrame client:visible src={sitePath('/diagrams/how-clicky-works.html')} width={1200} title={TITLE} />
+  </div>
+  <div class="md:hidden">
+    <DiagramFrame client:visible src={sitePath('/diagrams/how-clicky-works-narrow.html')} width={560} title={TITLE} />
+  </div>
+  <a
+    href={docHref('concepts')}
+    class="mt-8 inline-block rounded-sm font-medium text-night-purple underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
+  >
+    How entities, operations and surfaces fit together <span aria-hidden="true">→</span>
+  </a>
+</Section>

@@ -71,6 +71,14 @@ docs-site:
 docs-site-build:
 	cd docs/site && pnpm install --frozen-lockfile && pnpm build
 
+# Re-render the facet diagrams embedded in the docs landing page into
+# docs/site/public/diagrams. docs/site/diagrams is its own facet consumer root,
+# so facet resolves its own Tailwind rather than the site's. --inline writes one
+# self-contained snapshot per figure (arrows baked to SVG, no runtime bundle).
+.PHONY: docs-site-diagrams
+docs-site-diagrams:
+	cd docs/site/diagrams && facet html how-clicky-works.tsx how-clicky-works-narrow.tsx --live --inline -o ../public/diagrams
+
 # Clean build artifacts
 clean:
 	rm -f clicky

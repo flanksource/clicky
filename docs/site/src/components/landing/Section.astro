@@ -1,0 +1,33 @@
+---
+// Section rhythm: mono eyebrow, two-tone H2, lead, then the section's visual.
+interface Props {
+  id: string;
+  eyebrow: string;
+  title: string;
+  titleMuted?: string;
+  lead?: string;
+  bordered?: boolean;
+}
+const { id, eyebrow, title, titleMuted, lead, bordered = true } = Astro.props;
+---
+
+<section id={id} aria-labelledby={`${id}-title`} class:list={['scroll-mt-16', bordered && 'border-b border-night-edge']}>
+  <div class="mx-auto max-w-6xl px-6 py-20 md:py-28">
+    <div class="mb-12 max-w-3xl">
+      <div class="mb-3 font-mono text-eyebrow text-night-purple uppercase">{eyebrow}</div>
+      <h2 id={`${id}-title`} class="text-title text-balance text-night-text">
+        {title}{titleMuted ? <span class="text-night-muted"> {titleMuted}</span> : null}
+      </h2>
+      {
+        Astro.slots.has('lead') ? (
+          <p class="mt-5 max-w-2xl text-lead text-night-muted">
+            <slot name="lead" />
+          </p>
+        ) : lead ? (
+          <p class="mt-5 max-w-2xl text-lead text-night-muted">{lead}</p>
+        ) : null
+      }
+    </div>
+    <slot />
+  </div>
+</section>

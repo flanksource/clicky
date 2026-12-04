@@ -1,0 +1,61 @@
+---
+import logo from '../../assets/clicky-horizontal-reversed.svg';
+import { REPO_URL } from './content';
+import { docHref, sitePath } from './links';
+
+const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
+  {
+    title: 'Docs',
+    links: [
+      { label: 'Getting started', href: docHref('quickStart') },
+      { label: 'Core concepts', href: docHref('concepts') },
+      { label: 'Entity model', href: docHref('entities') },
+      { label: 'Pretty printing', href: docHref('pretty') },
+      { label: 'API index', href: docHref('reference') },
+    ],
+  },
+  {
+    title: 'Project',
+    links: [
+      { label: 'GitHub', href: REPO_URL },
+      { label: 'Go package reference', href: 'https://pkg.go.dev/github.com/flanksource/clicky' },
+      { label: 'Changelog', href: `${REPO_URL}/blob/main/CHANGELOG.md` },
+      { label: 'Apache-2.0 licence', href: `${REPO_URL}/blob/main/LICENSE` },
+    ],
+  },
+  {
+    title: 'Flanksource',
+    links: [{ label: 'flanksource.com', href: 'https://flanksource.com' }],
+  },
+];
+---
+
+<footer class="border-t border-night-edge">
+  <div class="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+    <div>
+      <a href={sitePath('/')} class="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-night-purple">
+        <img src={logo.src} width="120" height={Math.round((120 * logo.height) / logo.width)} alt="clicky home" class="h-auto w-[120px]" />
+      </a>
+      <p class="mt-4 max-w-xs text-sm text-night-subtle">An open-source Go toolkit from Flanksource. One typed registration, every interface.</p>
+    </div>
+    {
+      COLUMNS.map(({ title, links }) => (
+        <nav aria-label={title}>
+          <h2 class="font-mono text-eyebrow text-night-muted uppercase">{title}</h2>
+          <ul class="mt-4 space-y-1">
+            {links.map(({ label, href }) => (
+              <li>
+                <a
+                  href={href}
+                  class="inline-block rounded-sm py-1.5 text-sm text-night-subtle transition-colors hover:text-night-text focus-visible:outline-2 focus-visible:outline-night-purple"
+                >
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))
+    }
+  </div>
+</footer>

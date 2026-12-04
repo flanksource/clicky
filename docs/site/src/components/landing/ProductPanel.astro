@@ -1,0 +1,129 @@
+---
+// The hero visual: the real registration from examples/enitity next to the
+// surfaces it produces. All panels are server-rendered; the script only switches
+// tabs. Without JavaScript the CLI panel shows and the source link still works.
+import { Code } from 'astro:components';
+import { BorderBeam } from '../magicui/border-beam';
+import { EXAMPLE_URL, REGISTRATION, REGISTRATION_SOURCE, SURFACES } from './content';
+import { nightCodeTheme } from './night-code-theme';
+---
+
+<div class="relative">
+  <div class="pointer-events-none absolute -inset-x-10 -inset-y-8 rounded-[3rem] bg-night-rail/15 blur-[80px]" aria-hidden="true"></div>
+  <div class="relative grid overflow-hidden rounded-card border border-night-edge bg-night-card lg:grid-cols-2">
+    <figure class="m-0 min-w-0 border-b border-night-edge lg:border-r lg:border-b-0">
+      <figcaption class="flex h-12 items-center gap-2 border-b border-night-edge px-4">
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge" aria-hidden="true"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge" aria-hidden="true"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge" aria-hidden="true"></span>
+        <span class="ml-2 truncate font-mono text-xs text-night-muted">
+          <span class="text-night-text">filters.go</span>
+          <span class="hidden sm:inline"> · one registration</span>
+        </span>
+      </figcaption>
+      <div class="landing-code">
+        <Code code={REGISTRATION} lang="go" theme={nightCodeTheme} />
+      </div>
+    </figure>
+
+    <div class="flex min-w-0 flex-col" data-surface-tabs>
+      <div role="tablist" aria-label="Surfaces generated from this registration" class="flex h-12 shrink-0 items-stretch overflow-x-auto border-b border-night-edge px-2">
+        {
+          SURFACES.map((surface, index) => (
+            <button
+              type="button"
+              role="tab"
+              id={`surface-tab-${surface.id}`}
+              aria-controls={`surface-panel-${surface.id}`}
+              aria-selected={index === 0 ? 'true' : 'false'}
+              tabindex={index === 0 ? 0 : -1}
+              class="relative min-w-11 px-3 font-mono text-xs font-semibold tracking-[0.12em] text-night-muted uppercase transition-colors hover:text-night-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-night-purple aria-selected:text-night-text aria-selected:after:absolute aria-selected:after:inset-x-3 aria-selected:after:bottom-0 aria-selected:after:h-0.5 aria-selected:after:bg-night-purple"
+            >
+              {surface.tab}
+            </button>
+          ))
+        }
+      </div>
+      <div class="relative min-h-0 flex-1">
+        {
+          SURFACES.map((surface, index) => (
+            <div
+              role="tabpanel"
+              id={`surface-panel-${surface.id}`}
+              aria-labelledby={`surface-tab-${surface.id}`}
+              tabindex="0"
+              hidden={index !== 0}
+              class="overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-night-purple lg:absolute lg:inset-0"
+            >
+              <p class="m-0 px-5 pt-4 font-mono text-eyebrow text-night-subtle uppercase">{surface.caption}</p>
+              <div class="px-5 pt-2 pb-5 font-mono text-[12px] leading-5">
+                {surface.lines.map((line) => (
+                  <span
+                    class:list={[
+                      'block whitespace-pre',
+                      line.kind === 'cmd' && 'text-night-text',
+                      line.kind === 'out' && 'text-night-muted',
+                      line.kind === 'note' && 'text-night-subtle italic',
+                    ]}
+                  >
+                    {line.kind === 'cmd' && !line.text.startsWith('  ') ? (
+                      <span class="mr-2 text-night-green select-none" aria-hidden="true">
+                        $
+                      </span>
+                    ) : null}
+                    {line.text || ' '}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+    <BorderBeam client:idle size={140} duration={10} colorFrom="#6366f1" colorTo="#a855f7" borderWidth={1.5} />
+  </div>
+  <p class="mt-4 text-center text-sm text-pretty text-night-subtle">
+    Registration excerpt and output from{' '}
+    <a href={EXAMPLE_URL} class="font-mono break-all text-night-purple underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-night-purple"
+      >{REGISTRATION_SOURCE}</a
+    >, run as <code class="font-mono text-night-muted">entity-demo</code>.
+  </p>
+</div>
+
+<script>
+  function wire(root: HTMLElement) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    if (tabs.length === 0) throw new Error('surface tabs: no tabs found');
+    const panelFor = (tab: HTMLButtonElement) => {
+      const id = tab.getAttribute('aria-controls');
+      const panel = id ? document.getElementById(id) : null;
+      if (!panel) throw new Error(`surface tabs: no panel for tab ${tab.id}`);
+      return panel;
+    };
+    const select = (next: HTMLButtonElement, focus: boolean) => {
+      for (const tab of tabs) {
+        const selected = tab === next;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        panelFor(tab).hidden = !selected;
+      }
+      if (focus) next.focus();
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('keydown', (event) => {
+        const last = tabs.length - 1;
+        const target =
+          event.key === 'ArrowRight' ? tabs[index === last ? 0 : index + 1]
+          : event.key === 'ArrowLeft' ? tabs[index === 0 ? last : index - 1]
+          : event.key === 'Home' ? tabs[0]
+          : event.key === 'End' ? tabs[last]
+          : undefined;
+        if (!target) return;
+        event.preventDefault();
+        select(target, true);
+      });
+    });
+  }
+  document.querySelectorAll<HTMLElement>('[data-surface-tabs]').forEach(wire);
+</script>

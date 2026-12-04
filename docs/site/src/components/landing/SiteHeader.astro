@@ -1,0 +1,45 @@
+---
+import { UiLogoGithub } from '@flanksource/clicky-ui/icons';
+import logo from '../../assets/clicky-horizontal-reversed.svg';
+import { NAV, REPO_URL } from './content';
+import { docHref, sitePath } from './links';
+---
+
+<header class="sticky top-0 z-50 border-b border-night-edge bg-night/80 backdrop-blur-md">
+  <div class="mx-auto flex h-16 max-w-6xl items-center gap-8 px-6">
+    <a href={sitePath('/')} class="flex shrink-0 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-night-purple">
+      <img src={logo.src} width="120" height={Math.round((120 * logo.height) / logo.width)} alt="clicky home" class="h-auto w-[120px]" />
+    </a>
+    <nav aria-label="Documentation" class="hidden flex-1 md:block">
+      <ul class="flex items-center gap-1">
+        {
+          NAV.map(({ label, doc }) => (
+            <li>
+              <a
+                href={docHref(doc)}
+                class="rounded-md px-3 py-2 text-[15px] text-night-muted transition-colors hover:text-night-text focus-visible:outline-2 focus-visible:outline-night-purple"
+              >
+                {label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+    <div class="ml-auto flex items-center gap-2">
+      <a
+        href={docHref('quickStart')}
+        class="rounded-md px-3 py-2 text-[15px] text-night-muted transition-colors hover:text-night-text focus-visible:outline-2 focus-visible:outline-night-purple md:hidden"
+      >
+        Docs
+      </a>
+      <a
+        href={REPO_URL}
+        class="flex min-h-11 items-center gap-2 rounded-control border border-night-control px-3.5 text-[15px] font-medium text-night-text transition-colors hover:border-night-purple hover:bg-night-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
+      >
+        <UiLogoGithub className="h-5 w-5" />
+        <span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>

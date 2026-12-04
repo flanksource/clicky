@@ -1,0 +1,154 @@
+/*
+ * Landing page styles: Tailwind v4 plus the Flanksource night theme.
+ * Imported only by src/pages/index.astro, so the Starlight docs keep their own
+ * styles. Sources are listed explicitly so docs content does not feed this file.
+ */
+@import 'tailwindcss' source(none);
+
+@source '../pages/index.astro';
+@source '../components/landing';
+@source '../components/magicui';
+
+/*
+ * Flanksource night theme for marketing and landing pages (Tailwind v4).
+ * Copied from the flanksource-website skill (assets/night-theme.css). The ten
+ * `night-*` colours in the first block are the facet diagram night palette
+ * (docs/site/diagrams/night.tsx). Keep the values identical so an embedded
+ * diagram sits on the page without a seam.
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Shared with facet diagrams — do not change one side only. */
+  --color-night: #0b1023;
+  --color-night-card: #151b33;
+  --color-night-edge: #2a3354;
+  --color-night-text: #f8fafc;
+  --color-night-muted: #94a3b8;
+  --color-night-rail: #6366f1;
+  --color-night-rail-end: #a855f7;
+  --color-night-green: #4ade80;
+  --color-night-purple: #a78bfa;
+  --color-night-orange: #fb923c;
+
+  /* Website roles. Contrast ratios are against night / night-card. */
+  --color-night-raised: #1b2350; /* hover and spotlight surface */
+  --color-night-subtle: #7c8aa5; /* tertiary text: 5.42 / 4.88 */
+  --color-night-control: #5d6a96; /* input and control borders: 3.21 on night-card */
+  --color-night-cta: #4f46e5; /* button fill start: white text 6.29 */
+  --color-night-cta-end: #7c3aed; /* button fill end: white text 5.70 */
+
+  /* Magic UI and shadcn primitives read these names. */
+  --color-background: var(--color-night);
+  --color-foreground: var(--color-night-text);
+  --color-card: var(--color-night-card);
+  --color-card-foreground: var(--color-night-text);
+  --color-muted: var(--color-night-card);
+  --color-muted-foreground: var(--color-night-muted);
+  --color-border: var(--color-night-edge);
+  --color-input: var(--color-night-control);
+  --color-ring: var(--color-night-purple);
+  --color-primary: var(--color-night-cta);
+  --color-primary-foreground: #ffffff;
+
+  --font-sans: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Type scale: text-display, text-title, text-heading, text-lead, text-eyebrow. */
+  --text-display: clamp(2.5rem, 1.6rem + 3.9vw, 4.25rem);
+  --text-display--line-height: 1.05;
+  --text-display--letter-spacing: -0.035em;
+  --text-display--font-weight: 650;
+  --text-title: clamp(1.875rem, 1.45rem + 1.9vw, 2.75rem);
+  --text-title--line-height: 1.1;
+  --text-title--letter-spacing: -0.025em;
+  --text-title--font-weight: 600;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.3;
+  --text-heading--letter-spacing: -0.01em;
+  --text-heading--font-weight: 600;
+  --text-lead: 1.1875rem;
+  --text-lead--line-height: 1.6;
+  --text-eyebrow: 0.75rem;
+  --text-eyebrow--line-height: 1rem;
+  --text-eyebrow--letter-spacing: 0.18em;
+  --text-eyebrow--font-weight: 600;
+
+  --radius-control: 0.5rem;
+  --radius-card: 1rem;
+
+  /* Keyframes for the default Magic UI kit. Add a component's keyframes here when you add the component. */
+  --animate-marquee: marquee var(--duration) infinite linear;
+  --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
+  --animate-shimmer-slide: shimmer-slide var(--speed) ease-in-out infinite alternate;
+  --animate-spin-around: spin-around calc(var(--speed) * 2) infinite linear;
+  --animate-shiny-text: shiny-text 8s infinite;
+  --animate-gradient: gradient 8s linear infinite;
+
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(calc(-100% - var(--gap))); }
+  }
+  @keyframes marquee-vertical {
+    from { transform: translateY(0); }
+    to { transform: translateY(calc(-100% - var(--gap))); }
+  }
+  @keyframes shimmer-slide {
+    to { transform: translate(calc(100cqw - 100%), 0); }
+  }
+  @keyframes spin-around {
+    0% { transform: translateZ(0) rotate(0); }
+    15%, 35% { transform: translateZ(0) rotate(90deg); }
+    65%, 85% { transform: translateZ(0) rotate(270deg); }
+    100% { transform: translateZ(0) rotate(360deg); }
+  }
+  @keyframes shiny-text {
+    0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0; }
+    30%, 60% { background-position: calc(100% + var(--shiny-width)) 0; }
+  }
+  @keyframes gradient {
+    to { background-position: 200% center; }
+  }
+}
+
+/* CSS animation stops for visitors who ask for less motion. Motion (JS) animations need <MotionConfig reducedMotion="user">. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Landing page additions. */
+@layer base {
+  html {
+    background-color: var(--color-night);
+    color-scheme: dark;
+  }
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-night-rail) 45%, transparent);
+  }
+}
+
+/* Shiki output from astro:components <Code>: let the panel own the surface. */
+.landing-code pre.astro-code {
+  margin: 0;
+  padding: 1.25rem;
+  overflow-x: auto;
+  background-color: transparent !important;
+  font-size: 12px;
+  line-height: 1.5rem;
+  tab-size: 2;
+}
+
+/* Code shows source exactly: no "..." or "!=" ligatures from Fira Code. */
+.font-mono,
+code,
+pre {
+  font-variant-ligatures: none;
+}

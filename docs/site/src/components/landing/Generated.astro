@@ -1,0 +1,40 @@
+---
+import { GENERATED } from './content';
+import { docHref } from './links';
+import Prose from './Prose.astro';
+import Section from './Section.astro';
+---
+
+<Section id="generated" eyebrow="Reference" title="What one registration produces" lead="From the getting-started widgets entity: each builder call and the commands, routes and UI it adds.">
+  <div class="overflow-hidden rounded-card border border-night-edge">
+    <table class="block w-full border-collapse text-left md:table">
+      <caption class="sr-only">Builder calls on a NewEntity registration and what each one generates</caption>
+      <thead class="hidden md:table-header-group">
+        <tr class="border-b border-night-edge bg-night-card">
+          <th scope="col" class="w-[34%] px-5 py-3 font-mono text-eyebrow text-night-subtle uppercase">From one NewEntity registration</th>
+          <th scope="col" class="px-5 py-3 font-mono text-eyebrow text-night-subtle uppercase">You get</th>
+        </tr>
+      </thead>
+      <tbody class="block md:table-row-group">
+        {
+          GENERATED.map(({ from, get }) => (
+            <tr class="block border-b border-night-edge last:border-b-0 md:table-row">
+              <th scope="row" class="block px-5 pt-4 align-top font-normal text-night-text md:table-cell md:pb-4">
+                <Prose text={from} codeClass="text-night-purple" />
+              </th>
+              <td class="block px-5 pt-1.5 pb-4 align-top text-night-muted [overflow-wrap:anywhere] md:table-cell md:pt-4">
+                <Prose text={get} codeClass="text-night-text" />
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <a
+    href={docHref('entities')}
+    class="mt-8 inline-block rounded-sm font-medium text-night-purple underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
+  >
+    Read the entity model <span aria-hidden="true">→</span>
+  </a>
+</Section>
