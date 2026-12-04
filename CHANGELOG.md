@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.103](https://github.com/flanksource/clicky/compare/v1.21.102...v1.21.103) (2026-12-04)
+
+
+### ✨ Features
+
+* **docs:** Add Flanksource night landing page with facet diagrams and Magic UI ([68b0990](https://github.com/flanksource/clicky/commit/68b09907b7a9ca1a9544a1ce2a0faee857d73ced))
+
 ## [1.21.102](https://github.com/flanksource/clicky/compare/v1.21.101...v1.21.102) (2026-12-01)
 
 
