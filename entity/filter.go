@@ -93,6 +93,9 @@ type NamedFilter struct {
 	Unit string
 	// DefaultOperator applies to bare number or duration operands in the UI.
 	DefaultOperator string
+	// Placeholder is the hint the empty control shows (e.g. "Name or GUID");
+	// empty declares none.
+	Placeholder string
 	// Multi reports whether the control accepts multiple selections.
 	Multi bool
 	// Limit caps the option set this filter enumerates in one shot. Zero takes

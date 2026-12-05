@@ -151,6 +151,8 @@ func (amountEntityFilter) LookupUnit() string { return "USD" }
 
 func (amountEntityFilter) LookupDefaultOperator() string { return ">" }
 
+func (amountEntityFilter) LookupPlaceholder() string { return "Amount, e.g. >100" }
+
 type activeEntityFilter struct{}
 
 func (activeEntityFilter) Key() string   { return "active" }
@@ -286,6 +288,12 @@ func TestLiftedFiltersPreserveTypedLookupOverrides(t *testing.T) {
 	}
 	if lookup.Filters["amount"].DefaultOperator != ">" {
 		t.Fatalf("expected lifted filter to preserve default operator, got %#v", lookup.Filters["amount"])
+	}
+	if lookup.Filters["amount"].Placeholder != "Amount, e.g. >100" {
+		t.Fatalf("expected lifted filter to preserve its declared placeholder, got %#v", lookup.Filters["amount"])
+	}
+	if lookup.Filters["active"].Placeholder != "" {
+		t.Fatalf("expected a filter declaring no placeholder to send none, got %#v", lookup.Filters["active"])
 	}
 	if lookup.Filters["active"].Type != "bool" {
 		t.Fatalf("expected lifted untyped filter to keep inferred bool type, got %#v", lookup.Filters["active"])

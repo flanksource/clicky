@@ -16,8 +16,10 @@ type boundFilter struct {
 	Type            string
 	Unit            string
 	DefaultOperator string
-	Multi           bool
-	Searchable      bool
+	// Placeholder is the declared hint of the empty control (PlaceholderFilter).
+	Placeholder string
+	Multi       bool
+	Searchable  bool
 	// TimeEnabled offers a clock on a range control; nil leaves the choice to the
 	// control type.
 	TimeEnabled *bool
@@ -130,6 +132,7 @@ func lookupEntry(f boundFilter, searchKey, searchQuery string) (LookupFilter, er
 		Type:            f.Type,
 		Unit:            f.Unit,
 		DefaultOperator: f.DefaultOperator,
+		Placeholder:     f.Placeholder,
 		TimeEnabled:     f.TimeEnabled,
 	}
 	if f.Searchable {
