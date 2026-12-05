@@ -22,6 +22,9 @@ type LookupFilter struct {
 	Type            string                `json:"type,omitempty"`
 	Unit            string                `json:"unit,omitempty"`
 	DefaultOperator string                `json:"defaultOperator,omitempty"`
+	// Placeholder is the hint the filter's empty control shows, as the filter
+	// declared it (PlaceholderFilter); absent when it declared none.
+	Placeholder string `json:"placeholder,omitempty"`
 	// TimeEnabled offers a clock on a range control. Absent leaves the browser to
 	// decide from Type alone, which is what every control that is not a range does.
 	TimeEnabled *bool `json:"timeEnabled,omitempty"`

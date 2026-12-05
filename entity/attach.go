@@ -59,6 +59,9 @@ func (a *attachedFilter[ListOpts]) LookupUnit() string { return a.nf.Unit }
 
 func (a *attachedFilter[ListOpts]) LookupDefaultOperator() string { return a.nf.DefaultOperator }
 
+// LookupPlaceholder returns the hint declared by the reusable filter definition.
+func (a *attachedFilter[ListOpts]) LookupPlaceholder() string { return a.nf.Placeholder }
+
 // LookupLimit returns the filter's own option cap, or zero to take the default.
 func (a *attachedFilter[ListOpts]) LookupLimit() int { return a.nf.Limit }
 

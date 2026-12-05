@@ -54,9 +54,10 @@ var _ = Describe("Use/As typed adapter", func() {
 	BeforeEach(func() {
 		resetFilterRegistry()
 		RegisterFilter(NamedFilter{
-			Name:   "users",
-			Unit:   "team",
-			Source: StaticOptions(map[string]api.Textable{"u1": api.Text{Content: "Alice"}, "u2": api.Text{Content: "Bob"}}),
+			Name:        "users",
+			Unit:        "team",
+			Placeholder: "User name or ID",
+			Source:      StaticOptions(map[string]api.Textable{"u1": api.Text{Content: "Alice"}, "u2": api.Text{Content: "Bob"}}),
 		})
 	})
 
@@ -92,6 +93,10 @@ var _ = Describe("Use/As typed adapter", func() {
 
 	It("carries unit metadata through an attached named filter", func() {
 		Expect(Use[attachTaskOpts]("users").As("owner").LookupUnit()).To(Equal("team"))
+	})
+
+	It("carries the declared placeholder through an attached named filter", func() {
+		Expect(Use[attachTaskOpts]("users").As("owner").LookupPlaceholder()).To(Equal("User name or ID"))
 	})
 
 	It("panics when the referenced filter is not registered", func() {

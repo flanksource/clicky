@@ -274,6 +274,10 @@ func resolveLookupOptions[T any](ctx context.Context, spec lookupSpec[T], opts T
 		if err := validateDefaultOperator(meta.Type, meta.DefaultOperator); err != nil {
 			return nil, fmt.Errorf("filter %q: %w", filter.Key(), err)
 		}
+		var placeholder string
+		if declared, ok := filter.(PlaceholderFilter); ok {
+			placeholder = declared.LookupPlaceholder()
+		}
 		f := filter
 		searchable := filterIsSearchable(f)
 		limit := 0
@@ -286,6 +290,7 @@ func resolveLookupOptions[T any](ctx context.Context, spec lookupSpec[T], opts T
 			Type:            meta.Type,
 			Unit:            meta.Unit,
 			DefaultOperator: meta.DefaultOperator,
+			Placeholder:     placeholder,
 			Multi:           meta.Multi,
 			Searchable:      searchable,
 			Limit:           limit,

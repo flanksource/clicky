@@ -221,6 +221,13 @@ type DefaultOperatorFilter interface {
 	LookupDefaultOperator() string
 }
 
+// PlaceholderFilter is an OPTIONAL extension a Filter may implement to declare
+// the hint its empty control shows (e.g. "Name or GUID"). It is sent as the
+// lookup entry's placeholder; a client never synthesizes one from the label.
+type PlaceholderFilter interface {
+	LookupPlaceholder() string
+}
+
 // LimitedFilter is an OPTIONAL extension a Filter may implement to cap its own
 // option set below the package ceiling. It is unparameterized because the cap is
 // a property of the filter's cardinality, not of the entity it is attached to.
@@ -334,6 +341,13 @@ func (l liftedFilter[Outer, Inner]) LookupUnit() string {
 func (l liftedFilter[Outer, Inner]) LookupDefaultOperator() string {
 	if filter, ok := l.inner.(DefaultOperatorFilter); ok {
 		return filter.LookupDefaultOperator()
+	}
+	return ""
+}
+
+func (l liftedFilter[Outer, Inner]) LookupPlaceholder() string {
+	if filter, ok := l.inner.(PlaceholderFilter); ok {
+		return filter.LookupPlaceholder()
 	}
 	return ""
 }
