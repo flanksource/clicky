@@ -62,6 +62,10 @@ type FieldInfo struct {
 	// published action schema, so a front end renders the real choices instead
 	// of hardcoding a list that drifts from the server's.
 	Enum []string
+	// FileInput, from a `file:"true"` tag, marks a string flag or the args
+	// field as naming local files that a remote client uploads (MarkFileInput,
+	// MarkFileArgs).
+	FileInput bool
 }
 
 // durationValue implements pflag.Value for duration.Duration

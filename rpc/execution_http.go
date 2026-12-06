@@ -25,6 +25,7 @@ func (s *SwaggerServer) executeCommandCore(r *http.Request) (any, *ExecutionResp
 
 func (s *SwaggerServer) executeOperation(r *http.Request, operation *RPCOperation) (any, *ExecutionResponse, int, error) {
 	request, err := s.executor.ExtractRequestFromHTTP(r, operation)
+	defer cleanupRequest(request)
 	if err != nil {
 		response := &ExecutionResponse{
 			Success: false, Error: fmt.Sprintf("Failed to extract parameters: %v", err), Input: request,
@@ -53,6 +54,14 @@ func (s *SwaggerServer) executeOperation(r *http.Request, operation *RPCOperatio
 		return response, response, http.StatusInternalServerError, err
 	}
 	return data, metadata, status, nil
+}
+
+// cleanupRequest removes a request's uploads once its response is written. A
+// failure leaves files behind but does not change the answer, so it is logged.
+func cleanupRequest(request *ExecutionRequest) {
+	if err := request.Cleanup(); err != nil {
+		logger.Warnf("request cleanup: %v", err)
+	}
 }
 
 // statusForError honors the status an error classified itself with. A handler
@@ -175,6 +184,7 @@ func hasLookup(operation *RPCOperation) bool {
 
 func (s *SwaggerServer) handleLookupCommand(w http.ResponseWriter, r *http.Request, operation *RPCOperation) {
 	request, err := s.executor.ExtractRequestFromHTTP(r, operation)
+	defer cleanupRequest(request)
 	if err != nil {
 		if s.structuredErrorResponses() {
 			s.writeStatusError(w, r, http.StatusBadRequest, "invalid_parameters", fmt.Errorf("extract parameters: %w", err))

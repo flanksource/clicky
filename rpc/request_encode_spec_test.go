@@ -2,6 +2,10 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -33,6 +37,14 @@ type encodeListOpts struct {
 
 func (encodeListOpts) GetName() string { return "list" }
 
+type encodeUploadOpts struct {
+	Plans  []string `args:"true" file:"true" required:"true" help:"Plan files"`
+	Config string   `flag:"config" file:"true" help:"Config file"`
+	Note   string   `flag:"note" help:"Note"`
+}
+
+func (encodeUploadOpts) GetName() string { return "upload" }
+
 var _ = Describe("EncodeRequest", func() {
 	var root, policy *cobra.Command
 	var executor *CommandExecutor
@@ -44,6 +56,7 @@ var _ = Describe("EncodeRequest", func() {
 		entity.AddNamedCommand("get", policy, encodeGetOpts{}, func(encodeGetOpts) (string, error) { return "", nil })
 		entity.AddNamedCommand("recalculate", policy, encodeActionOpts{}, func(encodeActionOpts) (string, error) { return "", nil })
 		entity.AddNamedCommand("list", policy, encodeListOpts{}, func(encodeListOpts) (string, error) { return "", nil })
+		entity.AddNamedCommand("upload", policy, encodeUploadOpts{}, func(encodeUploadOpts) (string, error) { return "", nil })
 		copyCmd := &cobra.Command{Use: "copy", Args: cobra.RangeArgs(1, 2), RunE: func(*cobra.Command, []string) error { return nil }}
 		copyCmd.Flags().Bool("force", false, "Overwrite")
 		copyCmd.Flags().String("hidden-knob", "", "Internal")
@@ -111,5 +124,77 @@ var _ = Describe("EncodeRequest", func() {
 	It("refuses a query positional the server would split on its comma", func() {
 		_, _, _, err := encode("policy", "list", "a,b")
 		Expect(err).To(MatchError(ContainSubstring(`argument "a,b" contains a comma`)))
+	})
+
+	Describe("file inputs", func() {
+		var dir, plan, config string
+
+		BeforeEach(func() {
+			dir = GinkgoT().TempDir()
+			plan, config = filepath.Join(dir, "plan, one.yaml"), filepath.Join(dir, "config.json")
+			Expect(os.WriteFile(plan, []byte("kind: TestPlan\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile(config, []byte(`{"env":"uat"}`), 0o600)).To(Succeed())
+		})
+
+		decode := func(exec *CommandExecutor, argv ...string) (*ExecutionRequest, error) {
+			encoded, _, _, err := encode(argv...)
+			Expect(err).NotTo(HaveOccurred())
+			req, err := encoded.HTTPRequest(context.Background(), "http://server.example")
+			Expect(err).NotTo(HaveOccurred())
+			op := exec.FindOperation(req.Method, req.URL.EscapedPath())
+			Expect(op).NotTo(BeNil())
+			decoded, err := exec.ExtractRequestFromHTTP(req, op)
+			DeferCleanup(decoded.Cleanup)
+			return decoded, err
+		}
+
+		readAll := func(paths ...string) []string {
+			var contents []string
+			for _, path := range paths {
+				data, err := os.ReadFile(path)
+				Expect(err).NotTo(HaveOccurred())
+				contents = append(contents, filepath.Base(path)+"="+string(data))
+			}
+			return contents
+		}
+
+		It("publishes file flags and file positionals as x-clicky-file in the schema", func() {
+			cmd, _, err := root.Find([]string{"policy", "upload"})
+			Expect(err).NotTo(HaveOccurred())
+			op, err := NewConverter(DefaultConfig()).ConvertCommand(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(op.Schema.Properties["config"].Extensions).To(HaveKeyWithValue("x-clicky-file", true))
+			Expect(op.Schema.Properties["args"].Extensions).To(HaveKeyWithValue("x-clicky-file", true))
+			Expect(op.Schema.Properties["note"].Extensions).NotTo(HaveKey("x-clicky-file"))
+		})
+
+		It("uploads the files as multipart and decodes them to server-side copies, other flags unchanged", func() {
+			decoded, err := decode(executor, "policy", "upload", plan, "--config", config, "--note", "x, y")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decoded.Flags).To(HaveKeyWithValue("note", "x, y"))
+			Expect(decoded.Flags).To(HaveLen(2))
+			Expect(decoded.Flags["config"]).NotTo(Equal(config))
+			Expect(readAll(decoded.Args...)).To(Equal([]string{"plan, one.yaml=kind: TestPlan\n"}))
+			Expect(readAll(decoded.Flags["config"])).To(Equal([]string{`config.json={"env":"uat"}`}))
+
+			Expect(decoded.Cleanup()).To(Succeed())
+			_, err = os.Stat(decoded.Args[0])
+			Expect(os.IsNotExist(err)).To(BeTrue(), "upload removed after cleanup, got %v", err)
+		})
+
+		It("refuses a directory with a clear error before sending anything", func() {
+			_, _, _, err := encode("policy", "upload", dir)
+			Expect(err).To(MatchError(ContainSubstring(dir + " is a directory")))
+		})
+
+		It("refuses an upload larger than the executor's cap", func() {
+			service, err := NewConverter(DefaultConfig()).ConvertCommandTree(root)
+			Expect(err).NotTo(HaveOccurred())
+			capped := NewCommandExecutor(service, &ExecutorConfig{Enabled: true, PathPrefix: "/api/v1", MaxUploadBytes: 4})
+			_, err = decode(capped, "policy", "upload", plan)
+			var status *entity.StatusError
+			Expect(errors.As(err, &status)).To(BeTrue(), "got %v", err)
+			Expect(status.StatusCode()).To(Equal(http.StatusRequestEntityTooLarge))
+		})
 	})
 })

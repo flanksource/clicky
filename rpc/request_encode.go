@@ -28,6 +28,16 @@ type EncodedRequest struct {
 	// positional parameter as an array. Nil for every other method, which the
 	// executor reads from the query string only.
 	Body map[string]any
+	// Files are the local files the file inputs name. When there are any, the
+	// request is multipart/form-data: Body's values as form fields and each
+	// file as a part the server saves and passes to the command as a path.
+	Files []FilePart
+}
+
+// FilePart is one local file sent as a part named after its parameter.
+type FilePart struct {
+	Field string
+	Path  string
 }
 
 // EncodeRequest turns the flags and args cobra parsed for cmd into the request
@@ -81,11 +91,17 @@ func EncodeRequest(op *RPCOperation, cmd *cobra.Command, args []string) (*Encode
 
 	encoded := &EncodedRequest{Method: strings.ToUpper(op.Method), Path: path, Query: url.Values{}}
 	bodyMethod := encoded.Method == http.MethodPost || encoded.Method == http.MethodPut
+	if encoded.Files, err = fileParts(op, params, positional, flagValues, args); err != nil {
+		return nil, err
+	}
+	if len(encoded.Files) > 0 && !bodyMethod {
+		return nil, fmt.Errorf("%s uploads files, which needs a POST or PUT operation, not %s", op.Name, encoded.Method)
+	}
 	if bodyMethod {
 		encoded.Body = map[string]any{}
 	}
 	for name, value := range flagValues {
-		if params[name].In == "path" {
+		if params[name].In == "path" || params[name].File {
 			continue
 		}
 		if bodyMethod {
@@ -94,7 +110,7 @@ func EncodeRequest(op *RPCOperation, cmd *cobra.Command, args []string) (*Encode
 			encoded.Query.Set(name, value)
 		}
 	}
-	if positional != nil && positional.In != "path" && len(args) > 0 {
+	if positional != nil && positional.In != "path" && !positional.File && len(args) > 0 {
 		if bodyMethod {
 			encoded.Body[positional.Name] = append([]string(nil), args...)
 		} else {
@@ -115,7 +131,15 @@ func (e *EncodedRequest) HTTPRequest(ctx context.Context, baseURL string) (*http
 		target += "?" + e.Query.Encode()
 	}
 	var body io.Reader
-	if e.Body != nil {
+	contentType := "application/json"
+	switch {
+	case len(e.Files) > 0:
+		form, formType, err := e.multipartBody()
+		if err != nil {
+			return nil, fmt.Errorf("encode %s %s upload: %w", e.Method, e.Path, err)
+		}
+		body, contentType = form, formType
+	case e.Body != nil:
 		data, err := json.Marshal(e.Body)
 		if err != nil {
 			return nil, fmt.Errorf("encode %s %s body: %w", e.Method, e.Path, err)
@@ -126,8 +150,8 @@ func (e *EncodedRequest) HTTPRequest(ctx context.Context, baseURL string) (*http
 	if err != nil {
 		return nil, err
 	}
-	if e.Body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", contentType)
 	}
 	return req, nil
 }

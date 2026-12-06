@@ -133,6 +133,9 @@ type RPCParameter struct {
 	Positional bool `json:"positional,omitempty"`
 	// Items distinguishes typed repeatable flags from opaque JSON arrays.
 	Items *Property `json:"items,omitempty"`
+	// File marks a parameter whose values name local files: a remote client
+	// uploads them as multipart parts (flags.MarkFileInput, flags.MarkFileArgs).
+	File bool `json:"file,omitempty"`
 }
 
 // RPCService represents a collection of RPC operations.
