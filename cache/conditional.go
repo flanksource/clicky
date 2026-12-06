@@ -57,8 +57,9 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := time.Now()
 	for _, guard := range batch.Guards {
-		m.dropIfExpired(guard.Key)
+		m.dropIfExpiredAt(guard.Key, now)
 		value, ok := m.strings[guard.Key]
 		if _, sortedSet := m.zsets[guard.Key]; sortedSet {
 			return false, fmt.Errorf("conditional guard requires a string key")
@@ -67,7 +68,6 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 			return false, nil
 		}
 	}
-	now := time.Now()
 	for _, write := range batch.Writes {
 		delete(m.zsets, write.Key)
 		if write.Delete {

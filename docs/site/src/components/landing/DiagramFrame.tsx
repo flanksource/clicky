@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 // facet renders a diagram at a fixed canvas width with its arrows baked in, so
 // the page scales the whole iframe to the column rather than reflowing it.
@@ -20,13 +20,13 @@ export function DiagramFrame({ src, width, title }: { src: string; width: number
     return () => observer.disconnect();
   }, [width]);
 
-  const measure = () => {
+  const measure = useCallback(() => {
     const document = frameRef.current?.contentDocument;
     const root = document?.getElementById('facet-root');
     if (!document?.body || !root) throw new Error(`diagram ${src} has no #facet-root; re-render it with facet html`);
     document.body.style.margin = '0';
     setHeight(Math.ceil(root.getBoundingClientRect().height));
-  };
+  }, [src]);
 
   // A statically rendered page can finish loading the iframe before React
   // hydrates and attaches onLoad, so measure now if it is already complete.
@@ -34,7 +34,7 @@ export function DiagramFrame({ src, width, title }: { src: string; width: number
     if (frameRef.current?.contentDocument?.readyState === 'complete' && frameRef.current.contentDocument.body?.childElementCount) {
       measure();
     }
-  }, []);
+  }, [measure]);
 
   return (
     <div ref={wrapperRef} className="w-full overflow-hidden rounded-2xl border border-night-edge" style={{ height: height * scale || undefined }}>
@@ -42,6 +42,7 @@ export function DiagramFrame({ src, width, title }: { src: string; width: number
         ref={frameRef}
         src={src}
         title={title}
+        sandbox="allow-same-origin"
         onLoad={measure}
         scrolling="no"
         className="block border-0"
