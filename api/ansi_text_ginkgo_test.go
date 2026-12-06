@@ -47,7 +47,9 @@ var _ = Describe("ANSIText", func() {
 		Expect(strings.Join([]string{lines[0].HTML(), lines[1].HTML()}, "")).To(ContainSubstring("color:#0dbc79"))
 	})
 
-	It("bounds multiline TextTree labels to terminal width", func() {
+	It("bounds multiline TextTree labels to a pinned terminal width", func() {
+		SetTerminalWidth(80)
+		DeferCleanup(InvalidateTerminalSize)
 		long := strings.Repeat("x", 2_000)
 		tree := TextTree{Node: Text{}.Append("fixture").NewLine().Add(ANSIText{Content: "\x1b[31m" + long + "\x1b[0m"})}
 

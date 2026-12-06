@@ -1,54 +1,45 @@
 package formatters
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/flanksource/clicky/api"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"golang.org/x/term"
 )
 
-func TestNormalizeTreeLabel(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"empty", "", ""},
-		{"single line", "hello", "hello"},
-		{"already clean multiline", "a\nb\nc", "a\nb\nc"},
-		{"leading blank", "\nhello", "hello"},
-		{"trailing blank", "hello\n", "hello"},
-		{"leading and trailing blank", "\n\nhello\n\n", "hello"},
-		{"doubled internal blank dropped", "a\n\n\nb", "a\nb"},
-		{"single internal blank dropped", "a\n\nb", "a\nb"},
-		{"trailing spaces trimmed", "a   \nb\t", "a\nb"},
-		{"line of only spaces dropped", "a\n   \nb", "a\nb"},
-		{"leading line of only spaces dropped", "   \na", "a"},
-		{"mixed: trailing space + blanks all dropped", "root  \n\n\nchild line\n  \n\ntail  ", "root\nchild line\ntail"},
+var _ = Describe("TreeFormatter label width", func() {
+	longLabel := "expected status Active but got Pending " + strings.Repeat("x", 160) + " END"
+	format := func() string {
+		root := &api.SimpleTreeNode{
+			Label:    "suite",
+			Children: []api.TreeNode{&api.SimpleTreeNode{Label: longLabel}},
+		}
+		return NewTreeFormatter(api.DefaultTheme(), true, nil).FormatTreeFromRoot(root)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeTreeLabel(tt.input)
-			if got != tt.expected {
-				t.Errorf("normalizeTreeLabel(%q) = %q, want %q", tt.input, got, tt.expected)
-			}
-		})
-	}
-}
+	BeforeEach(func() {
+		GinkgoT().Setenv("COLUMNS", "")
+		api.InvalidateTerminalSize()
+		DeferCleanup(api.InvalidateTerminalSize)
+	})
 
-func TestNormalizeTreeLabelIdempotent(t *testing.T) {
-	in := "root\n\nchild line\n\ntail"
-	once := normalizeTreeLabel(in)
-	twice := normalizeTreeLabel(once)
-	if once != twice {
-		t.Errorf("normalizeTreeLabel not idempotent: once=%q twice=%q", once, twice)
-	}
-	if strings.Contains(once, "\n\n") {
-		t.Errorf("normalizeTreeLabel left an internal blank line: %q", once)
-	}
-}
+	It("keeps a long label whole when stderr is not a terminal", func() {
+		Expect(term.IsTerminal(int(os.Stderr.Fd()))).To(BeFalse(), "spec requires stderr redirected away from a terminal")
+		Expect(format()).To(ContainSubstring(longLabel))
+	})
+
+	It("truncates a long label to a pinned terminal width", func() {
+		api.SetTerminalWidth(40)
+		out := format()
+		Expect(out).NotTo(ContainSubstring(" END"))
+		Expect(out).To(ContainSubstring("…"))
+	})
+})
 
 // blankGutterLine matches a rendered tree line carrying only tree-connector
 // glyphs (│ ├ ╰ └ ─) and whitespace — a line where the node label contributed

@@ -18,7 +18,9 @@ func (n multilineTreeNode) Pretty() api.Text            { return n.label }
 func (n multilineTreeNode) GetChildren() []api.TreeNode { return n.children }
 
 var _ = Describe("TreeFormatter multiline labels", func() {
-	It("renders Textable children and bounds every physical line", func() {
+	It("renders Textable children and bounds every physical line to a pinned width", func() {
+		api.SetTerminalWidth(80)
+		DeferCleanup(api.InvalidateTerminalSize)
 		long := strings.Repeat("x", 2_000)
 		root := multilineTreeNode{
 			label: api.Text{}.Append("fixture").NewLine().Add(api.ANSIText{Content: "\x1b[31m" + long + "\x1b[0m"}),

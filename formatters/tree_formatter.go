@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss/tree"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/flanksource/clicky/api"
 )
 
@@ -141,29 +140,6 @@ func buildNoTreeDataMessage(data *api.PrettyData) string {
 	return msg.String()
 }
 
-// normalizeTreeLabel removes trailing whitespace per line and drops every blank
-// line from a node label so multi-line labels don't render stray "│"-gutter
-// blank lines. lipgloss prefixes every physical line of a multi-line label with
-// the continuation gutter, so a blank line surfaces as a bare gutter line. A
-// node label is a single tree row's content, not a paragraph — blank-line
-// spacing that reads well in flat output is noise inside the tree.
-func normalizeTreeLabel(s string) string {
-	return normalizeTreeLabelWidth(s, api.GetTerminalWidth())
-}
-
-func normalizeTreeLabelWidth(s string, maxWidth int) string {
-	lines := strings.Split(s, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimRight(line, " \t")
-		if strings.TrimSpace(ansi.Strip(line)) == "" {
-			continue
-		}
-		out = append(out, ansi.Truncate(line, maxWidth, "…"))
-	}
-	return strings.Join(out, "\n")
-}
-
 // buildLipglossTree builds a lipgloss tree structure from a TreeNode
 func (f *TreeFormatter) buildLipglossTree(node api.TreeNode, depth int) *tree.Tree {
 	if node == nil {
@@ -174,16 +150,15 @@ func (f *TreeFormatter) buildLipglossTree(node api.TreeNode, depth int) *tree.Tr
 	prettyText := node.Pretty()
 
 	// Render the complete Text value so Textable children remain visible in
-	// tree labels, then bound each physical line to the terminal width left at
-	// this depth. ANSI-aware truncation preserves SGR state and prevents one
-	// long captured-output line from forcing lipgloss to pad every sibling.
+	// tree labels; api.NormalizeTreeLabel bounds each line to a measured
+	// terminal width and leaves redirected output whole.
 	var nodeLabel string
 	if f.NoColor {
 		nodeLabel = prettyText.String()
 	} else {
 		nodeLabel = prettyText.ANSI()
 	}
-	nodeLabel = normalizeTreeLabelWidth(nodeLabel, max(1, api.GetTerminalWidth()-depth*4-2))
+	nodeLabel = api.NormalizeTreeLabel(nodeLabel, depth)
 
 	// Handle compact list node specially
 	if compactNode, ok := node.(*api.CompactListNode); ok && f.Options.Compact {
