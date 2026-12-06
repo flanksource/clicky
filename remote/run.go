@@ -56,8 +56,15 @@ func (e *Error) Unwrap() error {
 	return nil
 }
 
+// CallOptions tunes one remote execution.
+type CallOptions struct {
+	// NoWait returns an entity.TaskHandle for a background run the server
+	// started instead of following the run to its result.
+	NoWait bool
+}
+
 // Run executes cmd with its parsed args on target and renders the result.
-func Run(ctx context.Context, target *Target, cmd *cobra.Command, args []string) error {
+func Run(ctx context.Context, target *Target, cmd *cobra.Command, args []string, opts CallOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -66,7 +73,7 @@ func Run(ctx context.Context, target *Target, cmd *cobra.Command, args []string)
 			return err
 		}
 	}
-	result, err := Call(ctx, target, cmd, args)
+	result, err := Call(ctx, target, cmd, args, opts)
 	if err != nil {
 		return err
 	}
@@ -80,8 +87,11 @@ func Run(ctx context.Context, target *Target, cmd *cobra.Command, args []string)
 
 // Call executes cmd with its parsed args on target and returns the decoded
 // result: a value of the command's declared response type, or the execution
-// envelope (with captured stdout) for a command that declares none.
-func Call(ctx context.Context, target *Target, cmd *cobra.Command, args []string) (any, error) {
+// envelope (with captured stdout) for a command that declares none. When the
+// server answers with entity.TaskIDHeader the command started a background
+// run: Call follows it (see Follow) and returns the run's result, or, with
+// opts.NoWait, returns its entity.TaskHandle at once.
+func Call(ctx context.Context, target *Target, cmd *cobra.Command, args []string, opts CallOptions) (any, error) {
 	config := rpc.DefaultConfig()
 	config.PathPrefix = strings.TrimRight(target.pathPrefix(), "/")
 	op, err := rpc.NewConverter(config).ConvertCommand(cmd)
@@ -100,17 +110,8 @@ func Call(ctx context.Context, target *Target, cmd *cobra.Command, args []string
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	for key, value := range target.Headers {
-		req.Header.Set(key, value)
-	}
-	if target.Token != nil {
-		token, err := target.Token(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
+	if err := target.authorize(ctx, req); err != nil {
+		return nil, err
 	}
 
 	resp, err := target.httpClient().Do(req)
@@ -124,6 +125,12 @@ func Call(ctx context.Context, target *Target, cmd *cobra.Command, args []string
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, responseError(target, op, resp, body)
+	}
+	if runID := resp.Header.Get(entity.TaskIDHeader); runID != "" {
+		if opts.NoWait {
+			return entity.TaskHandle{TaskID: runID}, nil
+		}
+		return Follow(ctx, target, runID)
 	}
 	if op.ContextDataFunc == nil && op.DataFunc == nil {
 		var envelope rpc.ExecutionResponse
