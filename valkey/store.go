@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	// opTimeout caps a round-trip that carries no payload to speak of, so a
-	// store operation never stalls the caller; MGet and Set grow it. Mirrors the
-	// timeout the cache browser applies to its single-key ops.
+	// opTimeout is the default cap of a round-trip that carries no payload to
+	// speak of, so a store operation never stalls the caller; MGet and Set grow
+	// it. WithOpTimeout replaces it.
 	opTimeout = 250 * time.Millisecond
 
 	// mgetBatch is how many keys one MGet round trip reads, which bounds what a
@@ -60,8 +60,27 @@ type kvStore struct {
 // least 30 seconds when operations need the full payload budget, since the
 // client's connection health checks use that timeout. Commands already sent
 // to the server may still complete after cancellation.
-func NewStore(client valkey.Client) cache.Store {
-	return &kvStore{client: client, opTimeout: opTimeout, payloadTimeout: payloadTimeout}
+func NewStore(client valkey.Client, opts ...StoreOption) cache.Store {
+	store := &kvStore{client: client, opTimeout: opTimeout, payloadTimeout: payloadTimeout}
+	for _, opt := range opts {
+		opt(store)
+	}
+	return store
+}
+
+// StoreOption tunes a store built by NewStore.
+type StoreOption func(*kvStore)
+
+// WithOpTimeout replaces the 250ms budget of a small-value round trip (Get,
+// Del, Expire, the sorted-set ops) and the base that Set and MGet grow from.
+// The default suits opportunistic lookups that may miss; a caller that aborts
+// when a read fails should give the store a budget its server can meet. It
+// panics on a non-positive timeout.
+func WithOpTimeout(timeout time.Duration) StoreOption {
+	if timeout <= 0 {
+		panic(fmt.Sprintf("valkey.WithOpTimeout: timeout must be positive, got %s", timeout))
+	}
+	return func(s *kvStore) { s.opTimeout = timeout }
 }
 
 func (s *kvStore) ctx(parent context.Context) (context.Context, context.CancelFunc) {
@@ -92,7 +111,7 @@ func (s *kvStore) setTimeout(size int) time.Duration {
 	return min(s.opTimeout+time.Duration(float64(size)/(1<<20)*float64(perMBTimeout)), s.payloadTimeout)
 }
 
-// Get reads one small value inside opTimeout. Read a value of megabytes with
+// Get reads one small value inside the op timeout. Read a value of megabytes with
 // MGet, whose budget grows.
 func (s *kvStore) Get(ctx context.Context, key string) ([]byte, error) {
 	ctx, cancel := s.ctx(ctx)

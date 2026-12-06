@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"os"
 	"slices"
@@ -79,6 +80,37 @@ var _ = Describe("Valkey store budgets", func() {
 			return false
 		})
 		Expect(setLargeValue(valkey.NewStore(client), context.Background())).To(Succeed())
+	})
+
+	Describe("a GET slower than the default op budget", func() {
+		const getLatency = 400 * time.Millisecond
+
+		BeforeEach(func() {
+			Expect(server.Set("key", "value")).To(Succeed())
+			server.Server().SetPreHook(func(_ *miniserver.Peer, cmd string, _ ...string) bool {
+				if cmd == "GET" {
+					time.Sleep(getLatency)
+				}
+				return false
+			})
+		})
+
+		It("times out with the default op timeout", func() {
+			client, err := valkeygo.NewClient(options)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(client.Close)
+			_, err = valkey.NewStore(client).Get(context.Background(), "key")
+			Expect(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)).To(BeTrue(), "got %v", err)
+		})
+
+		It("returns the value when WithOpTimeout outlasts the latency", func() {
+			client, err := valkeygo.NewClient(options)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(client.Close)
+			value, err := valkey.NewStore(client, valkey.WithOpTimeout(5*getLatency)).Get(context.Background(), "key")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(value)).To(Equal("value"))
+		})
 	})
 
 	DescribeTable("retries a transport deadline returned before the attempt context expires",
