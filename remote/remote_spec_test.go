@@ -166,7 +166,7 @@ var _ = Describe("remote execution", func() {
 		cmd, rest, err := client.Find(argv)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cmd.ParseFlags(rest)).To(Succeed())
-		return Call(context.Background(), target, cmd, cmd.Flags().Args())
+		return Call(context.Background(), target, cmd, cmd.Flags().Args(), CallOptions{})
 	}
 
 	execute := func(argv ...string) (string, error) {

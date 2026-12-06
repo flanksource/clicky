@@ -152,6 +152,11 @@ func (s *SwaggerServer) writeExecutionResult(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
+	if handle, ok := data.(entity.BackgroundTask); ok && handle.BackgroundTaskID() != "" {
+		w.Header().Set(entity.TaskIDHeader, handle.BackgroundTaskID())
+		entity.ExposeHeaders(w.Header(), entity.TaskIDHeader)
+	}
+
 	options := extractFormatOpts(r)
 	body := data
 	if isStructuredWireFormat(options.Format) && metadata != nil && !metadata.DataIsStructured {

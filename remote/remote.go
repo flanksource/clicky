@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -43,6 +44,10 @@ type Target struct {
 	LoginHint string
 	// HTTPClient sends the requests; nil means http.DefaultClient.
 	HTTPClient *http.Client
+	// TaskPathPrefix is where the server mounts the task API
+	// (task.RegisterHandlers), followed when a command starts a background run.
+	// Empty means the executor's PathPrefix.
+	TaskPathPrefix string
 }
 
 func (t *Target) pathPrefix() string {
@@ -50,6 +55,31 @@ func (t *Target) pathPrefix() string {
 		return DefaultPathPrefix
 	}
 	return t.PathPrefix
+}
+
+func (t *Target) taskPathPrefix() string {
+	if t.TaskPathPrefix == "" {
+		return strings.TrimRight(t.pathPrefix(), "/")
+	}
+	return strings.TrimRight(t.TaskPathPrefix, "/")
+}
+
+// authorize adds the target's headers and bearer token to req.
+func (t *Target) authorize(ctx context.Context, req *http.Request) error {
+	for key, value := range t.Headers {
+		req.Header.Set(key, value)
+	}
+	if t.Token == nil {
+		return nil
+	}
+	token, err := t.Token(ctx)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return nil
 }
 
 func (t *Target) httpClient() *http.Client {
@@ -65,6 +95,10 @@ type Options struct {
 	// locally. It is called after flag parsing and the persistent pre-runs, so
 	// it may read --context style flags.
 	Resolve func(cmd *cobra.Command) (*Target, error)
+	// NoWait reports whether cmd should return the id of a background run the
+	// server started instead of following it to completion, e.g. from a host
+	// --no-wait flag. Nil always follows.
+	NoWait func(cmd *cobra.Command) bool
 }
 
 // MarkClientCommand makes a command (and its subtree) always run in this
@@ -97,7 +131,7 @@ func Install(root *cobra.Command, opts Options) {
 	}
 	visit(root, func(cmd *cobra.Command) {
 		if cmd.Runnable() {
-			wrap(cmd, opts.Resolve)
+			wrap(cmd, opts)
 		}
 	})
 }
@@ -109,7 +143,7 @@ func visit(cmd *cobra.Command, fn func(*cobra.Command)) {
 	}
 }
 
-func wrap(cmd *cobra.Command, resolve func(*cobra.Command) (*Target, error)) {
+func wrap(cmd *cobra.Command, opts Options) {
 	runE, run := cmd.RunE, cmd.Run
 	cmd.Run = nil
 	cmd.RunE = func(c *cobra.Command, args []string) error {
@@ -123,7 +157,7 @@ func wrap(cmd *cobra.Command, resolve func(*cobra.Command) (*Target, error)) {
 		if IsClientCommand(c) {
 			return local()
 		}
-		target, err := resolve(c)
+		target, err := opts.Resolve(c)
 		if err != nil {
 			return err
 		}
@@ -133,6 +167,6 @@ func wrap(cmd *cobra.Command, resolve func(*cobra.Command) (*Target, error)) {
 		if entity.IsLocalOnly(c) {
 			return fmt.Errorf("%s runs only in this process and cannot run against the remote context %q; select a local context to use it", c.CommandPath(), target.Name)
 		}
-		return Run(c.Context(), target, c, args)
+		return Run(c.Context(), target, c, args, CallOptions{NoWait: opts.NoWait != nil && opts.NoWait(c)})
 	}
 }
