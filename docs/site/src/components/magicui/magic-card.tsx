@@ -3,7 +3,8 @@
 // House adaptation: the card surface is night-card (var(--color-card)), not the
 // page canvas, so tiles read as raised surfaces with a hairline edge.
 import { useCallback, useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
-import { motion, useMotionTemplate, useMotionValue } from 'motion/react';
+import { domAnimation, LazyMotion, useMotionTemplate, useMotionValue } from 'motion/react';
+import * as m from 'motion/react-m';
 import { cn } from './utils';
 
 interface MagicCardProps {
@@ -70,36 +71,38 @@ export function MagicCard({
   }, [reset]);
 
   return (
-    <motion.div
-      className={cn('group relative isolate overflow-hidden rounded-[inherit] border border-transparent', className)}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={reset}
-      style={{
-        background: useMotionTemplate`
-          linear-gradient(var(--color-card) 0 0) padding-box,
-          radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
-            ${gradientFrom},
-            ${gradientTo},
-            var(--color-border) 100%
-          ) border-box
-        `,
-      }}
-    >
-      <div className="absolute inset-px z-20 rounded-[inherit] bg-card" />
-      <motion.div
-        suppressHydrationWarning
-        className="pointer-events-none absolute inset-px z-30 rounded-[inherit] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+    <LazyMotion features={domAnimation}>
+      <m.div
+        className={cn('group relative isolate overflow-hidden rounded-[inherit] border border-transparent', className)}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={reset}
         style={{
           background: useMotionTemplate`
+            linear-gradient(var(--color-card) 0 0) padding-box,
             radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
-              ${gradientColor},
-              transparent 100%
-            )
+              ${gradientFrom},
+              ${gradientTo},
+              var(--color-border) 100%
+            ) border-box
           `,
-          opacity: gradientOpacity,
         }}
-      />
-      <div className="relative z-40 h-full">{children}</div>
-    </motion.div>
+      >
+        <div className="absolute inset-px z-20 rounded-[inherit] bg-card" />
+        <m.div
+          suppressHydrationWarning
+          className="pointer-events-none absolute inset-px z-30 rounded-[inherit] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          style={{
+            background: useMotionTemplate`
+              radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
+                ${gradientColor},
+                transparent 100%
+              )
+            `,
+            opacity: gradientOpacity,
+          }}
+        />
+        <div className="relative z-40 h-full">{children}</div>
+      </m.div>
+    </LazyMotion>
   );
 }
