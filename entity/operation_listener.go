@@ -154,7 +154,7 @@ func observeGeneratedCommand(ctx context.Context, cmd *cobra.Command, flags map[
 func changedFlagMap(cmd *cobra.Command) map[string]string {
 	flagMap := map[string]string{}
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagMap[f.Name] = flagMapValue(f)
+		flagMap[f.Name] = FlagRequestValue(f)
 	})
 	return flagMap
 }

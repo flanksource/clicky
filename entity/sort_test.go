@@ -123,7 +123,7 @@ func TestSortableEntityRequiresSortCarrier(t *testing.T) {
 }
 
 func TestEntityWrapperPreservesStructSortMetadata(t *testing.T) {
-	columns := entityWithID[sortableEntity]{Inner: sortableEntity{}}.Columns()
+	columns := entityWithID{Inner: sortableEntity{}}.Columns()
 	keys := map[string]string{}
 	for _, column := range columns {
 		keys[column.Name] = column.SortKey

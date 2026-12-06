@@ -309,7 +309,7 @@ func generateListCommand(parent *cobra.Command, entity EntityInfo, op EntityOper
 		RunE: func(c *cobra.Command, args []string) error {
 			flagMap := make(map[string]string)
 			c.Flags().Visit(func(f *pflag.Flag) {
-				flagMap[f.Name] = flagMapValue(f)
+				flagMap[f.Name] = FlagRequestValue(f)
 			})
 			result, err := runEntityOp(c, op, flagMap, args)
 			if err != nil {
@@ -398,7 +398,7 @@ func generateIDCommand(parent *cobra.Command, spec idCommand) {
 			if hasFlags {
 				flagMap = make(map[string]string)
 				c.Flags().Visit(func(f *pflag.Flag) {
-					flagMap[f.Name] = flagMapValue(f)
+					flagMap[f.Name] = FlagRequestValue(f)
 				})
 			}
 			result, err := runEntityOp(c, op, flagMap, args)
@@ -475,7 +475,7 @@ func generateBodyCommand(parent *cobra.Command, verb, short string, op EntityOpe
 		RunE: func(c *cobra.Command, args []string) error {
 			flagMap := make(map[string]string)
 			c.Flags().Visit(func(f *pflag.Flag) {
-				flagMap[f.Name] = flagMapValue(f)
+				flagMap[f.Name] = FlagRequestValue(f)
 			})
 
 			// For update, first arg is ID
@@ -566,7 +566,7 @@ func generateBulkActionCommand(parent *cobra.Command, ba BulkActionInfo) {
 		RunE: func(c *cobra.Command, args []string) error {
 			flagMap := make(map[string]string)
 			c.Flags().Visit(func(f *pflag.Flag) {
-				flagMap[f.Name] = flagMapValue(f)
+				flagMap[f.Name] = FlagRequestValue(f)
 			})
 			if len(args) == 0 && flagMap["filter"] == "" {
 				if ba.FilterFunc == nil && ba.ContextFilterFunc == nil {

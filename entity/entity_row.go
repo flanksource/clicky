@@ -10,25 +10,43 @@ import (
 )
 
 // withEntityIDs wraps each EntityItem in the slice to include a _id field in JSON output.
-func withEntityIDs[T EntityItem](items []T) []entityWithID[T] {
-	result := make([]entityWithID[T], len(items))
+func withEntityIDs[T EntityItem](items []T) []entityWithID {
+	result := make([]entityWithID, len(items))
 	for i, item := range items {
-		result[i] = entityWithID[T]{ID: item.GetID(), Inner: item}
+		result[i] = entityWithID{ID: item.GetID(), Inner: item}
 	}
 	return result
 }
 
-type entityWithID[T EntityItem] struct {
-	ID    string `json:"_id"`
-	Inner T
+var entityItemType = reflect.TypeFor[EntityItem]()
+
+// WithEntityIDs wraps each row of a slice of EntityItem values with its _id, as
+// an entity list renders them, for rows that arrive as a reflected slice (a
+// remote list decoded into its row type). It reports false for any other value.
+func WithEntityIDs(rows any) (any, bool) {
+	value := reflect.ValueOf(rows)
+	if value.Kind() != reflect.Slice || !value.Type().Elem().Implements(entityItemType) {
+		return nil, false
+	}
+	result := make([]entityWithID, value.Len())
+	for i := range value.Len() {
+		item := value.Index(i).Interface().(EntityItem)
+		result[i] = entityWithID{ID: item.GetID(), Inner: item}
+	}
+	return result, true
 }
 
-func (e entityWithID[T]) GetID() string   { return e.ID }
-func (e entityWithID[T]) GetName() string { return e.Inner.GetName() }
+type entityWithID struct {
+	ID    string `json:"_id"`
+	Inner EntityItem
+}
 
-func (e entityWithID[T]) Columns() []api.ColumnDef {
+func (e entityWithID) GetID() string   { return e.ID }
+func (e entityWithID) GetName() string { return e.Inner.GetName() }
+
+func (e entityWithID) Columns() []api.ColumnDef {
 	withID := func(columns []api.ColumnDef) []api.ColumnDef {
-		columns = api.MustMergeSortableColumns(reflect.TypeFor[T](), columns)
+		columns = api.MustMergeSortableColumns(reflect.TypeOf(e.Inner), columns)
 		for _, column := range columns {
 			if column.Name == "_id" {
 				return columns
@@ -55,7 +73,7 @@ func (e entityWithID[T]) Columns() []api.ColumnDef {
 	return withID(columns)
 }
 
-func (e entityWithID[T]) Row() map[string]any {
+func (e entityWithID) Row() map[string]any {
 	withID := func(row map[string]any) map[string]any {
 		next := make(map[string]any, len(row)+1)
 		next["_id"] = e.ID
@@ -84,7 +102,7 @@ func (e entityWithID[T]) Row() map[string]any {
 	return withID(row)
 }
 
-func (e entityWithID[T]) PrettyRow(opts interface{}) map[string]api.Text {
+func (e entityWithID) PrettyRow(opts interface{}) map[string]api.Text {
 	if row, ok := entityPrettyRow(any(e.Inner), opts); ok {
 		next := make(map[string]api.Text, len(row)+1)
 		next["_id"] = api.Text{Content: e.ID}
@@ -216,7 +234,7 @@ func addPrettyRowValue(cell api.Text, value any) api.Text {
 	}
 }
 
-func (e entityWithID[T]) MarshalJSON() ([]byte, error) {
+func (e entityWithID) MarshalJSON() ([]byte, error) {
 	data, err := json.Marshal(e.Inner)
 	if err != nil {
 		return nil, err

@@ -20,13 +20,13 @@ var (
 	multiFilterType  = reflect.TypeOf(MultiFilter{})
 )
 
-// flagMapValue returns the string form of f suitable for round-tripping
-// through buildOpts (which calls flag.Value.Set). For slice-valued flags
-// pflag's Value.String() wraps the CSV in brackets like "[a,b,c]", and
-// re-Setting that string makes the brackets part of the first element.
-// SliceValue gives us the underlying []string so we can re-encode as the
-// plain CSV that Set expects.
-func flagMapValue(f *pflag.Flag) string {
+// FlagRequestValue returns the string form of f suitable for round-tripping
+// through buildOpts (which calls flag.Value.Set) and the HTTP request binder.
+// For slice-valued flags pflag's Value.String() wraps the CSV in brackets like
+// "[a,b,c]", and re-Setting that string makes the brackets part of the first
+// element. SliceValue gives us the underlying []string so we can re-encode as
+// the plain CSV that Set expects.
+func FlagRequestValue(f *pflag.Flag) string {
 	if sv, ok := f.Value.(pflag.SliceValue); ok {
 		items := sv.GetSlice()
 		if len(items) == 0 {
