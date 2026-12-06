@@ -80,9 +80,27 @@ pin() {
   # module tidy instead of failing the next unrelated PR.
   for i in "${pinned[@]}"; do
     echo "go mod tidy -diff: ${dirs[$i]}"
-    GOWORK=off go -C "${dirs[$i]}" mod tidy -diff
+    tidy_pinned "$i"
   done
 }
+
+tidy_pinned() (
+  local i=$1 scratch snapshot
+  if printf '%s' "${jsons[$i]}" | jq -e --arg p "$root" 'any(.Replace[]?; .Old.Path == $p)' >/dev/null; then
+    GOWORK=off go -C "${dirs[$i]}" mod tidy -diff
+    return
+  fi
+  # The root tag does not exist during preparation. Resolve this checkout using
+  # a temporary mod file, leaving the published module free of local replaces.
+  mkdir -p .tmp
+  scratch=$(mktemp -d "$top/.tmp/submodule-tidy.XXXXXX")
+  trap 'rm -f "$scratch/go.mod" "$scratch/go.sum"; rmdir "$scratch"' EXIT
+  snapshot="$scratch/go.mod"
+  cp "${dirs[$i]}/go.mod" "$snapshot"
+  cp "${dirs[$i]}/go.sum" "$scratch/go.sum"
+  GOWORK=off go -C "${dirs[$i]}" mod edit -modfile="$snapshot" -replace="$root=$top"
+  GOWORK=off go -C "${dirs[$i]}" mod tidy -diff -modfile="$snapshot"
+)
 
 tags() {
   local i got
