@@ -37,11 +37,15 @@ func NewMemory() Store {
 // passed. Caller holds m.mu. This is the single point where lazy expiry is
 // applied, so every command observes a consistent live keyspace.
 func (m *memory) dropIfExpired(key string) bool {
+	return m.dropIfExpiredAt(key, time.Now())
+}
+
+func (m *memory) dropIfExpiredAt(key string, now time.Time) bool {
 	exp, ok := m.expiry[key]
 	if !ok {
 		return false
 	}
-	if time.Now().Before(exp) {
+	if now.Before(exp) {
 		return false
 	}
 	delete(m.strings, key)

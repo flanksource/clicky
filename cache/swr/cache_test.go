@@ -66,6 +66,33 @@ var _ = Describe("Tiered observations", func() {
 		Expect(values).To(BeEmpty())
 	})
 
+	It("serves shared data until the exact fractional-millisecond deadline", func() {
+		const id = "short-lived-issue"
+		const content = "current contents"
+		cfg.Policy.StaleFor = 500 * time.Microsecond
+		writer, err := New[string](cfg)
+		Expect(err).NotTo(HaveOccurred())
+		reader, err := New[string](cfg)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writer.Revalidate(ctx, scope, Refresh[string]{IDs: []string{id}, Load: func(context.Context, map[string]string) (map[string]Loaded[string], error) {
+			return map[string]Loaded[string]{id: {Data: content, Revision: "1"}}, nil
+		}})).To(Succeed())
+
+		deadline := now.Add(cfg.Policy.FreshFor + cfg.Policy.StaleFor)
+		now = deadline.Add(-time.Nanosecond)
+		values, err := reader.Lookup(ctx, scope, []string{id})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values[id].Data).To(Equal(content))
+		Expect(values[id].Tier).To(Equal("shared"))
+		Expect(values[id].State).To(Equal(Stale))
+		for _, instant := range []time.Time{deadline, deadline.Add(time.Nanosecond)} {
+			now = instant
+			values, err = reader.Lookup(ctx, scope, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(values).To(BeEmpty())
+		}
+	})
+
 	It("fences a refresh that observed the old head before deletion", func() {
 		state, err := New[string](cfg)
 		Expect(err).NotTo(HaveOccurred())

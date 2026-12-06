@@ -3,7 +3,8 @@
 // MotionConfig reducedMotion="user" keeps opacity animations running, so the
 // flickering squares are dropped explicitly instead.
 import { useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { domAnimation, LazyMotion, useReducedMotion } from 'motion/react';
+import * as m from 'motion/react-m';
 import { cn } from './utils';
 
 export interface AnimatedGridPatternProps extends ComponentPropsWithoutRef<'svg'> {
@@ -54,13 +55,10 @@ export function AnimatedGridPattern({
 
   const updateSquarePosition = useCallback(
     (squareId: number) => {
-      setSquares((currentSquares) => {
-        const current = currentSquares[squareId];
-        if (!current || current.id !== squareId) return currentSquares;
-        const nextSquares = currentSquares.slice();
-        nextSquares[squareId] = { ...current, pos: getPos(), iteration: current.iteration + 1 };
-        return nextSquares;
-      });
+      const pos = getPos();
+      setSquares((currentSquares) => currentSquares.map((square) =>
+        square.id === squareId ? { ...square, pos, iteration: square.iteration + 1 } : square,
+      ));
     },
     [getPos],
   );
@@ -73,25 +71,20 @@ export function AnimatedGridPattern({
 
   useEffect(() => {
     const element = containerRef.current;
-    let resizeObserver: ResizeObserver | null = null;
-    if (element) {
-      resizeObserver = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          setDimensions((currentDimensions) => {
-            const nextWidth = entry.contentRect.width;
-            const nextHeight = entry.contentRect.height;
-            if (currentDimensions.width === nextWidth && currentDimensions.height === nextHeight) {
-              return currentDimensions;
-            }
-            return { width: nextWidth, height: nextHeight };
-          });
+    if (!element) return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setDimensions((currentDimensions) => {
+        if (currentDimensions.width === width && currentDimensions.height === height) {
+          return currentDimensions;
         }
+        return { width, height };
       });
-      resizeObserver.observe(element);
-    }
-    return () => {
-      if (resizeObserver) resizeObserver.disconnect();
-    };
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
 
   return (
@@ -108,10 +101,10 @@ export function AnimatedGridPattern({
       </defs>
       <rect width="100%" height="100%" fill={`url(#${id})`} />
       <svg x={x} y={y} className="overflow-visible">
-        {reduceMotion
-          ? null
-          : squares.map(({ pos: [squareX, squareY], id, iteration }, index) => (
-              <motion.rect
+        {!reduceMotion && (
+          <LazyMotion features={domAnimation}>
+            {squares.map(({ pos: [squareX, squareY], id, iteration }, index) => (
+              <m.rect
                 initial={{ opacity: 0 }}
                 animate={{ opacity: maxOpacity }}
                 transition={{ duration, repeat: 1, delay: index * 0.1, repeatType: 'reverse', repeatDelay }}
@@ -125,6 +118,8 @@ export function AnimatedGridPattern({
                 strokeWidth="0"
               />
             ))}
+          </LazyMotion>
+        )}
       </svg>
     </svg>
   );

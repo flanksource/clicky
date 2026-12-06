@@ -67,7 +67,13 @@ func (c codec) encode(key string, v any, observation observation) ([]byte, error
 	copy(out, "GSC1")
 	out[4] = encoding
 	binary.BigEndian.PutUint64(out[5:13], uint64(observation.ValidatedAt.UnixMilli()))
-	binary.BigEndian.PutUint64(out[13:21], uint64(observation.ServeUntil.UnixMilli()))
+	// The head enforces the exact deadline. Round the frame deadline up so
+	// the millisecond timestamp cannot reject a body before the head expires.
+	serveUntil := observation.ServeUntil.UnixMilli()
+	if observation.ServeUntil.Nanosecond()%int(time.Millisecond) != 0 {
+		serveUntil++
+	}
+	binary.BigEndian.PutUint64(out[13:21], uint64(serveUntil))
 	binary.BigEndian.PutUint32(out[21:25], uint32(len(raw)))
 	digest := sha256.Sum256([]byte(key))
 	copy(out[25:], digest[:])

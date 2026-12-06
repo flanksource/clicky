@@ -17,6 +17,7 @@ out/
 
 # Go workspace file
 go.work
+!/cache/swr/go.work
 
 # IDE files
 .vscode/
@@ -111,6 +112,7 @@ examples/enitity/webapp/dist/
 !examples/enitity/webapp/dist/index.html
 examples/enitity/enitity
 go.work.sum
+!/cache/swr/go.work.sum
 .todos/
 todos-bak/
 specs/
