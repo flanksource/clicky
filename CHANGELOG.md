@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.107](https://github.com/flanksource/clicky/compare/v1.21.106...v1.21.107) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* **tree:** don't truncate labels when output isn't a terminal ([2b4f3f1](https://github.com/flanksource/clicky/commit/2b4f3f19cb5ad33028227744732f3dc9427c01c9))
+* **valkey:** make the per-operation timeout configurable ([6439a7b](https://github.com/flanksource/clicky/commit/6439a7b8a680e8ace960dc48f125db5acb9c3514))
+
 ## [1.21.106](https://github.com/flanksource/clicky/compare/v1.21.105...v1.21.106) (2026-12-06)
 
 
