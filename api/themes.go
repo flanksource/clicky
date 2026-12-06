@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"strconv"
 	"sync/atomic"
 
 	"github.com/flanksource/clicky/api/tailwind"
@@ -230,6 +231,11 @@ const (
 var (
 	terminalWidth  atomic.Int32
 	terminalHeight atomic.Int32
+
+	measureTerminalWidth = func() (int, error) {
+		width, _, err := term.GetSize(int(os.Stderr.Fd()))
+		return width, err
+	}
 )
 
 func init() {
@@ -268,16 +274,28 @@ func SetTerminalWidth(width int) {
 // label to a single `…`. A non-positive size is unmeasured, never a real width,
 // so it is neither returned nor cached.
 func GetTerminalWidth() int {
+	width, _ := TerminalWidth()
+	return width
+}
+
+// TerminalWidth returns the output width and whether it was measured: pinned
+// with SetTerminalWidth, set in COLUMNS, or read from a terminal on stderr.
+// When unmeasured (output redirected to a file or pipe) the width is
+// defaultTerminalWidth, a layout hint only — callers must not truncate
+// content to it.
+func TerminalWidth() (int, bool) {
 	if w := terminalWidth.Load(); w > 0 {
-		return int(w)
+		return int(w), true
 	}
-	width, _, err := term.GetSize(int(os.Stderr.Fd()))
+	if columns, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && columns > 0 {
+		return columns, true
+	}
+	width, err := measureTerminalWidth()
 	if err != nil || width <= 0 {
-		return defaultTerminalWidth
+		return defaultTerminalWidth, false
 	}
 	terminalWidth.Store(int32(width))
-
-	return width
+	return width, true
 }
 
 // SetTerminalLines pins the height, with the same rule as SetTerminalWidth: a

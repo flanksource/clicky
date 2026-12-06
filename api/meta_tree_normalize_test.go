@@ -6,7 +6,60 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+// longTreeLabel is wider than any width the specs pin, and wider than the
+// 120-column layout fallback, so any truncation shows up as a missing tail.
+var longTreeLabel = "expected status Active but got Pending " + strings.Repeat("x", 160) + " END"
+
+func unmeasuredTerminal() {
+	GinkgoT().Setenv("COLUMNS", "")
+	previous := measureTerminalWidth
+	measureTerminalWidth = func() (int, error) { return 0, nil }
+	DeferCleanup(func() { measureTerminalWidth = previous })
+	InvalidateTerminalSize()
+	DeferCleanup(InvalidateTerminalSize)
+}
+
+var _ = Describe("TextTree label width", func() {
+	nested := func() TextTree {
+		return NewTree[TreeNode](&SimpleTreeNode{
+			Label:    "suite",
+			Children: []TreeNode{&SimpleTreeNode{Label: longTreeLabel}},
+		})
+	}
+
+	It("keeps a long label whole when no terminal width was measured", func() {
+		unmeasuredTerminal()
+		Expect(nested().String()).To(ContainSubstring(longTreeLabel))
+	})
+
+	It("truncates a long label to a width pinned with SetTerminalWidth", func() {
+		unmeasuredTerminal()
+		const pinned = 40
+		SetTerminalWidth(pinned)
+		out := nested().String()
+		Expect(out).NotTo(ContainSubstring(" END"))
+		Expect(out).To(ContainSubstring("…"))
+		for _, line := range strings.Split(out, "\n") {
+			Expect(ansi.StringWidth(line)).To(BeNumerically("<=", pinned), line)
+		}
+	})
+
+	It("truncates a long label to the width set in COLUMNS", func() {
+		unmeasuredTerminal()
+		GinkgoT().Setenv("COLUMNS", "50")
+		Expect(nested().String()).NotTo(ContainSubstring(" END"))
+	})
+
+	It("keeps long child labels whole in markdown even with a pinned width", func() {
+		unmeasuredTerminal()
+		SetTerminalWidth(40)
+		Expect(nested().Markdown()).To(Equal("suite\n  " + longTreeLabel))
+	})
+})
 
 func TestNormalizeTreeLabel(t *testing.T) {
 	tests := []struct {
@@ -14,7 +67,10 @@ func TestNormalizeTreeLabel(t *testing.T) {
 		input    string
 		expected string
 	}{
+		{"empty", "", ""},
 		{"single line", "hello", "hello"},
+		{"leading and trailing blank", "\n\nhello\n\n", "hello"},
+		{"mixed trailing space and blanks", "root  \n\n\nchild line\n  \n\ntail  ", "root\nchild line\ntail"},
 		{"clean multiline", "a\nb\nc", "a\nb\nc"},
 		{"leading blank", "\nhello", "hello"},
 		{"trailing blank", "hello\n", "hello"},
@@ -27,8 +83,8 @@ func TestNormalizeTreeLabel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeTreeLabel(tt.input); got != tt.expected {
-				t.Errorf("normalizeTreeLabel(%q) = %q, want %q", tt.input, got, tt.expected)
+			if got := NormalizeTreeLabel(tt.input, 0); got != tt.expected {
+				t.Errorf("NormalizeTreeLabel(%q) = %q, want %q", tt.input, got, tt.expected)
 			}
 		})
 	}

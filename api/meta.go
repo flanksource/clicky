@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// normalizeTreeLabel drops blank lines from a tree-node label and trims
+// NormalizeTreeLabel drops blank lines from a tree-node label and trims
 // trailing whitespace per line. lipgloss prefixes every physical line of a
 // multi-line node label with the tree continuation gutter, so a blank line
 // (including one that is only ANSI escape codes) renders as a bare "│"-gutter
@@ -22,18 +22,24 @@ import (
 // spacing that reads well in flat output is noise inside the tree. Operates on
 // already-rendered text (ANSI or plain): a line counts as blank when its
 // ANSI-stripped, space-trimmed form is empty.
-func normalizeTreeLabel(s string) string {
-	return normalizeTreeLabelWidth(s, GetTerminalWidth())
-}
-
-func normalizeTreeLabelWidth(s string, width int) string {
+//
+// When the terminal width was measured (see TerminalWidth), each line is also
+// truncated to the width left after depth levels of tree connectors. Output
+// that isn't going to a terminal keeps every label whole.
+func NormalizeTreeLabel(s string, depth int) string {
+	width, measured := TerminalWidth()
+	width = max(1, width-depth*4-2)
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		if strings.TrimSpace(ansi.Strip(line)) == "" {
 			continue
 		}
-		out = append(out, ansi.Truncate(strings.TrimRight(line, " \t"), width, "…"))
+		line = strings.TrimRight(line, " \t")
+		if measured {
+			line = ansi.Truncate(line, width, "…")
+		}
+		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
 }
@@ -300,7 +306,7 @@ func (tt TextTree) Visit(visitor VisitorFunc) bool {
 }
 
 // treeLabel renders the node's label for a terminal tree at the given depth,
-// normalized and truncated to the width left after depth connectors.
+// normalized by NormalizeTreeLabel.
 func (tt TextTree) treeLabel(withColors bool, depth int) string {
 	if tt.Node == nil {
 		return ""
@@ -309,7 +315,7 @@ func (tt TextTree) treeLabel(withColors bool, depth int) string {
 	if withColors {
 		render = Textable.ANSI
 	}
-	return normalizeTreeLabelWidth(render(tt.Node), max(1, GetTerminalWidth()-depth*4-2))
+	return NormalizeTreeLabel(render(tt.Node), depth)
 }
 
 func (tt TextTree) HTML() string {
@@ -331,7 +337,7 @@ func (tt TextTree) Markdown() string {
 	}
 	for _, child := range tt.Children {
 		child.depth = tt.depth + 1
-		n += "\n" + child.String()
+		n += "\n" + child.Markdown()
 	}
 	return n
 }
