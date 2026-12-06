@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.108](https://github.com/flanksource/clicky/compare/v1.21.107...v1.21.108) (2026-12-06)
+
+
+### ⚡ Performance Improvements
+
+* **docs:** Lazy-load motion features in magicui border-beam and magic-card ([4cb8f63](https://github.com/flanksource/clicky/commit/4cb8f638f04a9c07b373806c594a42adb843c56e))
+
+
+### ✨ Features
+
+* **cache:** add tiered SWR storage ([f71ade4](https://github.com/flanksource/clicky/commit/f71ade45f05d2ddd0878f635b5a109712e8b4b26))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** round SWR frame deadline up to exact fractional-millisecond expiry ([a6d3588](https://github.com/flanksource/clicky/commit/a6d35881b2f6f283ee9e017d052af45d19c45f20))
+
 ## [1.21.107](https://github.com/flanksource/clicky/compare/v1.21.106...v1.21.107) (2026-12-06)
 
 
