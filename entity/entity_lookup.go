@@ -38,7 +38,7 @@ func buildFilterCompletionBinderWithOptions[T any](filters []Filter[T], prepare 
 					if f.Name == filter.Key() {
 						return
 					}
-					flagMap[f.Name] = flagMapValue(f)
+					flagMap[f.Name] = FlagRequestValue(f)
 				})
 
 				opts, err := buildOpts[T](flagMap)

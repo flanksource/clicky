@@ -82,21 +82,21 @@ func TestWrappedEntityPrettyAndHTMLFormatting(t *testing.T) {
 	}{
 		{
 			name: "table provider",
-			input: []entityWithID[sampleTableEntity]{
+			input: []entityWithID{
 				{ID: "1", Inner: sampleTableEntity{ID: "1", Name: "Disbursement", Status: "Ready"}},
 			},
 			contains: []string{"Disbursement", "Ready"},
 		},
 		{
 			name: "pretty row",
-			input: []entityWithID[samplePrettyRowEntity]{
+			input: []entityWithID{
 				{ID: "2", Inner: samplePrettyRowEntity{ID: "2", Name: "Claim", Status: "Queued"}},
 			},
 			contains: []string{"Claim", "Queued"},
 		},
 		{
 			name: "table provider preferred over pretty row",
-			input: []entityWithID[sampleDualEntity]{
+			input: []entityWithID{
 				{ID: "3", Inner: sampleDualEntity{sampleTableEntity: sampleTableEntity{ID: "3", Name: "table-provider-value", Status: "table-provider-status"}}},
 			},
 			contains: []string{"table-provider-value", "table-provider-status"},
@@ -104,7 +104,7 @@ func TestWrappedEntityPrettyAndHTMLFormatting(t *testing.T) {
 		},
 		{
 			name: "plain struct",
-			input: []entityWithID[samplePlainEntity]{
+			input: []entityWithID{
 				{ID: "4", Inner: samplePlainEntity{ID: "4", Name: "Inquiry", Status: "Active"}},
 			},
 			contains: []string{"Inquiry", "Active"},
@@ -146,21 +146,21 @@ func TestWrappedEntityClickyRowsIncludeHiddenID(t *testing.T) {
 	}{
 		{
 			name: "table provider",
-			input: []entityWithID[sampleTableEntity]{
+			input: []entityWithID{
 				{ID: "table-id", Inner: sampleTableEntity{ID: "table-id", Name: "Disbursement", Status: "Ready"}},
 			},
 			wantID: "table-id",
 		},
 		{
 			name: "pretty row",
-			input: []entityWithID[samplePrettyRowEntity]{
+			input: []entityWithID{
 				{ID: "pretty-id", Inner: samplePrettyRowEntity{ID: "pretty-id", Name: "Claim", Status: "Queued"}},
 			},
 			wantID: "pretty-id",
 		},
 		{
 			name: "plain struct",
-			input: []entityWithID[samplePlainEntity]{
+			input: []entityWithID{
 				{ID: "plain-id", Inner: samplePlainEntity{ID: "plain-id", Name: "Inquiry", Status: "Active"}},
 			},
 			wantID: "plain-id",

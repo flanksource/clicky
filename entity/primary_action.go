@@ -35,7 +35,7 @@ func generatePrimaryAction(entityCmd *cobra.Command, action ActionInfo) {
 	entityCmd.RunE = func(c *cobra.Command, args []string) error {
 		flagMap := make(map[string]string)
 		c.Flags().Visit(func(f *pflag.Flag) {
-			flagMap[f.Name] = flagMapValue(f)
+			flagMap[f.Name] = FlagRequestValue(f)
 		})
 		result, err := runEntityOp(c, op, flagMap, args)
 		if err != nil {
