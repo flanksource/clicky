@@ -2,9 +2,11 @@ package valkey_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"iter"
+	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -34,6 +36,38 @@ func newClient() (valkeygo.Client, *miniredis.Miniredis) {
 	Expect(err).NotTo(HaveOccurred())
 	return client, mr
 }
+
+var _ = Describe("Conditional publication", func() {
+	It("publishes a head and checkpoint only while the lease still matches", func(ctx SpecContext) {
+		var client valkeygo.Client
+		if address := os.Getenv("CLICKY_TEST_REDIS_ADDRESS"); address != "" {
+			var err error
+			client, err = valkeygo.NewClient(valkeygo.ClientOption{InitAddress: []string{address}, DisableCache: true})
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			var server *miniredis.Miniredis
+			client, server = newClient()
+			DeferCleanup(server.Close)
+		}
+		DeferCleanup(client.Close)
+		store := valkey.NewStore(client).(cache.ConditionalStore)
+		scope := "{clicky-swr-test-" + rand.Text() + "}:"
+		lease, head, checkpoint := scope+"lease", scope+"head", scope+"checkpoint"
+		Expect(store.Set(ctx, lease, []byte("leader"), time.Minute)).To(Succeed())
+		batch := cache.ConditionalBatch{
+			Guards: []cache.Guard{{Key: lease, Value: []byte("previous-leader")}},
+			Writes: []cache.Write{{Key: head, Value: []byte("revision"), TTL: time.Minute},
+				{Key: checkpoint, Value: []byte("watermark"), TTL: time.Minute}},
+		}
+		applied, err := store.Apply(ctx, batch)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(applied).To(BeFalse())
+		Expect(store.Get(ctx, checkpoint)).Error().To(MatchError(cache.ErrKeyNotFound))
+		batch.Guards[0].Value = []byte("leader")
+		Expect(store.Apply(ctx, batch)).To(BeTrue())
+		Expect(store.Get(ctx, checkpoint)).To(Equal([]byte("watermark")))
+	})
+})
 
 // The prompt and metrics stores are written once over cache.Store. These specs
 // run the same behaviour against both backends — the dependency-free in-memory
