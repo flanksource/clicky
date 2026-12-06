@@ -5,7 +5,7 @@ go 1.27.4
 replace github.com/flanksource/clicky => ../
 
 require (
-	github.com/flanksource/clicky v1.21.104
+	github.com/flanksource/clicky v1.21.105
 	github.com/spf13/cobra v1.10.2
 )
 

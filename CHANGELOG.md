@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.105](https://github.com/flanksource/clicky/compare/v1.21.104...v1.21.105) (2026-12-06)
+
+
+### ✨ Features
+
+* **remote:** run CLI commands on a logged-in server over the executor routes ([fca54c5](https://github.com/flanksource/clicky/commit/fca54c5334a1a42861eca7b0cf15086a7264031f))
+
 ## [1.21.104](https://github.com/flanksource/clicky/compare/v1.21.103...v1.21.104) (2026-12-05)
 
 
