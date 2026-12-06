@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.106](https://github.com/flanksource/clicky/compare/v1.21.105...v1.21.106) (2026-12-06)
+
+
+### ✨ Features
+
+* **remote:** follow background task runs started by remote commands ([f152f48](https://github.com/flanksource/clicky/commit/f152f48815e7a89528f5a3567fcb6cf280a85892))
+* **rpc:** upload single-file inputs as multipart for remote execution ([14924a5](https://github.com/flanksource/clicky/commit/14924a5efa098dc5c948e9414ca9b50e6bdeaefc))
+
 ## [1.21.105](https://github.com/flanksource/clicky/compare/v1.21.104...v1.21.105) (2026-12-06)
 
 
