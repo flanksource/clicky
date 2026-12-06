@@ -110,6 +110,10 @@ func addPositionalParameter(cmd *cobra.Command, schema *Schema, parameters []RPC
 	if typ == "array" {
 		property.Items = &Property{Type: "string"}
 	}
+	file := flags.HasFileArgs(cmd)
+	if file {
+		property.Extensions = withFileExtension(nil)
+	}
 	if !queryOnly {
 		schema.Properties[name] = property
 		if required {
@@ -117,7 +121,16 @@ func addPositionalParameter(cmd *cobra.Command, schema *Schema, parameters []RPC
 		}
 	}
 	// In is updated to "path" later if the parameter appears in the URL.
-	return append(parameters, RPCParameter{Name: name, Type: typ, Description: description, Required: required, In: "query", Positional: true, Items: property.Items})
+	return append(parameters, RPCParameter{Name: name, Type: typ, Description: description, Required: required, In: "query", Positional: true, Items: property.Items, File: file})
+}
+
+// withFileExtension adds the file-input marker to a property's schema metadata.
+func withFileExtension(metadata map[string]any) map[string]any {
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata[flags.FileInputExtension] = true
+	return metadata
 }
 
 // addFlagParameters publishes the command's own flags. LocalNonPersistentFlags
@@ -142,6 +155,10 @@ func (c *Converter) addFlagParameters(cmd *cobra.Command, schema *Schema, parame
 		}
 		if typ, ok := metadata["type"]; ok && typ != param.Type && flagErr == nil {
 			flagErr = fmt.Errorf("--%s schema type %v disagrees with flag type %s", flag.Name, typ, param.Type)
+		}
+		if flags.IsFileInput(flag) {
+			param.File = true
+			metadata = withFileExtension(metadata)
 		}
 		// Boolean flags always have defaults, so they are never required.
 		if flag.Value.Type() != "bool" && c.isFlagRequired(cmd, flag.Name) {

@@ -97,6 +97,10 @@ func parseStructFieldsRecursive(structType reflect.Type, fieldPath []int, fields
 			CLIFileRead:  cliFileRead,
 			RPCFileRead:  rpcFileRead,
 			Enum:         splitEnumTag(field.Tag.Get("enum")),
+			FileInput:    field.Tag.Get("file") == "true",
+		}
+		if err := validateFileInput(info); err != nil {
+			return fmt.Errorf("field %s: %w", field.Name, err)
 		}
 		if err := validateDefault(info); err != nil {
 			return fmt.Errorf("field %s: invalid default %q: %w", field.Name, info.DefaultValue, err)
@@ -106,6 +110,26 @@ func parseStructFieldsRecursive(structType reflect.Type, fieldPath []int, fields
 	}
 
 	return nil
+}
+
+// validateFileInput refuses a `file:"true"` tag on a field that cannot name
+// files: a flag names one file (string), the args field one or more.
+func validateFileInput(info FieldInfo) error {
+	if !info.FileInput {
+		return nil
+	}
+	kind := info.FieldType.Kind()
+	stringSlice := kind == reflect.Slice && info.FieldType.Elem().Kind() == reflect.String
+	switch {
+	case info.IsArgs && (kind == reflect.String || stringSlice):
+		if info.FlagName != "" && info.FlagName != "-" {
+			return fmt.Errorf("file tag on an args field that is also --%s: tag the flag or the args, not both", info.FlagName)
+		}
+		return nil
+	case !info.IsArgs && kind == reflect.String && info.FlagName != "" && info.FlagName != "-":
+		return nil
+	}
+	return fmt.Errorf("file tag needs a string flag or a string/[]string args field, not %s", info.FieldType)
 }
 
 // validateDefault parses a `default:` tag the way BindFlag will, so a tag the

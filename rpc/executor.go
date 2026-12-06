@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -34,6 +35,10 @@ type ExecutionRequest struct {
 	// HTTP path it is r.Context(); on the CLI path it is cmd.Context(). It is
 	// never serialized — it is transport state, not part of the wire contract.
 	Context context.Context `json:"-"`
+
+	// uploadDir holds the files a multipart request uploaded; Cleanup removes it.
+	uploadDir string
+	uploads   int
 }
 
 // ctx returns the request context, falling back to context.Background() when
@@ -236,9 +241,12 @@ func (e *CommandExecutor) ExtractRequestFromHTTP(r *http.Request, op *RPCOperati
 	// Buffer the body once so the raw (nested) JSON stays available to
 	// context-based entity handlers via RequestFromContext, even though the
 	// flag-flattening below also reads it. The internal decode reads from
-	// bodyBytes; r.Body is reset to a fresh reader for the handler.
+	// bodyBytes; r.Body is reset to a fresh reader for the handler. A multipart
+	// upload is streamed to disk instead, under the upload size cap.
+	bodyMethod := r.Method == http.MethodPost || r.Method == http.MethodPut
+	multipartBody := bodyMethod && isMultipartRequest(r)
 	var bodyBytes []byte
-	if r.Body != nil {
+	if r.Body != nil && !multipartBody {
 		b, err := io.ReadAll(r.Body)
 		if err != nil {
 			return nil, fmt.Errorf("read request body: %w", err)
@@ -271,47 +279,18 @@ func (e *CommandExecutor) ExtractRequestFromHTTP(r *http.Request, op *RPCOperati
 		}
 	}
 
-	// Extract JSON body for POST/PUT requests FIRST (so query params can override).
+	// Extract the body for POST/PUT requests FIRST (so query params can override).
 	// Parse the media type so a charset/boundary param (e.g. "application/json;
 	// charset=utf-8") still matches.
-	if r.Method == "POST" || r.Method == "PUT" {
+	if multipartBody {
+		if err := e.readMultipart(r, op, req); err != nil {
+			return nil, errors.Join(err, req.Cleanup())
+		}
+	} else if bodyMethod {
 		mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if mediaType == "application/json" && len(bodyBytes) > 0 {
-			var bodyData map[string]interface{}
-			if err := json.Unmarshal(bodyBytes, &bodyData); err != nil {
-				return nil, fmt.Errorf("failed to parse JSON body: %w", err)
-			}
-
-			// Handle flat JSON structure where each field is a flag or args
-			positionalKey := ""
-			for key, value := range bodyData {
-				switch {
-				case IsPositionalArgument(op, key):
-					// Two keys both carrying the positional would merge in random map order.
-					if positionalKey != "" {
-						return nil, fmt.Errorf("request body sets positional arguments twice: %q and %q", positionalKey, key)
-					}
-					positionalKey = key
-					req.Args = append(req.Args, operationArgs(value)...)
-				case key == "flags":
-					// Handle nested flags structure for backward compatibility
-					if flagsMap, ok := value.(map[string]interface{}); ok {
-						for flagName, flagValue := range flagsMap {
-							text, err := FlagValue(op, flagName, flagValue)
-							if err != nil {
-								return nil, fmt.Errorf("flag %s: %w", flagName, err)
-							}
-							req.Flags[flagName] = text
-						}
-					}
-				default:
-					// Treat all other fields as flags
-					text, err := FlagValue(op, key, value)
-					if err != nil {
-						return nil, fmt.Errorf("flag %s: %w", key, err)
-					}
-					req.Flags[key] = text
-				}
+			if err := readJSONBody(op, req, bodyBytes); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -349,6 +328,44 @@ func (e *CommandExecutor) ExtractRequestFromHTTP(r *http.Request, op *RPCOperati
 	// A missing required parameter still returns the extracted request, so the
 	// error response can echo the input the caller actually sent.
 	return req, missingRequiredParameter(req, op)
+}
+
+// readJSONBody applies a flat JSON body: each field is a flag, or the
+// positional args, or the nested "flags" object older clients send.
+func readJSONBody(op *RPCOperation, req *ExecutionRequest, bodyBytes []byte) error {
+	var bodyData map[string]interface{}
+	if err := json.Unmarshal(bodyBytes, &bodyData); err != nil {
+		return fmt.Errorf("failed to parse JSON body: %w", err)
+	}
+	positionalKey := ""
+	for key, value := range bodyData {
+		switch {
+		case IsPositionalArgument(op, key):
+			// Two keys both carrying the positional would merge in random map order.
+			if positionalKey != "" {
+				return fmt.Errorf("request body sets positional arguments twice: %q and %q", positionalKey, key)
+			}
+			positionalKey = key
+			req.Args = append(req.Args, operationArgs(value)...)
+		case key == "flags":
+			if flagsMap, ok := value.(map[string]interface{}); ok {
+				for flagName, flagValue := range flagsMap {
+					text, err := FlagValue(op, flagName, flagValue)
+					if err != nil {
+						return fmt.Errorf("flag %s: %w", flagName, err)
+					}
+					req.Flags[flagName] = text
+				}
+			}
+		default:
+			text, err := FlagValue(op, key, value)
+			if err != nil {
+				return fmt.Errorf("flag %s: %w", key, err)
+			}
+			req.Flags[key] = text
+		}
+	}
+	return nil
 }
 
 // queryFlagValue reads a query parameter the way the CLI reads a repeated flag.

@@ -27,6 +27,9 @@ func BindFlag(cmd *cobra.Command, info FieldInfo) *FlagValue {
 	if info.FlagName != "" {
 		annotateFlag(cmd, info)
 	}
+	if info.FileInput && info.IsArgs {
+		MarkFileArgs(cmd)
+	}
 	return fv
 }
 
@@ -182,5 +185,12 @@ func annotateFlag(cmd *cobra.Command, info FieldInfo) {
 
 	if info.Category != "" {
 		SetCategory(cmd.Flags().Lookup(info.FlagName), info.Category)
+	}
+
+	if info.FileInput && !info.IsArgs {
+		// ParseStructFields has already refused a file tag on a non-string flag.
+		if err := MarkFileInput(cmd.Flags().Lookup(info.FlagName)); err != nil {
+			panic(err)
+		}
 	}
 }

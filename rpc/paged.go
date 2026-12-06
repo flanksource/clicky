@@ -197,8 +197,13 @@ func llmToolPageRequest(flags map[string]string) (entity.PageRequest, error) {
 // declared array parameters are (queryFlagValue).
 func (s *SwaggerServer) requestFlags(r *http.Request, op *RPCOperation) (map[string]string, error) {
 	req, err := s.executor.ExtractRequestFromHTTP(r, op)
+	defer cleanupRequest(req)
 	if err != nil {
 		return nil, entity.NewStatusErrorf(http.StatusBadRequest, "invalid_parameters", "%v", err)
+	}
+	if req.uploads > 0 {
+		// The flags outlive this call, and the uploads they would point at do not.
+		return nil, entity.NewStatusErrorf(http.StatusBadRequest, "invalid_parameters", "paged operation %s does not accept file uploads", op.Name)
 	}
 	for key, values := range r.URL.Query() {
 		if strings.HasPrefix(key, "__") || len(values) == 0 {

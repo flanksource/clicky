@@ -28,6 +28,9 @@ type ExecutorConfig struct {
 	Enabled    bool   // Enable dynamic command execution
 	SkipPreRun bool   // Skip pre-run hooks during execution
 	PathPrefix string // Path prefix for execution endpoints (defaults to /api/v1)
+	// MaxUploadBytes caps each file a multipart request uploads to a file
+	// input; a larger one is refused with 413. Zero means DefaultMaxUploadBytes.
+	MaxUploadBytes int64
 }
 
 // ServeConfig holds configuration for the OpenAPI serve command
