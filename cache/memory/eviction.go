@@ -273,6 +273,13 @@ func (c *Cache[V]) trim() {
 			if !over || current != victim || nextExpiry != earliest {
 				return nil, otter.CancelOp
 			}
+			// A deadline can pass while Compute waits for the victim's key lock.
+			if earliest.id != 0 {
+				entry, live := c.values.GetEntryQuietly(earliest.key)
+				if !live || entry.Value.id != earliest.id || entry.ExpiresAtNano != earliest.expiresAt {
+					return nil, otter.CancelOp
+				}
+			}
 			value.evicted = true
 			return nil, otter.InvalidateOp
 		})

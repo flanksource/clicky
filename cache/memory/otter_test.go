@@ -18,6 +18,16 @@ type testClock struct{ now atomic.Int64 }
 func (c *testClock) NowNano() int64                    { return c.now.Load() }
 func (*testClock) Tick(time.Duration) <-chan time.Time { return nil }
 
+type advancingClock struct {
+	testClock
+	advanceAfterRead atomic.Int64
+}
+
+func (c *advancingClock) NowNano() int64 {
+	advance := c.advanceAfterRead.Swap(0)
+	return c.now.Add(advance) - advance
+}
+
 var _ = ginkgo.Describe("Otter options", func() {
 	ctx := context.Background()
 
@@ -120,6 +130,27 @@ var _ = ginkgo.Describe("Otter options", func() {
 		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{
 			{Key: "doc:extended", Value: "x", Found: true}, {Key: "doc:new", Value: "new", Found: true},
 		}))
+	})
+
+	ginkgo.It("reclaims a key that expires between selecting and evicting a live victim", func() {
+		clock := new(advancingClock)
+		clock.now.Store(time.Now().UnixNano())
+		const expiring, live = "small", "newvalue"
+		values, err := NewCache(Options{MaxBytes: int64(len(expiring) + len(live)), EvictionPolicy: EvictLargest}, otter.Options[string, string]{
+			Clock: clock, Executor: func(run func()) { run() },
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values.Set(ctx, "doc:expiring", expiring, 10*time.Second)).To(Succeed())
+		Expect(values.Set(ctx, "doc:live", live, 0)).To(Succeed())
+		unlock := values.capacity.lockWrites()
+		defer unlock()
+		values.capacity.mu.Lock()
+		values.capacity.maxBytes = 10
+		values.capacity.mu.Unlock()
+		clock.now.Add(int64(9 * time.Second))
+		clock.advanceAfterRead.Store(int64(2 * time.Second))
+		values.trim()
+		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{{Key: "doc:live", Value: live, Found: true}}))
 	})
 
 	ginkgo.It("gives byte listeners independent copies and reports sorted-set deletions", func() {
