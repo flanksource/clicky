@@ -24,22 +24,21 @@ func (t *Task) getDuration() string {
 	return text.HumanizeDuration(end.Sub(t.startTime))
 }
 
-// Pretty returns a formatted text representation of the task with its full
-// buffered log history.
+// Pretty returns a formatted task status with a log preview, or all buffered
+// logs for a failure.
 func (t *Task) Pretty() api.Text {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	text, _ := t.prettyWithLogOffset(0)
+	text, _ := t.prettyWithLogOffset(0, true)
 	return text
 }
 
-// prettyPlainDelta renders the task line plus only the log entries not yet
-// emitted by a previous PlainRender tick, then advances the cursor. The buffer
-// itself is preserved for Pretty(), snapshots, and the final tree.
+// prettyPlainDelta renders the task line and new logs without a preview limit
+// before advancing the cursor past them.
 func (t *Task) prettyPlainDelta() api.Text {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	text, total := t.prettyWithLogOffset(t.plainLogsRendered)
+	text, total := t.prettyWithLogOffset(t.plainLogsRendered, false)
 	t.plainLogsRendered = total
 	return text
 }
