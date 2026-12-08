@@ -24,6 +24,7 @@ require (
 	github.com/itchyny/gojq v0.12.19
 	github.com/labstack/echo/v4 v4.16.3
 	github.com/mark3labs/mcp-go v0.56.0
+	github.com/maypok86/otter/v2 v2.4.0
 	github.com/muesli/termenv v0.16.0
 	github.com/mxschmitt/playwright-go v0.6201.1
 	github.com/onsi/ginkgo/v2 v2.33.1
@@ -37,6 +38,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
+	github.com/tidwall/btree v1.8.2
 	github.com/timberio/go-datemath v0.1.0
 	github.com/tj/go-naturaldate v1.3.0
 	github.com/xuri/excelize/v2 v2.11.1
