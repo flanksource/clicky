@@ -176,7 +176,7 @@ func (m *memory) ZRemRangeByScore(_ context.Context, key string, lower, upper Bo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dropIfExpired(key)
-	m.zsets[key].RemoveByScore(func(score float64) bool { return lower.Includes(score, upper) })
+	m.zsets[key].RemoveByScore(func(score float64) bool { return lower.Includes(score, upper) }, nil)
 	m.removeMembers(key)
 	return nil
 }

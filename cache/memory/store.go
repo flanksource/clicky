@@ -41,7 +41,9 @@ func New(opts Options, backend ...otter.Options[string, []byte]) (*Store, error)
 func storeBytes(value storeValue) []byte { return bytes.Clone(value.data) }
 
 func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	return s.cache.Set(ctx, key, storeValue{data: bytes.Clone(value)}, ttl)
+	return s.cache.set(ctx, key, &record[storeValue]{
+		value: storeValue{data: bytes.Clone(value)}, ttl: ttl, searchable: true, skipExpiryPolicy: ttl <= 0,
+	})
 }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {

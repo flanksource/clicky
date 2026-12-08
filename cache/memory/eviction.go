@@ -35,8 +35,8 @@ type capacityEntry struct {
 }
 
 type capacity struct {
-	// Explicit writes hold writers through eviction. Otter's background deletion
-	// listener only takes mu, which is never held across an Otter mutation.
+	// Explicit writes hold writers through eviction. Native load admissions and
+	// deletions update the indexes under mu within Otter's key lock.
 	writers    sync.Mutex
 	mu         sync.Mutex
 	maxBytes   uint64
@@ -162,15 +162,6 @@ func (p *capacity) resize(key string, size func(uint64) uint64) error {
 	return nil
 }
 
-func (p *capacity) setExpiry(key string, id uint64, expiresAt int64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if entry, ok := p.entries[key]; ok && entry.id == id && entry.expiresAt != expiresAt {
-		entry.expiresAt = expiresAt
-		p.replace(entry)
-	}
-}
-
 // replace and unlink are called with mu held.
 func (p *capacity) replace(entry capacityEntry) {
 	if old, ok := p.entries[entry.key]; ok {
@@ -215,9 +206,12 @@ func (c *Cache[V]) trackExpiry(key string) {
 		return
 	}
 	if entry, ok := c.values.GetEntryQuietly(key); ok {
-		c.capacity.setExpiry(key, entry.Value.id, entry.ExpiresAtNano)
+		c.trackReadExpiry(key, entry.Value.id)
 	} else {
-		c.values.Invalidate(key)
+		// A load can publish after the lookup. Only reclaim an expired entry.
+		c.values.ComputeIfPresent(key, func(*record[V]) (*record[V], otter.ComputeOp) {
+			return nil, otter.CancelOp
+		})
 	}
 }
 
@@ -244,9 +238,8 @@ func (c *Cache[V]) trackReadExpiry(key string, id uint64) {
 	}
 }
 
-// trim runs under the writer lock, so a selected key cannot be replaced between
-// selection and invalidation. Checking the earliest deadline through Otter uses
-// its own clock and reclaims expired entries before evicting live ones.
+// trim serializes eviction with explicit writers. A native load can still
+// commit, so check the selected generation and capacity before evicting it.
 func (c *Cache[V]) trim() {
 	if c.capacity == nil {
 		return
@@ -257,15 +250,29 @@ func (c *Cache[V]) trim() {
 			return
 		}
 		if earliest.id != 0 {
-			if _, live := c.values.GetEntryQuietly(earliest.key); !live {
-				c.values.ComputeIfPresent(earliest.key, func(value *record[V]) (*record[V], otter.ComputeOp) {
-					c.trackReadExpiry(earliest.key, value.id)
+			entry, live := c.values.GetEntryQuietly(earliest.key)
+			if !live || entry.Value.id != earliest.id {
+				c.values.Compute(earliest.key, func(value *record[V], live bool) (*record[V], otter.ComputeOp) {
+					if live {
+						c.trackReadExpiry(earliest.key, value.id)
+					}
 					return nil, otter.CancelOp
 				})
 				continue
 			}
+			if entry.ExpiresAtNano != earliest.expiresAt {
+				c.trackReadExpiry(earliest.key, earliest.id)
+				continue
+			}
 		}
-		c.values.ComputeIfPresent(victim.key, func(value *record[V]) (*record[V], otter.ComputeOp) {
+		c.values.Compute(victim.key, func(value *record[V], live bool) (*record[V], otter.ComputeOp) {
+			if !live || value.id != victim.id {
+				return nil, otter.CancelOp
+			}
+			current, nextExpiry, over := c.capacity.victim()
+			if !over || current != victim || nextExpiry != earliest {
+				return nil, otter.CancelOp
+			}
 			value.evicted = true
 			return nil, otter.InvalidateOp
 		})

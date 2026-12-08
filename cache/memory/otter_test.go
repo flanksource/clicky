@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -104,6 +105,23 @@ var _ = ginkgo.Describe("Otter options", func() {
 		}))
 	})
 
+	ginkgo.It("reclaims expired entries when a read has extended the earliest indexed deadline", func() {
+		clock := new(testClock)
+		clock.now.Store(time.Now().UnixNano())
+		values, err := NewCache(Options{MaxBytes: 6, EvictionPolicy: EvictSmallest}, otter.Options[string, string]{Clock: clock})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values.Set(ctx, "doc:extended", "x", 30*time.Second)).To(Succeed())
+		Expect(values.Set(ctx, "doc:expired", "large", 35*time.Second)).To(Succeed())
+		clock.now.Add(int64(20 * time.Second))
+		// Model the interval after Otter extends a deadline and before the read updates the capacity index.
+		values.values.SetExpiresAfter("doc:extended", 25*time.Second)
+		clock.now.Add(int64(16 * time.Second))
+		Expect(values.Set(ctx, "doc:new", "new", 0)).To(Succeed())
+		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{
+			{Key: "doc:extended", Value: "x", Found: true}, {Key: "doc:new", Value: "new", Found: true},
+		}))
+	})
+
 	ginkgo.It("gives byte listeners independent copies and reports sorted-set deletions", func() {
 		events := make(chan otter.DeletionEvent[string, []byte], 2)
 		var submissions atomic.Int32
@@ -158,6 +176,70 @@ var _ = ginkgo.Describe("Otter options", func() {
 		}))
 	})
 
+	ginkgo.DescribeTable("keeps the explicit deadline when expiry changes during a reload",
+		func(ttl time.Duration) {
+			clock := new(testClock)
+			clock.now.Store(time.Now().UnixNano())
+			values, err := NewCache(Options{}, otter.Options[string, string]{
+				Clock: clock, RefreshCalculator: otter.RefreshWriting[string, string](time.Second),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			const key = "doc:refresh"
+			Expect(values.Set(ctx, key, "original", time.Minute)).To(Succeed())
+			clock.now.Add(int64(2 * time.Second))
+			started, released := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(released) })
+			defer release()
+			loader := otter.LoaderFunc[string, string](func(context.Context, string) (string, error) {
+				close(started)
+				<-released
+				return "refreshed", nil
+			})
+			Expect(values.GetOrLoad(ctx, key, loader)).To(Equal("original"))
+			Eventually(started).Should(BeClosed())
+			Expect(values.Expire(ctx, key, ttl)).To(Succeed())
+			before, live := values.values.GetEntryQuietly(key)
+			Expect(live).To(BeTrue())
+			clock.now.Add(int64(time.Second))
+			release()
+			Eventually(values.Get).WithArguments(ctx, key).Should(Equal("refreshed"))
+			after, live := values.values.GetEntryQuietly(key)
+			Expect(live).To(BeTrue())
+			Expect(after.ExpiresAtNano).To(Equal(before.ExpiresAtNano))
+		},
+		ginkgo.Entry("persistence", time.Duration(0)),
+		ginkgo.Entry("a finite deadline", 10*time.Second),
+	)
+
+	ginkgo.It("lets a bounded loader read a cached dependency while concurrent writes proceed", func() {
+		values, err := NewCache[string](Options{MaxBytes: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values.Set(ctx, "doc:token", "key", 0)).To(Succeed())
+		ctx, cancel := context.WithCancel(ctx)
+		started, released := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(released) })
+		defer release()
+		defer cancel()
+		loader := otter.LoaderFunc[string, string](func(ctx context.Context, _ string) (string, error) {
+			close(started)
+			<-released
+			return values.GetOrLoad(ctx, "doc:token", nil)
+		})
+		loaded, written := make(chan error, 1), make(chan error, 1)
+		go func() {
+			_, err := values.GetOrLoad(ctx, "doc:load", loader)
+			loaded <- err
+		}()
+		Eventually(started).Should(BeClosed())
+		go func() { written <- values.Set(ctx, "doc:large", "large", 0) }()
+		Eventually(written).Should(Receive(BeNil()))
+		release()
+		Eventually(loaded).Should(Receive(BeNil()))
+		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{
+			{Key: "doc:load", Value: "key", Found: true}, {Key: "doc:token", Value: "key", Found: true},
+		}))
+	})
+
 	ginkgo.It("enforces the byte limit on loaded values before returning", func() {
 		values, err := NewCache[string](Options{MaxBytes: 6})
 		Expect(err).NotTo(HaveOccurred())
@@ -165,5 +247,34 @@ var _ = ginkgo.Describe("Otter options", func() {
 		loader := otter.LoaderFunc[string, string](func(context.Context, string) (string, error) { return "new", nil })
 		Expect(values.GetOrLoad(ctx, "doc:load", loader)).To(Equal("new"))
 		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{{Key: "doc:load", Value: "new", Found: true}}))
+	})
+
+	ginkgo.It("reclaims an expired load before evicting a live value", func() {
+		clock := new(testClock)
+		clock.now.Store(time.Now().UnixNano())
+		values, err := NewCache(Options{MaxBytes: 5, EvictionPolicy: EvictSmallest}, otter.Options[string, string]{
+			Clock: clock, ExpiryCalculator: otter.ExpiryCreating[string, string](time.Second),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values.Set(ctx, "doc:keep", "key", time.Minute)).To(Succeed())
+		unlock := sync.OnceFunc(values.capacity.lockWrites())
+		defer unlock()
+		loaded := make(chan error, 1)
+		go func() {
+			loader := otter.LoaderFunc[string, string](func(context.Context, string) (string, error) { return "new", nil })
+			_, err := values.GetOrLoad(ctx, "doc:load", loader)
+			loaded <- err
+		}()
+		Eventually(func() bool {
+			_, live := values.values.GetEntryQuietly("doc:load")
+			return live
+		}).Should(BeTrue())
+		clock.now.Add(int64(2 * time.Second))
+		values.trim()
+		unlock()
+		Eventually(loaded).Should(Receive(BeNil()))
+		Expect(collectEntries(ctx, values)).To(Equal([]Entry[string]{
+			{Key: "doc:keep", Value: "key", Found: true},
+		}))
 	})
 })

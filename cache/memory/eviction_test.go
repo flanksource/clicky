@@ -116,6 +116,31 @@ var _ = ginkgo.Describe("Size-based memory eviction", func() {
 		Expect(err).To(MatchError(cache.ErrKeyNotFound))
 	})
 
+	ginkgo.It("only releases the bytes for members removed by name, score, or rank", func() {
+		store, err := New(Options{MaxBytes: 64})
+		Expect(err).NotTo(HaveOccurred())
+		const key = "doc:set"
+		for score, name := range []string{"", "one", "two", "three"} {
+			Expect(store.ZAdd(ctx, key, float64(score), name)).To(Succeed())
+		}
+		limit := store.cache.capacity
+		used := func() uint64 {
+			limit.mu.Lock()
+			defer limit.mu.Unlock()
+			return limit.bytes
+		}
+		Expect(store.ZRem(ctx, key, "missing")).To(Succeed())
+		Expect(used()).To(Equal(uint64(43)))
+		Expect(store.ZRem(ctx, key, "")).To(Succeed())
+		Expect(used()).To(Equal(uint64(35)))
+		Expect(store.ZRemRangeByScore(ctx, key, cache.Inclusive(2), cache.PosInf)).To(Succeed())
+		Expect(used()).To(Equal(uint64(11)))
+		Expect(store.ZRemRangeByRank(ctx, key, 0, -1)).To(Succeed())
+		Expect(used()).To(BeZero())
+		_, live := store.cache.values.GetEntryQuietly(key)
+		Expect(live).To(BeFalse())
+	})
+
 	ginkgo.It("keeps the size and key indexes consistent after concurrent replacements", func() {
 		const budget = 20
 		values, err := NewCache[sizedRecord](Options{MaxBytes: budget, EvictionPolicy: EvictLargest})

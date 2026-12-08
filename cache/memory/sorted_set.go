@@ -57,20 +57,33 @@ func (s *Store) ZRangeByScore(ctx context.Context, key string, lower, upper cach
 }
 
 func (s *Store) ZRem(ctx context.Context, key, member string) error {
-	return s.removeFromSortedSet(ctx, key, func(members zset.Members) { delete(members, member) })
+	return s.removeFromSortedSet(ctx, key, func(members zset.Members) uint64 {
+		if _, exists := members[member]; !exists {
+			return 0
+		}
+		delete(members, member)
+		return sortedMemberBytes(member)
+	})
 }
 
 func (s *Store) ZRemRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) error {
-	return s.removeFromSortedSet(ctx, key, func(members zset.Members) {
-		members.RemoveByScore(func(score float64) bool { return lower.Includes(score, upper) })
+	return s.removeFromSortedSet(ctx, key, func(members zset.Members) uint64 {
+		var removed uint64
+		members.RemoveByScore(func(score float64) bool { return lower.Includes(score, upper) }, func(member string) {
+			removed += sortedMemberBytes(member)
+		})
+		return removed
 	})
 }
 
 func (s *Store) ZRemRangeByRank(ctx context.Context, key string, start, stop int64) error {
-	return s.removeFromSortedSet(ctx, key, func(members zset.Members) {
+	return s.removeFromSortedSet(ctx, key, func(members zset.Members) uint64 {
+		var removed uint64
 		for _, member := range members.ByRank(start, stop, false) {
 			delete(members, member)
+			removed += sortedMemberBytes(member)
 		}
+		return removed
 	})
 }
 
@@ -87,7 +100,7 @@ func (s *Store) readSortedSet(ctx context.Context, key string, read func(zset.Me
 	return out, nil
 }
 
-func (s *Store) removeFromSortedSet(ctx context.Context, key string, remove func(zset.Members)) error {
+func (s *Store) removeFromSortedSet(ctx context.Context, key string, remove func(zset.Members) uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -100,16 +113,12 @@ func (s *Store) removeFromSortedSet(ctx context.Context, key string, remove func
 		if members == nil {
 			return nil, otter.CancelOp
 		}
-		remove(members)
+		removed := remove(members)
 		if len(members) == 0 {
 			return nil, otter.InvalidateOp
 		}
-		if limit != nil {
-			var bytes uint64
-			for member := range members {
-				bytes += sortedMemberBytes(member)
-			}
-			sizeErr = limit.resize(key, func(uint64) uint64 { return bytes })
+		if removed > 0 {
+			sizeErr = limit.resize(key, func(bytes uint64) uint64 { return bytes - removed })
 		}
 		return nil, otter.CancelOp
 	})

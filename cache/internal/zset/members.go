@@ -27,11 +27,15 @@ func (m Members) ByScore(matches func(float64) bool) []string {
 	return out
 }
 
-// RemoveByScore deletes all members whose scores match.
-func (m Members) RemoveByScore(matches func(float64) bool) {
+// RemoveByScore deletes all members whose scores match and reports each deletion
+// to onRemove if supplied.
+func (m Members) RemoveByScore(matches func(float64) bool, onRemove func(string)) {
 	for member, score := range m {
 		if matches(score) {
 			delete(m, member)
+			if onRemove != nil {
+				onRemove(member)
+			}
 		}
 	}
 }

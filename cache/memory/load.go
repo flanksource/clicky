@@ -11,8 +11,8 @@ import (
 
 // GetOrLoad returns a cached value or loads it through Otter. With a configured
 // RefreshCalculator, a read of a stale entry returns it and starts a reload.
-// Loading a miss with ordered eviction holds the cache's writer lock through
-// admission. A loader must follow Otter's rules for calling back into the cache.
+// A reload keeps the entry's effective expiry deadline. A loader must follow
+// Otter's rules for calling back into the cache.
 func (c *Cache[V]) GetOrLoad(ctx context.Context, key string, loader otter.Loader[string, V]) (V, error) {
 	return c.getOrLoad(ctx, key, cacheLoader[V, V]{loader: loader, wrap: identity[V], project: identity[V], limit: c.capacity})
 }
@@ -64,7 +64,7 @@ func (l cacheLoader[V, T]) Reload(ctx context.Context, key string, old *record[V
 	if err != nil {
 		return nil, err
 	}
-	return &record[V]{value: l.wrap(value), ttl: old.ttl, searchable: true}, nil
+	return &record[V]{value: l.wrap(value), keepExpiry: true, skipExpiryPolicy: old.skipExpiryPolicy, searchable: true}, nil
 }
 
 func (c *Cache[V]) getOrLoad(ctx context.Context, key string, loader otter.Loader[string, *record[V]]) (V, error) {
@@ -72,8 +72,6 @@ func (c *Cache[V]) getOrLoad(ctx context.Context, key string, loader otter.Loade
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	unlock := c.capacity.lockWrites()
-	defer unlock()
 	entry, err := c.values.Get(ctx, key, loader)
 	if errors.Is(err, otter.ErrNotFound) {
 		return zero, cache.ErrKeyNotFound
@@ -81,8 +79,12 @@ func (c *Cache[V]) getOrLoad(ctx context.Context, key string, loader otter.Loade
 	if err != nil {
 		return zero, err
 	}
-	c.trackExpiry(key)
-	c.trim()
+	if c.capacity != nil {
+		unlock := c.capacity.lockWrites()
+		defer unlock()
+		c.trackExpiry(key)
+		c.trim()
+	}
 	if !entry.searchable {
 		return zero, cache.ErrKeyNotFound
 	}

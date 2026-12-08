@@ -47,12 +47,14 @@ type Entry[V any] struct {
 }
 
 type record[V any] struct {
-	value      V
-	ttl        time.Duration
-	id         uint64
-	bytes      uint64
-	searchable bool
-	evicted    bool
+	value            V
+	ttl              time.Duration
+	id               uint64
+	bytes            uint64
+	searchable       bool
+	evicted          bool
+	keepExpiry       bool
+	skipExpiryPolicy bool
 }
 
 type keyIndex struct {
@@ -74,17 +76,22 @@ func NewCache[V any](opts Options, backend ...otter.Options[string, V]) (*Cache[
 // value otherwise. An access expiry policy can change the deadline on reads.
 // A value larger than MaxBytes is rejected before changing the cache.
 func (c *Cache[V]) Set(ctx context.Context, key string, value V, ttl time.Duration) error {
+	return c.set(ctx, key, &record[V]{value: value, ttl: ttl, searchable: true})
+}
+
+func (c *Cache[V]) set(ctx context.Context, key string, entry *record[V]) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	bytes, err := c.capacity.measure(key, value)
+	bytes, err := c.capacity.measure(key, entry.value)
 	if err != nil {
 		return err
 	}
 	unlock := c.capacity.lockWrites()
 	defer unlock()
+	entry.bytes = bytes
 	c.values.Compute(key, func(*record[V], bool) (*record[V], otter.ComputeOp) {
-		return &record[V]{value: value, ttl: ttl, bytes: bytes, searchable: true}, otter.WriteOp
+		return entry, otter.WriteOp
 	})
 	c.trackExpiry(key)
 	c.trim()

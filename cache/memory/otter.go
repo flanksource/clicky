@@ -117,14 +117,16 @@ func (p *otterPolicy[V, T]) index(entry otter.Entry[string, *record[V]], duratio
 	value := entry.Value
 	value.id = p.keys.add(entry.Key, value.searchable)
 	if p.limit != nil {
-		p.limit.add(capacityEntry{key: entry.Key, id: value.id, bytes: value.bytes, expiresAt: math.MaxInt64})
+		// A concurrent trim must check a new record's deadline before choosing
+		// a live victim, even if Otter is still publishing the record.
+		p.limit.add(capacityEntry{key: entry.Key, id: value.id, bytes: value.bytes, expiresAt: math.MinInt64})
 	}
 	return duration
 }
 
 func (p *otterPolicy[V, T]) ExpireAfterCreate(entry otter.Entry[string, *record[V]]) time.Duration {
 	duration := expiryDuration(entry.Value.ttl)
-	if entry.Value.searchable && entry.Value.ttl <= 0 && p.backend.ExpiryCalculator != nil {
+	if entry.Value.searchable && !entry.Value.skipExpiryPolicy && entry.Value.ttl <= 0 && p.backend.ExpiryCalculator != nil {
 		duration = p.backend.ExpiryCalculator.ExpireAfterCreate(p.entry(entry))
 	}
 	if p.backend.RefreshCalculator == nil {
@@ -135,9 +137,9 @@ func (p *otterPolicy[V, T]) ExpireAfterCreate(entry otter.Entry[string, *record[
 
 func (p *otterPolicy[V, T]) ExpireAfterUpdate(entry otter.Entry[string, *record[V]], old *record[V]) time.Duration {
 	duration := expiryDuration(entry.Value.ttl)
-	if !entry.Value.searchable {
+	if !entry.Value.searchable || entry.Value.keepExpiry {
 		duration = entry.ExpiresAfter()
-	} else if entry.Value.ttl <= 0 && p.backend.ExpiryCalculator != nil {
+	} else if !entry.Value.skipExpiryPolicy && entry.Value.ttl <= 0 && p.backend.ExpiryCalculator != nil {
 		duration = p.backend.ExpiryCalculator.ExpireAfterUpdate(p.entry(entry), p.project(old.value))
 	}
 	if p.backend.RefreshCalculator == nil {
@@ -147,7 +149,7 @@ func (p *otterPolicy[V, T]) ExpireAfterUpdate(entry otter.Entry[string, *record[
 }
 
 func (p *otterPolicy[V, T]) ExpireAfterRead(entry otter.Entry[string, *record[V]]) time.Duration {
-	if entry.Value.searchable && p.backend.ExpiryCalculator != nil {
+	if entry.Value.searchable && !entry.Value.skipExpiryPolicy && p.backend.ExpiryCalculator != nil {
 		return p.backend.ExpiryCalculator.ExpireAfterRead(p.entry(entry))
 	}
 	return entry.ExpiresAfter()

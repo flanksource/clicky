@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache"
+	"github.com/maypok86/otter/v2"
 	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -130,6 +131,29 @@ var _ = ginkgo.Describe("Indexed memory cache", func() {
 		replaced, found := store.cache.values.GetEntryQuietly(key)
 		Expect(found).To(BeTrue())
 		Expect(replaced.ExpiresAtNano).To(Equal(persistent.ExpiresAtNano))
+	})
+
+	ginkgo.It("persists non-positive Set TTLs on creation and replacement with access expiry enabled", func() {
+		clock := new(testClock)
+		clock.now.Store(time.Now().UnixNano())
+		bounded, err := New(Options{MaxBytes: 64}, otter.Options[string, []byte]{
+			Clock: clock, ExpiryCalculator: otter.ExpiryAccessing[string, []byte](time.Second),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		for _, ttl := range []time.Duration{0, -time.Second} {
+			Expect(bounded.Set(ctx, "created", []byte("new"), ttl)).To(Succeed())
+			Expect(bounded.Set(ctx, "replaced", []byte("temporary"), time.Minute)).To(Succeed())
+			Expect(bounded.Set(ctx, "replaced", []byte("updated"), ttl)).To(Succeed())
+			Expect(bounded.Get(ctx, "created")).To(Equal([]byte("new")))
+			Expect(bounded.GetOrLoad(ctx, "replaced", nil)).To(Equal([]byte("updated")))
+			loader := otter.LoaderFunc[string, []byte](func(context.Context, string) ([]byte, error) {
+				return []byte("loaded"), nil
+			})
+			Expect(bounded.GetOrLoad(ctx, "loaded", loader)).To(Equal([]byte("loaded")))
+			clock.now.Add(int64(2 * time.Minute))
+			Expect(rangeKeys(ctx, bounded, RangeRequest{})).To(Equal([]string{"created", "replaced"}))
+			Expect(bounded.Del(ctx, "created")).To(Succeed())
+		}
 	})
 
 	ginkgo.It("shares one keyspace with MGet and the sorted-set operations", func() {
