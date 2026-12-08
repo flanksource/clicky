@@ -42,6 +42,7 @@ type Task struct {
 	// Logger interface implementation
 	bufferedLogger *logger.BufferedLogger
 	logCursor      snapshotLogCursor
+	plainLogSeq    uint64 // latest buffered log sequence seen by PlainRender; guarded by mu
 
 	// Structs
 	mu           sync.Mutex
@@ -72,15 +73,14 @@ type Task struct {
 	observedStatus Status // last status delivered to task observers
 
 	// 4-byte types
-	progress          int
-	maxValue          int
-	progressMetrics   *ProgressMetrics
-	labels            map[string]string
-	session           *SessionRef
-	retryCount        int
-	priority          int // Priority for queue ordering (lower = higher priority)
-	slots             int // Immutable reservation; zero denotes a supervisor
-	plainLogsRendered int // buffered log entries already emitted by PlainRender; guarded by mu
+	progress        int
+	maxValue        int
+	progressMetrics *ProgressMetrics
+	labels          map[string]string
+	session         *SessionRef
+	retryCount      int
+	priority        int // Priority for queue ordering (lower = higher priority)
+	slots           int // Immutable reservation; zero denotes a supervisor
 
 	// Smaller types
 	status            Status

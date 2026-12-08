@@ -9,9 +9,10 @@ import (
 
 // Store is a minimal, Redis-shaped key/value surface: enough string and
 // sorted-set commands to back clicky's domain stores (prompt.Store,
-// metrics.Timeseries) without exposing a full client. NewMemory is the default
-// in-process backend. The cache/memory package adds ordered string-key queries,
-// and the valkey module provides a cross-process backend.
+// metrics.Timeseries) without exposing a full client. The in-process backend
+// (NewMemory) lives here in the dependency-free root module; the valkey-backed
+// backend (valkey.NewStore) lives in the sibling submodule. Domain stores are
+// written once against this interface and run unchanged on either backend.
 //
 // Keys are opaque and fully qualified: Store applies no namespacing. Callers
 // own key naming (e.g. prompt builds "prefix:prompt:<id>"). Implementations
@@ -104,11 +105,6 @@ func (b Bound) Redis() string {
 		return s
 	}
 	return "(" + s
-}
-
-// Includes reports whether score falls between this lower bound and upper.
-func (b Bound) Includes(score float64, upper Bound) bool {
-	return b.matchesLower(score) && upper.matchesUpper(score)
 }
 
 // matchesLower reports whether score satisfies b used as a range's lower bound.

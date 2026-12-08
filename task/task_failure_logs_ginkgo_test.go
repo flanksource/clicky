@@ -63,3 +63,33 @@ var _ = Describe("Task failure logs", func() {
 		Expect(output.String()).NotTo(ContainSubstring("more log lines"))
 	})
 })
+
+var _ = Describe("Plain task log retention", func() {
+	It("prints new retained lines exactly once after the buffer evicts older lines", func() {
+		tm := newTestManager(1)
+		DeferCleanup(func() { close(tm.shutdown) })
+		output := &syncBuffer{}
+		tm.renderer = lipgloss.NewRenderer(output)
+		tm.noColor.Store(true)
+		task := newTaskAtLogLevel(tm, "remote lint", logger.Info)
+		task.getBufferedLogger().SetRetentionPolicy(logger.RetentionConfig{logger.Info: 2})
+		task.SetStatus(StatusRunning)
+		tm.tasks = append(tm.tasks, task)
+
+		logs := []string{"diagnostic A", "diagnostic B", "diagnostic C"}
+		task.Infof("%s", logs[0])
+		task.Infof("%s", logs[1])
+		tm.PlainRender()
+		firstTick := output.String()
+		Expect(firstTick).To(ContainSubstring(strings.Join(logs[:2], "\n")))
+
+		task.Infof("%s", logs[2])
+		task.SetStatus(StatusFailed)
+		tm.PlainRender()
+		failureTick := strings.TrimPrefix(output.String(), firstTick)
+		Expect(failureTick).To(ContainSubstring(logs[2]))
+		for _, line := range logs {
+			Expect(strings.Count(output.String(), line)).To(Equal(1), line)
+		}
+	})
+})

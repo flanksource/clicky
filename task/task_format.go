@@ -29,7 +29,7 @@ func (t *Task) getDuration() string {
 func (t *Task) Pretty() api.Text {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	text, _ := t.prettyWithLogOffset(0, true)
+	text, _ := t.prettyWithLogsAfter(0, true)
 	return text
 }
 
@@ -38,8 +38,8 @@ func (t *Task) Pretty() api.Text {
 func (t *Task) prettyPlainDelta() api.Text {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	text, total := t.prettyWithLogOffset(t.plainLogsRendered, false)
-	t.plainLogsRendered = total
+	text, lastSeq := t.prettyWithLogsAfter(t.plainLogSeq, false)
+	t.plainLogSeq = lastSeq
 	return text
 }
 
