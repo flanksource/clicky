@@ -1,6 +1,7 @@
 package query
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/url"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/maypok86/otter/v2"
 )
 
 const maxPageSize = 1000
@@ -15,11 +19,12 @@ const maxPageSize = 1000
 var fieldName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 type Query struct {
-	filters []predicate
-	columns []column
-	order   []ordering
-	offset  int
-	limit   int
+	filters    *filterProgram
+	dateBounds map[string]time.Time
+	columns    []column
+	order      []ordering
+	offset     int
+	limit      int
 }
 
 type column struct{ name, alias string }
@@ -40,10 +45,14 @@ func invalid(format string, args ...any) error {
 	return &Invalid{Message: fmt.Sprintf(format, args...)}
 }
 
-func Parse(params url.Values) (Query, error) {
+func Parse(ctx context.Context, params url.Values) (Query, error) {
+	return parseAt(ctx, params, time.Now())
+}
+
+func parseAt(ctx context.Context, params url.Values, now time.Time) (Query, error) {
 	q := Query{limit: maxPageSize}
-	for _, field := range slices.Sorted(maps.Keys(params)) {
-		values := params[field]
+	filters := make(url.Values)
+	for field, values := range params {
 		switch field {
 		case "select", "order", "limit", "offset":
 			if len(values) != 1 {
@@ -53,16 +62,45 @@ func Parse(params url.Values) (Query, error) {
 				return Query{}, err
 			}
 		default:
-			for _, value := range values {
-				filter, err := parsePredicate(field, value, 0)
-				if err != nil {
-					return Query{}, err
-				}
-				q.filters = append(q.filters, filter)
-			}
+			filters[field] = values
 		}
 	}
+	if key := filters.Encode(); key != "" {
+		var err error
+		q.filters, err = filterPrograms.Get(ctx, key, otter.LoaderFunc[string, *filterProgram](func(_ context.Context, _ string) (*filterProgram, error) {
+			return parseFilters(filters)
+		}))
+		if err != nil {
+			return Query{}, err
+		}
+		q.bindDateBounds(now)
+	}
 	return q, nil
+}
+
+func parseFilters(filters url.Values) (*filterProgram, error) {
+	var predicates []predicate
+	for _, field := range slices.Sorted(maps.Keys(filters)) {
+		if name, shorthand := strings.CutSuffix(field, ".filter"); shorthand {
+			terms, err := parseShorthand(name, filters[field])
+			if err != nil {
+				return nil, err
+			}
+			predicates = append(predicates, terms...)
+			continue
+		}
+		for _, value := range filters[field] {
+			filter, err := parsePredicate(field, value, 0)
+			if err != nil {
+				return nil, err
+			}
+			predicates = append(predicates, filter)
+		}
+	}
+	if len(predicates) == 0 {
+		return nil, nil
+	}
+	return compileFilters(predicates)
 }
 
 func (q *Query) parseOption(field, value string) error {

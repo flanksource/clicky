@@ -30,7 +30,8 @@ const (
 
 	// mgetBatch is how many keys one MGet round trip reads, which bounds what a
 	// reader holds.
-	mgetBatch = 100
+	mgetBatch     = 100
+	metadataBatch = 1000
 
 	// perKeyTimeout is what each key adds to a batch read's first budget.
 	perKeyTimeout = 10 * time.Millisecond
@@ -131,8 +132,17 @@ func (s *kvStore) Get(ctx context.Context, key string) ([]byte, error) {
 // much a batch holds is only known once it arrives, so the budget adapts: a
 // batch that outlives it is read again with double, and later batches keep it.
 func (s *kvStore) MGet(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cache.Entry, error] {
+	return s.mgetEntries(ctx, keys, mgetBatch)
+}
+
+// MGetMetadata reads small revision records in larger batches.
+func (s *kvStore) MGetMetadata(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cache.Entry, error] {
+	return s.mgetEntries(ctx, keys, metadataBatch)
+}
+
+func (s *kvStore) mgetEntries(ctx context.Context, keys iter.Seq[string], batchSize int) iter.Seq2[cache.Entry, error] {
 	return func(yield func(cache.Entry, error) bool) {
-		batch := make([]string, 0, mgetBatch)
+		batch := make([]string, 0, batchSize)
 		var budget time.Duration
 		flush := func() bool {
 			entries, err := s.mgetAdaptive(ctx, batch, &budget)
@@ -149,7 +159,7 @@ func (s *kvStore) MGet(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cac
 			return true
 		}
 		for key := range keys {
-			if batch = append(batch, key); len(batch) == mgetBatch && !flush() {
+			if batch = append(batch, key); len(batch) == batchSize && !flush() {
 				return
 			}
 		}

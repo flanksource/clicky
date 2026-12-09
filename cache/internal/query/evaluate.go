@@ -6,102 +6,83 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+
+	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/common/types/ref"
 )
 
-func (p predicate) match(row row) (truth, error) {
-	var result truth
-	var err error
-	if p.children != nil {
-		result, err = matchGroup(row, p.children, p.op == "or")
-	} else {
-		var value any
-		value, err = comparisonValue(row.field(p.field))
-		if err == nil {
-			result, err = p.matchValue(value)
-		}
-	}
-	if err != nil {
-		return unknown, err
-	}
-	if p.negate && result != unknown {
-		return matchTruth(result == no), nil
-	}
-	return result, nil
-}
-
-func matchGroup(row row, filters []predicate, or bool) (truth, error) {
-	result := matchTruth(!or)
-	for _, filter := range filters {
-		m, err := filter.match(row)
-		if err != nil {
-			return unknown, err
-		}
-		if (or && m == yes) || (!or && m == no) {
-			return m, nil
-		}
-		if m == unknown {
-			result = unknown
-		}
-	}
-	return result, nil
-}
-
-func (p predicate) matchValue(value any) (truth, error) {
+func (p filterLeaf) resolve(value any) (ref.Val, error) {
 	if p.op == "is" {
-		switch p.args[0] {
+		switch p.args[0].text {
 		case "null", "unknown":
-			return matchTruth(value == nil), nil
+			return types.Bool(value == nil), nil
 		case "not_null":
-			return matchTruth(value != nil), nil
+			return types.Bool(value != nil), nil
 		default:
-			return matchTruth(value == (p.args[0] == "true")), nil
+			return types.Bool(value == (p.args[0].text == "true")), nil
 		}
 	}
 	if value == nil {
-		return unknown, nil
+		return p.missing, nil
 	}
-	if p.pattern != nil {
+	if p.match != nil {
 		text, ok := value.(string)
 		if !ok {
-			return unknown, invalid("%s requires a text field, got %q", p.op, p.field)
+			return nil, invalid("%s requires a text field, got %q", p.op, p.field)
 		}
-		return matchTruth(p.pattern.MatchString(text)), nil
+		return types.Bool(p.match(text)), nil
 	}
 	for _, arg := range p.args {
-		compared, ok := compareOperand(value, arg)
+		compared, ok := arg.compare(value)
 		if !ok {
-			return unknown, invalid("invalid %s operand %q for field %q", p.op, arg, p.field)
+			return nil, invalid("invalid %s operand %q for field %q", p.op, arg.text, p.field)
 		}
-		if comparisonMatches(p.op, compared) {
-			return yes, nil
+		if p.op != "in" {
+			return types.Int(compared), nil
+		}
+		if compared == 0 {
+			return types.True, nil
 		}
 	}
-	return no, nil
+	return types.False, nil
 }
 
-func matchTruth(value bool) truth {
-	if value {
-		return yes
-	}
-	return no
-}
-
-func compareOperand(value any, arg string) (int, bool) {
+func (arg operand) compare(value any) (int, bool) {
 	switch v := value.(type) {
 	case string:
-		return strings.Compare(v, arg), true
+		return strings.Compare(v, arg.text), true
 	case bool:
-		if arg != "true" && arg != "false" {
-			return 0, false
+		if arg.text == "true" || arg.text == "false" {
+			return compareBools(v, arg.text == "true"), true
 		}
-		return compareBools(v, arg == "true"), true
-	case json.Number:
-		left, right := parseNumber(string(v)), parseNumber(arg)
-		if left != nil && right != nil {
-			return left.Cmp(right), true
+	case int64:
+		if arg.number != nil && arg.number.IsInt() && arg.number.Num().IsInt64() {
+			return cmp.Compare(v, arg.number.Num().Int64()), true
+		}
+	case uint64:
+		if arg.number != nil && arg.number.IsInt() && arg.number.Num().IsUint64() {
+			return cmp.Compare(v, arg.number.Num().Uint64()), true
+		}
+	}
+	if arg.number != nil {
+		if n := numberValue(value); n != nil {
+			return n.Cmp(arg.number), true
 		}
 	}
 	return 0, false
+}
+
+func numberValue(value any) *big.Rat {
+	switch v := value.(type) {
+	case int64:
+		return new(big.Rat).SetInt64(v)
+	case uint64:
+		return new(big.Rat).SetUint64(v)
+	case json.Number:
+		return parseNumber(string(v))
+	default:
+		return nil
+	}
 }
 
 func parseNumber(value string) *big.Rat {
@@ -133,25 +114,6 @@ func compareBools(a, b bool) int {
 	}
 }
 
-func comparisonMatches(operator string, compared int) bool {
-	switch operator {
-	case "eq", "in":
-		return compared == 0
-	case "neq":
-		return compared != 0
-	case "gt":
-		return compared > 0
-	case "gte":
-		return compared >= 0
-	case "lt":
-		return compared < 0
-	case "lte":
-		return compared <= 0
-	default:
-		panic("unexpected comparison operator " + operator)
-	}
-}
-
 type sortValue struct {
 	kind   int
 	text   string
@@ -169,12 +131,11 @@ func sortField(row row, field string) (sortValue, error) {
 		return sortValue{}, nil
 	case bool:
 		return sortValue{kind: 1, flag: v}, nil
-	case json.Number:
-		if number := parseNumber(string(v)); number != nil {
-			return sortValue{kind: 2, number: number}, nil
-		}
 	case string:
 		return sortValue{kind: 3, text: v}, nil
+	}
+	if number := numberValue(value); number != nil {
+		return sortValue{kind: 2, number: number}, nil
 	}
 	return sortValue{}, invalid("order field %q requires scalar values", field)
 }

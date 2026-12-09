@@ -197,9 +197,9 @@ func comparisonValue(value any) (any, error) {
 	case reflect.Bool:
 		return v.Bool(), nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return json.Number(strconv.FormatInt(v.Int(), 10)), nil
+		return v.Int(), nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return json.Number(strconv.FormatUint(v.Uint(), 10)), nil
+		return v.Uint(), nil
 	case reflect.Float32, reflect.Float64:
 		if n := v.Float(); !math.IsInf(n, 0) && !math.IsNaN(n) {
 			return json.Number(strconv.FormatFloat(n, 'g', -1, v.Type().Bits())), nil

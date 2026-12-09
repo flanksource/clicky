@@ -81,7 +81,11 @@ func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T], warmed m
 		if err != nil {
 			return nil, err
 		}
-		for batch := range slices.Chunk(ids, BatchSize) {
+		batchSize := BatchSize
+		if p.On == Memory {
+			batchSize = c.readBatchSize()
+		}
+		for batch := range slices.Chunk(ids, batchSize) {
 			if p.On == Memory {
 				_, _, err = c.lookup(ctx, scope, batch)
 			} else {
@@ -155,7 +159,7 @@ func (c *Cache[T]) Rows(ctx context.Context, scope Scope, ids []string) iter.Seq
 			return
 		}
 		warmed := make(map[Tier]bool)
-		for batch := range slices.Chunk(ids, BatchSize) {
+		for batch := range slices.Chunk(ids, c.readBatchSize()) {
 			values, err := c.lookupResults(ctx, scope, batch, warmed)
 			if err != nil {
 				var zero T

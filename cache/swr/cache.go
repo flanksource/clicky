@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +21,12 @@ import (
 )
 
 const BatchSize = 100
+
+const metadataReadBatchSize = 1000
+
+type metadataReader interface {
+	MGetMetadata(context.Context, iter.Seq[string]) iter.Seq2[cache.Entry, error]
+}
 
 type State string
 
@@ -167,20 +175,19 @@ func (c *Cache[T]) heads(ctx context.Context, scope Scope, ids []string) (map[st
 		return nil, err
 	}
 	keys := make(map[string]string, len(ids))
+	prefix := scope.ControlKey("head:")
 	for _, id := range ids {
 		if id == "" {
 			return nil, fmt.Errorf("empty cache identity")
 		}
-		keys[scope.headKey(id)] = id
+		keys[prefix+digest(id)] = id
 	}
 	result := make(map[string]headRecord, len(keys))
-	for entry, err := range c.shared.MGet(ctx, func(yield func(string) bool) {
-		for key := range keys {
-			if !yield(key) {
-				return
-			}
-		}
-	}) {
+	mget := c.shared.MGet
+	if reader, ok := c.shared.(metadataReader); ok {
+		mget = reader.MGetMetadata
+	}
+	for entry, err := range mget(ctx, maps.Keys(keys)) {
 		if err != nil {
 			return nil, err
 		}
@@ -194,6 +201,13 @@ func (c *Cache[T]) heads(ctx context.Context, scope Scope, ids []string) (map[st
 		result[keys[entry.Key]] = record
 	}
 	return result, nil
+}
+
+func (c *Cache[T]) readBatchSize() int {
+	if _, ok := c.shared.(metadataReader); ok {
+		return metadataReadBatchSize
+	}
+	return BatchSize
 }
 
 // Lookup returns only the eligible records. An omitted identity is a miss.

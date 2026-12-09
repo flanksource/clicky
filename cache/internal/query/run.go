@@ -21,6 +21,7 @@ type Result struct {
 func Run[T any](ctx context.Context, q Query, data iter.Seq2[T, error]) (Result, error) {
 	result := Result{Offset: q.offset, Rows: make([]any, 0)}
 	plans := make(map[reflect.Type]rowPlan)
+	activation := filterActivation{filters: q.filters, dateBounds: q.dateBounds}
 	var ordered []queryRow
 	for value, err := range data {
 		if err != nil {
@@ -33,11 +34,11 @@ func Run[T any](ctx context.Context, q Query, data iter.Seq2[T, error]) (Result,
 		if err != nil {
 			return Result{}, err
 		}
-		m, err := matchGroup(row, q.filters, false)
+		m, err := activation.match(row)
 		if err != nil {
 			return Result{}, err
 		}
-		if m != yes {
+		if !m {
 			continue
 		}
 		if len(q.order) > 0 && q.limit > 0 {
