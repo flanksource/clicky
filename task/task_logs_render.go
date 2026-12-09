@@ -3,6 +3,7 @@ package task
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/flanksource/commons/logger"
@@ -11,24 +12,21 @@ import (
 	"github.com/flanksource/clicky/api"
 )
 
-// prettyWithLogOffset renders the task's status line with buffered-log
-// children, considering only log entries at index >= from. It returns the
-// rendered text plus the total number of buffered entries observed, so
-// PlainRender can advance its per-task cursor without re-reading (and racing)
-// the buffer. Pretty() delegates with from=0 for the full history. Caller must
-// hold t.mu.
-func (t *Task) prettyWithLogOffset(from int) (api.Text, int) {
+// prettyWithLogsAfter renders the task's status line with buffered entries
+// newer than after and returns the latest sequence seen by the renderer.
+// Caller must hold t.mu.
+func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64) {
 	if pretty, ok := t.result.(api.PrettyShort); ok {
 		rv := reflect.ValueOf(pretty)
 		if rv.Kind() != reflect.Pointer || (!rv.IsNil() && rv.Pointer() != reflect.ValueOf(t).Pointer()) {
-			return api.Text{}.Add(pretty.PrettyShort()), from
+			return api.Text{}.Add(pretty.PrettyShort()), after
 		}
 	}
 
 	if pretty, ok := t.result.(api.Pretty); ok {
 		rv := reflect.ValueOf(pretty)
 		if rv.Kind() != reflect.Pointer || (!rv.IsNil() && rv.Pointer() != reflect.ValueOf(t).Pointer()) {
-			return pretty.Pretty(), from
+			return pretty.Pretty(), after
 		}
 	}
 
@@ -80,25 +78,19 @@ func (t *Task) prettyWithLogOffset(from int) (api.Text, int) {
 	level := t.ctx.Logger.GetLevel()
 	// Add logs as children if present from bufferedLogger
 	bufferedLogs := t.getBufferedLogger().GetLogs()
-	total := len(bufferedLogs)
-	if from > total {
-		from = total // per-level ring eviction may have shrunk the buffer
+	first := sort.Search(len(bufferedLogs), func(i int) bool { return bufferedLogs[i].Seq > after })
+	bufferedLogs = bufferedLogs[first:]
+	lastSeq := after
+	if len(bufferedLogs) > 0 {
+		lastSeq = bufferedLogs[len(bufferedLogs)-1].Seq
 	}
-	bufferedLogs = bufferedLogs[from:]
-	maxLogs := 5
-	if t.ctx.Logger.IsLevelEnabled(logger.Trace2) {
-		maxLogs = 1000
-	} else if t.ctx.Logger.IsLevelEnabled(logger.Trace1) {
-		maxLogs = 100
-	} else if t.ctx.Logger.IsLevelEnabled(logger.Trace) {
-		maxLogs = 50
-	} else if t.ctx.Logger.IsLevelEnabled(logger.Debug) {
-		maxLogs = 20
+	preview = preview && t.status.Health() != HealthError
+	if preview {
+		bufferedLogs = logPreview(bufferedLogs, level)
 	}
-	if len(bufferedLogs) > maxLogs {
-		excess := len(bufferedLogs) - maxLogs
-		bufferedLogs = bufferedLogs[len(bufferedLogs)-maxLogs:]
-		bufferedLogs = append(bufferedLogs, logger.BufferedLogEntry{Message: fmt.Sprintf("\t... %d more log lines ...", excess)})
+	if len(bufferedLogs) > 0 {
+		// Apply the task title's width constraint to the title alone in plain text.
+		text = api.Text{}.Add(text)
 	}
 	for _, log := range bufferedLogs {
 		if level < log.Level {
@@ -119,13 +111,36 @@ func (t *Task) prettyWithLogOffset(from int) (api.Text, int) {
 			logStyle = "text-gray-400"
 		}
 
+		message := log.Message
+		if preview {
+			message = lo.Ellipsis(message, 500)
+		}
 		text.Children = append(text.Children, api.Text{
-			Content: fmt.Sprintf("\n%s", lo.Ellipsis(log.Message, 500)),
+			Content: "\n" + message,
 			Style:   logStyle,
 		})
 	}
 
-	return text, total
+	return text, lastSeq
+}
+
+func logPreview(logs []logger.BufferedLogEntry, level logger.LogLevel) []logger.BufferedLogEntry {
+	maxLogs := 5
+	switch {
+	case level >= logger.Trace2:
+		maxLogs = 1000
+	case level >= logger.Trace1:
+		maxLogs = 100
+	case level >= logger.Trace:
+		maxLogs = 50
+	case level >= logger.Debug:
+		maxLogs = 20
+	}
+	if len(logs) <= maxLogs {
+		return logs
+	}
+	excess := len(logs) - maxLogs
+	return append(logs[excess:], logger.BufferedLogEntry{Message: fmt.Sprintf("\t... %d more log lines ...", excess)})
 }
 
 const progressBarCells = 10

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.109](https://github.com/flanksource/clicky/compare/v1.21.108...v1.21.109) (2026-12-09)
+
+
+### ♻️ Code Refactoring
+
+* **cache:** consolidate in-memory cache into root package and fix plain log re-rendering ([d63757d](https://github.com/flanksource/clicky/commit/d63757dbc57834c38e8a874b4bbe31f8b204a0f7))
+
+
+### ✨ Features
+
+* **cache:** add an indexed memory store ([9ed6d72](https://github.com/flanksource/clicky/commit/9ed6d7234ab2742b270cec6e85dcf49f478254c6))
+
+
+### 🐛 Bug Fixes
+
+* **task:** show all buffered logs for failed tasks ([cf1c1bd](https://github.com/flanksource/clicky/commit/cf1c1bd530d44c1e7e97b07bd5f64c90f1d1c859))
+
 ## [1.21.108](https://github.com/flanksource/clicky/compare/v1.21.107...v1.21.108) (2026-12-06)
 
 
@@ -1658,7 +1675,7 @@ Refs: stack trace rendering, source context, Java exception parsing
 
 * docs(api): replace example package names with generic examples
 
-Update documentation and test examples to use generic package names (com.example.admin) instead of specific internal package names (com.adminserver). This makes the codebase more suitable for public documentation and examples without exposing internal naming conventions.
+Update documentation and test examples to use generic package names such as `com.example.admin`, making them suitable for public use.
 
 ### ✨ Features
 
