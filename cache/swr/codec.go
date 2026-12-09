@@ -8,41 +8,42 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
+	filters "github.com/flanksource/clicky/cache/codec"
 )
 
 const frameSize = 57
 
 type CodecConfig struct {
-	CompressAt int
-	MaxStored  int
-	MaxDecoded int
+	CompressAt         int
+	MaxStored          int
+	MaxDecoded         int
+	DisableCompression bool
+	CompressLocal      bool
 }
 
 type codec struct {
 	CodecConfig
-	encoder *zstd.Encoder
-	decoder *zstd.Decoder
+	zstd *filters.Zstd
 }
 
 func newCodec(cfg CodecConfig) (codec, error) {
-	if cfg == (CodecConfig{}) {
-		cfg = CodecConfig{CompressAt: 64 << 10, MaxStored: 1 << 20, MaxDecoded: 4 << 20}
+	if cfg.CompressAt == 0 {
+		cfg.CompressAt = 64 << 10
+	}
+	if cfg.MaxStored == 0 {
+		cfg.MaxStored = 1 << 20
+	}
+	if cfg.MaxDecoded == 0 {
+		cfg.MaxDecoded = 4 << 20
 	}
 	if cfg.CompressAt <= 0 || cfg.MaxStored <= frameSize || cfg.MaxDecoded < 1024 || cfg.MaxDecoded > 1<<30 {
 		return codec{}, fmt.Errorf("invalid cache encoding limits")
 	}
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	zstd, err := filters.NewZstd(cfg.MaxDecoded)
 	if err != nil {
 		return codec{}, err
 	}
-	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecodeAllCapLimit(true),
-		zstd.WithDecoderMaxMemory(uint64(cfg.MaxDecoded)), zstd.WithDecoderMaxWindow(uint64(cfg.MaxDecoded)))
-	if err != nil {
-		enc.Close()
-		return codec{}, err
-	}
-	return codec{CodecConfig: cfg, encoder: enc, decoder: dec}, nil
+	return codec{CodecConfig: cfg, zstd: zstd}, nil
 }
 
 func (c codec) encode(key string, v any, observation observation) ([]byte, error) {
@@ -54,8 +55,11 @@ func (c codec) encode(key string, v any, observation observation) ([]byte, error
 		return nil, fmt.Errorf("decoded cache entry exceeds %d bytes", c.MaxDecoded)
 	}
 	payload, encoding := raw, byte(0)
-	if len(raw) >= c.CompressAt {
-		compressed := c.encoder.EncodeAll(raw, nil)
+	if !c.DisableCompression && len(raw) >= c.CompressAt {
+		compressed, err := c.zstd.Compress(raw)
+		if err != nil {
+			return nil, err
+		}
 		if int64(len(compressed))*100 <= int64(len(raw))*85 {
 			payload, encoding = compressed, 1
 		}
@@ -95,7 +99,7 @@ func (c codec) decode(key string, data []byte, now time.Time) ([]byte, error) {
 	case 0:
 	case 1:
 		var err error
-		payload, err = c.decoder.DecodeAll(payload, make([]byte, 0, length))
+		payload, err = c.zstd.Decompress(payload, length)
 		if err != nil {
 			return nil, err
 		}

@@ -22,6 +22,7 @@ require (
 	github.com/golangci/plugin-module-register v0.1.2
 	github.com/google/uuid v1.6.0
 	github.com/itchyny/gojq v0.12.19
+	github.com/klauspost/compress v1.18.7
 	github.com/labstack/echo/v4 v4.16.3
 	github.com/mark3labs/mcp-go v0.56.0
 	github.com/maypok86/otter/v2 v2.4.0

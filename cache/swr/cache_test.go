@@ -93,7 +93,31 @@ var _ = Describe("Tiered observations", func() {
 		}
 	})
 
+	It("keeps the shared compressed frame in memory when selected", func() {
+		const id = "repository"
+		content := strings.Repeat("repository description ", 5000)
+		cfg.Codec.CompressLocal = true
+		state, err := New[string](cfg)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Revalidate(ctx, scope, Refresh[string]{IDs: []string{id}, Load: func(context.Context, map[string]string) (map[string]Loaded[string], error) {
+			return map[string]Loaded[string]{id: {Data: content, Revision: "1"}}, nil
+		}})).To(Succeed())
+		_, err = state.Lookup(ctx, scope, []string{id})
+		Expect(err).NotTo(HaveOccurred())
+		heads, err := state.heads(ctx, scope, []string{id})
+		Expect(err).NotTo(HaveOccurred())
+		local, ok := state.local.GetIfPresent(scope.dataKey(id, heads[id].head))
+		Expect(ok).To(BeTrue())
+		Expect(len(local.payload)).To(BeNumerically("<", len(content)))
+		Expect(local.payload[4]).To(Equal(byte(1)))
+		values, err := state.Lookup(ctx, scope, []string{id})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values[id].Tier).To(Equal(string(Memory)))
+		Expect(values[id].Data).To(Equal(content))
+	})
+
 	It("fences a refresh that observed the old head before deletion", func() {
+		cfg.ChangeLogLimit = 10
 		state, err := New[string](cfg)
 		Expect(err).NotTo(HaveOccurred())
 		const id = "revoked-issue"
@@ -104,5 +128,8 @@ var _ = Describe("Tiered observations", func() {
 		values, err := state.Lookup(ctx, scope, []string{id})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(values).To(BeEmpty())
+		feed, err := state.Changes(scope)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(feed.Read(ctx, "", 10)).To(BeEmpty())
 	})
 })

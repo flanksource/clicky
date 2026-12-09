@@ -14,6 +14,21 @@ type RangeRequest struct {
 	End    string
 }
 
+// Rows yields the values in a key range for use with cache.RegisterRows.
+func (c *Cache[V]) Rows(ctx context.Context, req RangeRequest) iter.Seq2[V, error] {
+	return rows(c.Range(ctx, req))
+}
+
+func rows[V any](entries iter.Seq2[Entry[V], error]) iter.Seq2[V, error] {
+	return func(yield func(V, error) bool) {
+		for entry, err := range entries {
+			if !yield(entry.Value, err) || err != nil {
+				return
+			}
+		}
+	}
+}
+
 // Range yields live entries in ascending bytewise key order. It takes a
 // snapshot of the ordered key index when iteration starts and reads values as it
 // visits each key. Concurrent writes may replace values or remove keys. Range

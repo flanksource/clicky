@@ -10,8 +10,8 @@ import (
 )
 
 // memory is an in-process Store: a hand-written, dependency-free stand-in for
-// the subset of valkey/redis the domain stores use (strings with TTL and
-// sorted sets). It is the zero-config default for CLIs, tests, and
+// the subset of valkey/redis the domain stores use (strings with TTL,
+// sorted sets and changelogs). It is the zero-config default for CLIs, tests, and
 // single-process servers. Safe for concurrent use behind a single mutex; the
 // keyspaces it backs (a prompt index, per-metric series) are small enough that
 // sorting sorted sets on demand is cheap.
@@ -19,7 +19,9 @@ type memory struct {
 	mu      sync.Mutex
 	strings map[string][]byte
 	zsets   map[string]zset.Members
-	// expiry holds the absolute expiry for any keyed string or sorted set; a key
+	changes map[string][]ChangeEntry
+	nextID  uint64
+	// expiry holds the absolute expiry for any keyed value; a key
 	// absent here never expires. Expiry is enforced lazily on access.
 	expiry map[string]time.Time
 }
@@ -30,6 +32,7 @@ func NewMemory() Store {
 	return &memory{
 		strings: make(map[string][]byte),
 		zsets:   make(map[string]zset.Members),
+		changes: make(map[string][]ChangeEntry),
 		expiry:  make(map[string]time.Time),
 	}
 }
@@ -51,6 +54,7 @@ func (m *memory) dropIfExpiredAt(key string, now time.Time) bool {
 	}
 	delete(m.strings, key)
 	delete(m.zsets, key)
+	delete(m.changes, key)
 	delete(m.expiry, key)
 	return true
 }
@@ -60,6 +64,7 @@ func (m *memory) Set(_ context.Context, key string, value []byte, ttl time.Durat
 	defer m.mu.Unlock()
 	m.strings[key] = append([]byte(nil), value...)
 	delete(m.zsets, key)
+	delete(m.changes, key)
 	if ttl > 0 {
 		m.expiry[key] = time.Now().Add(ttl)
 	} else {
@@ -111,6 +116,7 @@ func (m *memory) Del(_ context.Context, key string) error {
 	defer m.mu.Unlock()
 	delete(m.strings, key)
 	delete(m.zsets, key)
+	delete(m.changes, key)
 	delete(m.expiry, key)
 	return nil
 }
@@ -123,7 +129,7 @@ func (m *memory) Expire(_ context.Context, key string, ttl time.Duration) error 
 	}
 	_, isStr := m.strings[key]
 	_, isZ := m.zsets[key]
-	if !isStr && !isZ {
+	if !isStr && !isZ && m.changes[key] == nil {
 		return nil
 	}
 	if ttl > 0 {
@@ -141,6 +147,7 @@ func (m *memory) ZAdd(_ context.Context, key string, score float64, member strin
 	// A key is a single type: promoting it to a sorted set clears any string value
 	// (mirrors Set, which clears the zset), so a stale string can't leak via Get.
 	delete(m.strings, key)
+	delete(m.changes, key)
 	z := m.zsets[key]
 	if z == nil {
 		z = make(zset.Members)
