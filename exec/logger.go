@@ -106,7 +106,7 @@ func alsoWrite(existing, extra io.Writer) io.Writer {
 func (l *ExecLogger) GetStdoutWriter() (writer io.Writer) {
 	writer = &lockedWriter{mu: &l.mu, buf: &l.stdout}
 	if l.Stdout != nil {
-		writer = io.MultiWriter(l.Stdout, writer)
+		writer = io.MultiWriter(writer, l.Stdout)
 	}
 	return
 }
@@ -114,7 +114,7 @@ func (l *ExecLogger) GetStdoutWriter() (writer io.Writer) {
 func (l *ExecLogger) GetStderrWriter() (writer io.Writer) {
 	writer = &lockedWriter{mu: &l.mu, buf: &l.stderr}
 	if l.Stderr != nil {
-		writer = io.MultiWriter(l.Stderr, writer)
+		writer = io.MultiWriter(writer, l.Stderr)
 	}
 	return
 }
