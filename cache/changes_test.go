@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache"
+	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/sse"
 	. "github.com/onsi/ginkgo/v2"
@@ -18,14 +19,15 @@ import (
 )
 
 var _ = Describe("Cache change streams", func() {
-	It("replays from Last-Event-ID, then delivers live additions and refuses another tenant", func(ctx SpecContext) {
+	It("replays from Last-Event-ID across hidden pages, then delivers live additions and refuses another tenant", func(ctx SpecContext) {
+		const hiddenChanges = 100 // One full SSE page contains only unauthorized events.
 		store := cache.NewMemory().(cache.ChangeLog)
 		feed := cache.ChangeFeed{Store: store, Key: "alpha:repos"}
 		feed.Allow = func(_ context.Context, change cache.Change) (bool, error) {
 			return change.Key != "hidden", nil
 		}
 		appendChange := func(key string) {
-			Expect(store.AppendChanges(ctx, cache.ChangeBatch{Key: feed.Key, Limit: 10, Events: []cache.Change{
+			Expect(store.AppendChanges(ctx, cache.ChangeBatch{Key: feed.Key, Limit: hiddenChanges + 3, Events: []cache.Change{
 				{Kind: cache.Added, Key: key, At: time.Now()},
 			}})).To(Succeed())
 		}
@@ -33,21 +35,23 @@ var _ = Describe("Cache change streams", func() {
 		first, err := feed.Read(ctx, "", 10)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(first).To(HaveLen(1))
-		appendChange("hidden")
+		for range hiddenChanges {
+			appendChange("hidden")
+		}
 		appendChange("missed")
 
-		registry := &cache.Registry{}
-		Expect(cache.RegisterRows(registry, "repos", func(*http.Request) (iter.Seq2[map[string]string, error], error) {
+		resources := &registry.Registry{}
+		Expect(registry.RegisterRows(resources, "repos", func(*http.Request) (iter.Seq2[map[string]string, error], error) {
 			return func(func(map[string]string, error) bool) {}, nil
 		})).To(Succeed())
-		Expect(registry.RegisterChanges("repos", func(r *http.Request) (cache.ChangeFeed, error) {
+		Expect(resources.RegisterChanges("repos", func(r *http.Request) (cache.ChangeFeed, error) {
 			if r.Header.Get("X-Test-Tenant") != "alpha" {
 				return cache.ChangeFeed{}, fs.ErrPermission
 			}
 			return feed, nil
 		})).To(Succeed())
 		router := route.NewRouter(nil)
-		registry.RegisterRoutes(router, "/cache-data")
+		resources.RegisterRoutes(router, "/cache-data")
 		server := httptest.NewServer(router)
 		DeferCleanup(server.Close)
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/cache-data/repos/changes", nil)

@@ -1,4 +1,5 @@
-package cache
+// Package registry exposes cache resources over HTTP with CEL-backed filters.
+package registry
 
 import (
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
 	"github.com/flanksource/clicky/route"
 )
@@ -24,7 +26,7 @@ import (
 type Registry struct {
 	mu      sync.RWMutex
 	sources map[string]rowSource
-	changes map[string]func(*http.Request) (ChangeFeed, error)
+	changes map[string]func(*http.Request) (cache.ChangeFeed, error)
 }
 
 type rowSource func(*http.Request, query.Query) (query.Result, error)

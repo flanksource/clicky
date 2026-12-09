@@ -25,7 +25,7 @@ repos, err := swr.New[Repository](config,
 
 ## Queries and changes
 
-Use `swr.Cache.Rows` with `cache.RegisterRows` to expose an authorized inventory through the [cache registry](../README.md). Set `Config.ChangeLogLimit` to the number of events to retain per scope, and use `swr.Cache.Changes` to supply the resource's scoped feed. Valkey writes the changelog to a Redis Stream in the same atomic operation that publishes the head. `added` records the first publication, `updated` records a changed revision, and `removed` records an authoritative deletion.
+Use `swr.Cache.Rows` with `registry.RegisterRows` to expose an authorized inventory through the [cache registry](../README.md). Set `Config.ChangeLogLimit` to the number of events to retain per scope, and use `swr.Cache.Changes` to supply the resource's scoped feed. Valkey writes the changelog to a Redis Stream in the same atomic operation that publishes the head. `added` records the first publication, `updated` records a changed revision, and `removed` records an authoritative deletion.
 
 On inventory scans and memory preloads, the Valkey adapter reads up to 1,000 revision heads per `MGET` for a scope. The reader checks those heads for revision, expiry, and deletion before using the typed values in memory. Bodies use the store's regular read batches.
 
