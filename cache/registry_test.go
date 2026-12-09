@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/memory"
+	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/route"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,12 +38,12 @@ var _ = Describe("Cache resource registry", func() {
 		} {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
-		registry := &cache.Registry{}
-		Expect(cache.RegisterRows(registry, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
+		resources := &registry.Registry{}
+		Expect(registry.RegisterRows(resources, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
 		})).To(Succeed())
 		router := route.NewRouter(nil)
-		registry.RegisterRoutes(router, "/cache-data")
+		resources.RegisterRoutes(router, "/cache-data")
 		params := url.Values{
 			"name.filter": {"api*,*worker,!legacy*"}, "created_at.filter": {">now-7d"},
 			"active": {"is.true"}, "select": {"name"}, "order": {"name.asc"},
@@ -71,12 +71,12 @@ var _ = Describe("Cache resource registry", func() {
 		} {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
-		registry := &cache.Registry{}
-		Expect(cache.RegisterRows(registry, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
+		resources := &registry.Registry{}
+		Expect(registry.RegisterRows(resources, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
 		})).To(Succeed())
 		router := route.NewRouter(nil)
-		registry.RegisterRoutes(router, "/cache-data")
+		resources.RegisterRoutes(router, "/cache-data")
 		res := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/cache-data/repos?stars=gte.9007199254740993&active=is.null&select=repo:name", nil)
 		router.ServeHTTP(res, request)
@@ -98,14 +98,14 @@ var _ = Describe("Cache resource registry", func() {
 		} {
 			Expect(repos.Set(ctx, key, value, time.Minute)).To(Succeed())
 		}
-		registry := &cache.Registry{}
+		resources := &registry.Registry{}
 		source := func(r *http.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(r.Context(), memory.RangeRequest{Prefix: "alpha:"}), nil
 		}
-		Expect(cache.RegisterRows(registry, "repos", source)).To(Succeed())
-		Expect(cache.RegisterRows(registry, "repos", source)).NotTo(Succeed())
+		Expect(registry.RegisterRows(resources, "repos", source)).To(Succeed())
+		Expect(registry.RegisterRows(resources, "repos", source)).NotTo(Succeed())
 		router := route.NewRouter(nil)
-		registry.RegisterRoutes(router, "/cache-data")
+		resources.RegisterRoutes(router, "/cache-data")
 		params := url.Values{
 			"name": {"ilike.SVC*"}, "or": {`(name.in.("svc,api"),and(public.is.true,not.or(stars.lt.10,stars.gt.10)))`},
 			"select": {"repo:name,stars"}, "order": {"stars.desc"}, "limit": {"1"}, "offset": {"1"},

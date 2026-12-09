@@ -113,30 +113,32 @@ type ChangeFeed struct {
 
 func (f ChangeFeed) Read(ctx context.Context, after string, limit int) ([]ChangeEntry, error) {
 	var result []ChangeEntry
-	read := ChangeRead{Key: f.Key, After: after, Limit: limit}
 	for {
-		entries, next, err := f.readPage(ctx, read)
+		entries, next, err := f.ReadPage(ctx, after, limit-len(result))
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, entries...)
-		if next == read.After || len(result) == limit {
+		if next == after || len(result) == limit {
 			return result, nil
 		}
-		read.After, read.Limit = next, limit-len(result)
+		after = next
 	}
 }
 
-func (f ChangeFeed) readPage(ctx context.Context, read ChangeRead) ([]ChangeEntry, string, error) {
+// ReadPage scans up to limit changes and returns the authorized entries and
+// the last scanned cursor. The cursor advances even if Allow rejects every entry.
+func (f ChangeFeed) ReadPage(ctx context.Context, after string, limit int) ([]ChangeEntry, string, error) {
 	if f.Store == nil {
 		return nil, "", fmt.Errorf("change feed requires a store")
 	}
+	read := ChangeRead{Key: f.Key, After: after, Limit: limit}
 	if err := read.Validate(); err != nil {
 		return nil, "", err
 	}
 	entries, err := f.Store.ReadChanges(ctx, read)
 	if err != nil || len(entries) == 0 {
-		return nil, read.After, err
+		return nil, after, err
 	}
 	next := entries[len(entries)-1].Cursor
 	if f.Allow == nil {

@@ -1,4 +1,4 @@
-package cache
+package registry
 
 import (
 	"errors"
@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/entity"
 	"github.com/flanksource/clicky/sse"
 )
@@ -15,7 +16,7 @@ const changePageSize = 100
 
 // RegisterChanges enables GET {prefix}/{name}/changes for a registered query
 // resource. Source authorizes the request and binds it to a scope's changelog.
-func (r *Registry) RegisterChanges(name string, source func(*http.Request) (ChangeFeed, error)) error {
+func (r *Registry) RegisterChanges(name string, source func(*http.Request) (cache.ChangeFeed, error)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.sources[name] == nil || source == nil {
@@ -25,7 +26,7 @@ func (r *Registry) RegisterChanges(name string, source func(*http.Request) (Chan
 		return fmt.Errorf("cache changes already registered for %q", name)
 	}
 	if r.changes == nil {
-		r.changes = make(map[string]func(*http.Request) (ChangeFeed, error))
+		r.changes = make(map[string]func(*http.Request) (cache.ChangeFeed, error))
 	}
 	r.changes[name] = source
 	return nil
@@ -53,13 +54,12 @@ func (r *Registry) serveChanges(w http.ResponseWriter, req *http.Request) {
 		}
 		after = params.Get("after")
 	}
-	read := ChangeRead{Key: feed.Key, After: after, Limit: changePageSize}
-	first, next, err := feed.readPage(req.Context(), read)
+	first, next, err := feed.ReadPage(req.Context(), after, changePageSize)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrInvalidChangeCursor):
+		case errors.Is(err, cache.ErrInvalidChangeCursor):
 			http.Error(w, err.Error(), http.StatusBadRequest)
-		case errors.Is(err, ErrChangeCursorExpired):
+		case errors.Is(err, cache.ErrChangeCursorExpired):
 			http.Error(w, err.Error(), http.StatusGone)
 		default:
 			writeQueryError(w, err)
@@ -77,20 +77,19 @@ func (r *Registry) serveChanges(w http.ResponseWriter, req *http.Request) {
 	if err := sendChanges(stream, first); err != nil {
 		return
 	}
-	read.After = next
-	followChanges(req, stream, feed, read)
+	followChanges(req, stream, feed, next)
 }
 
-func followChanges(req *http.Request, stream *sse.Writer, feed ChangeFeed, read ChangeRead) {
+func followChanges(req *http.Request, stream *sse.Writer, feed cache.ChangeFeed, after string) {
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	ctx := req.Context()
 	for ctx.Err() == nil {
-		entries, next, err := feed.readPage(ctx, read)
+		entries, next, err := feed.ReadPage(ctx, after, changePageSize)
 		if err != nil {
-			if errors.Is(err, ErrChangeCursorExpired) {
+			if errors.Is(err, cache.ErrChangeCursorExpired) {
 				_ = stream.Send(entity.StreamEvent{Name: "reset", Data: "change cursor expired"})
 			}
 			return
@@ -98,8 +97,8 @@ func followChanges(req *http.Request, stream *sse.Writer, feed ChangeFeed, read 
 		if err := sendChanges(stream, entries); err != nil {
 			return
 		}
-		if next != read.After {
-			read.After = next
+		if next != after {
+			after = next
 			continue
 		}
 		select {
@@ -114,7 +113,7 @@ func followChanges(req *http.Request, stream *sse.Writer, feed ChangeFeed, read 
 	}
 }
 
-func sendChanges(stream *sse.Writer, entries []ChangeEntry) error {
+func sendChanges(stream *sse.Writer, entries []cache.ChangeEntry) error {
 	for _, entry := range entries {
 		if err := stream.Send(entity.StreamEvent{ID: entry.Cursor, Name: string(entry.Change.Kind), Data: entry.Change}); err != nil {
 			return err
