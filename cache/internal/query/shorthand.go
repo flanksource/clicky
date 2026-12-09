@@ -1,9 +1,8 @@
 package query
 
-import (
-	"net/url"
-	"strings"
-)
+import "strings"
+
+var matchItemComma = strings.NewReplacer("%2C", ",", "%2c", ",")
 
 func parseShorthand(field string, values []string) ([]predicate, error) {
 	if !fieldName.MatchString(field) {
@@ -12,10 +11,10 @@ func parseShorthand(field string, values []string) ([]predicate, error) {
 	if isTimestampField(field) {
 		return parseDateBounds(field, values)
 	}
-	return parseMatchItems(field, values)
+	return parseMatchItems(field, values), nil
 }
 
-func parseMatchItems(field string, values []string) ([]predicate, error) {
+func parseMatchItems(field string, values []string) []predicate {
 	var includes, excludes []predicate
 	for _, value := range values {
 		for item := range strings.SplitSeq(value, ",") {
@@ -23,11 +22,8 @@ func parseMatchItems(field string, values []string) ([]predicate, error) {
 			if item == "" {
 				continue
 			}
-			pattern, err := url.QueryUnescape(item)
-			if err != nil {
-				return nil, invalid("invalid match pattern %q for field %q: %v", item, field, err)
-			}
-			pattern, negate := strings.CutPrefix(pattern, "!")
+			// The query is already URL-decoded. Unescape the list delimiter after splitting.
+			pattern, negate := strings.CutPrefix(matchItemComma.Replace(item), "!")
 			entry := predicate{field: field, op: "match", negate: negate, match: compileMatchItem(pattern)}
 			if negate {
 				excludes = append(excludes, entry)
@@ -39,7 +35,7 @@ func parseMatchItems(field string, values []string) ([]predicate, error) {
 	if len(includes) != 0 {
 		excludes = append(excludes, predicate{op: "or", children: includes})
 	}
-	return excludes, nil
+	return excludes
 }
 
 func compileMatchItem(pattern string) func(string) bool {

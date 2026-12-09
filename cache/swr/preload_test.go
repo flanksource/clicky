@@ -14,13 +14,20 @@ import (
 
 type metadataStore struct {
 	cache.ConditionalStore
-	reads []int
+	headReads []int
+	bodyReads []int
 }
 
 func (s *metadataStore) MGetMetadata(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cache.Entry, error] {
 	batch := slices.Collect(keys)
-	s.reads = append(s.reads, len(batch))
-	return s.MGet(ctx, slices.Values(batch))
+	s.headReads = append(s.headReads, len(batch))
+	return s.ConditionalStore.MGet(ctx, slices.Values(batch))
+}
+
+func (s *metadataStore) MGet(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cache.Entry, error] {
+	batch := slices.Collect(keys)
+	s.bodyReads = append(s.bodyReads, len(batch))
+	return s.ConditionalStore.MGet(ctx, slices.Values(batch))
 }
 
 var _ = Describe("Tier miss policies", func() {
@@ -96,7 +103,7 @@ var _ = Describe("Tier miss policies", func() {
 		cfg.Shared = shared
 		state, err := New[string](cfg)
 		Expect(err).NotTo(HaveOccurred())
-		ids := make([]string, 2*BatchSize+1)
+		ids := make([]string, metadataReadBatchSize+1)
 		for i := range ids {
 			ids[i] = fmt.Sprintf("repo-%d", i)
 		}
@@ -117,13 +124,66 @@ var _ = Describe("Tier miss policies", func() {
 			}
 			return rows
 		}
-		shared.reads = nil
+		shared.headReads = nil
 		Expect(readRows()).To(Equal(visible))
-		Expect(shared.reads).To(Equal([]int{len(ids)}))
+		Expect(shared.headReads).To(Equal([]int{metadataReadBatchSize, 1}))
 		Expect(state.Invalidate(ctx, scope, Invalidation{IDs: visible[:1], Delete: true})).To(Succeed())
-		shared.reads = nil
+		shared.headReads = nil
 		Expect(readRows()).To(Equal(visible[1:]))
-		Expect(shared.reads).To(Equal([]int{len(ids)}))
+		Expect(shared.headReads).To(Equal([]int{metadataReadBatchSize, 1}))
+	})
+
+	Describe("inventories larger than a body batch", func() {
+		var ids []string
+		var shared *metadataStore
+
+		BeforeEach(func(ctx SpecContext) {
+			ids = make([]string, 2*BatchSize+1)
+			for i := range ids {
+				ids[i] = fmt.Sprintf("repo-%d", i)
+			}
+			writer, err := New[string](cfg)
+			Expect(err).NotTo(HaveOccurred())
+			for batch := range slices.Chunk(ids, BatchSize) {
+				Expect(writer.Revalidate(ctx, scope, Refresh[string]{IDs: batch, Load: func(_ context.Context, revisions map[string]string) (map[string]Loaded[string], error) {
+					loaded := make(map[string]Loaded[string], len(revisions))
+					for id := range revisions {
+						loaded[id] = Loaded[string]{Data: id, Revision: "1"}
+					}
+					return loaded, nil
+				}})).To(Succeed())
+			}
+			shared = &metadataStore{ConditionalStore: cfg.Shared}
+			cfg.Shared = shared
+		})
+
+		It("reads only the first body batch when the caller stops after one row", func(ctx SpecContext) {
+			reader, err := New[string](cfg)
+			Expect(err).NotTo(HaveOccurred())
+			var rows []string
+			for row, err := range reader.Rows(ctx, scope, ids) {
+				Expect(err).NotTo(HaveOccurred())
+				rows = append(rows, row)
+				break
+			}
+			Expect(rows).To(Equal(ids[:1]))
+			Expect(shared.headReads).To(Equal([]int{len(ids)}))
+			Expect(shared.bodyReads).To(Equal([]int{BatchSize}))
+		})
+
+		It("warms memory in bounded body batches after one inventory head read", func(ctx SpecContext) {
+			reader, err := New[string](cfg, Preload[string]{On: Memory,
+				IDs: func(context.Context, Scope) ([]string, error) { return ids, nil },
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reader.Lookup(ctx, scope, []string{"absent"})).To(BeEmpty())
+			Expect(shared.headReads).To(Equal([]int{1, len(ids)}))
+			Expect(shared.bodyReads).To(Equal([]int{BatchSize, BatchSize, 1}))
+			last := ids[len(ids)-1]
+			values, err := reader.Lookup(ctx, scope, []string{last})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(values[last].Tier).To(Equal(string(Memory)))
+		})
 	})
 
 	It("fills missing shared bodies even when those records still have local copies", func(ctx SpecContext) {
@@ -150,19 +210,29 @@ var _ = Describe("Tier miss policies", func() {
 	})
 
 	It("warms an inventory once per row iteration when the source omits some records", func(ctx SpecContext) {
+		cfg.Shared = &metadataStore{ConditionalStore: cfg.Shared}
 		ids := make([]string, BatchSize+1)
 		for i := range ids {
 			ids[i] = fmt.Sprintf("repo-%d", i)
 		}
+		last := ids[len(ids)-1]
 		var inventories int
 		state, err := New[string](cfg, Preload[string]{On: Shared,
-			IDs:  func(context.Context, Scope) ([]string, error) { inventories++; return ids, nil },
-			Load: func(context.Context, map[string]string) (map[string]Loaded[string], error) { return nil, nil },
+			IDs: func(context.Context, Scope) ([]string, error) { inventories++; return ids, nil },
+			Load: func(_ context.Context, revisions map[string]string) (map[string]Loaded[string], error) {
+				if _, ok := revisions[last]; ok {
+					return map[string]Loaded[string]{last: {Data: last, Revision: "1"}}, nil
+				}
+				return nil, nil
+			},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		for _, err := range state.Rows(ctx, scope, ids) {
+		var rows []string
+		for row, err := range state.Rows(ctx, scope, ids) {
 			Expect(err).NotTo(HaveOccurred())
+			rows = append(rows, row)
 		}
+		Expect(rows).To(Equal([]string{last}))
 		Expect(inventories).To(Equal(1))
 	})
 
