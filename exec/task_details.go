@@ -82,7 +82,8 @@ func (p *Process) bindTask(t *task.Task) {
 	}
 	p.task = t
 	t.SetOutputProvider(func() task.OutputSnapshot {
-		return task.OutputSnapshot{Stdout: p.GetStdout(), Stderr: p.GetStderr()}
+		stdout, stderr := p.OutputTail()
+		return task.OutputSnapshot{Stdout: stdout.Data, Stderr: stderr.Data, StdoutOffset: stdout.Offset, StderrOffset: stderr.Offset}
 	})
 	t.SetDetailsProvider(func() any { return p.taskDetails() })
 	t.SetController(&processTaskController{process: p, task: t})

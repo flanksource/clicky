@@ -2,6 +2,7 @@ package exec
 
 import (
 	"os"
+	osexec "os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,7 @@ var _ = Describe("Process control", func() {
 			close(done)
 		}()
 		Eventually(done, 5*time.Second).Should(BeClosed())
+		Expect(process.Result().Error).To(MatchError(osexec.ErrWaitDelay))
 	})
 
 	Describe("Start failures", func() {

@@ -186,6 +186,12 @@ func (p *Process) GetOutput() string                    { return p.captureOutput
 func (p *Process) GetStdout() string                    { return p.captureOutput.GetStdout() }
 func (p *Process) GetStderr() string                    { return p.captureOutput.GetStderr() }
 
+// OutputTail reads both captured streams without involving their Stream destinations.
+// Use WithCaptureLimit to bound the retained bytes. Offsets restart on each Run.
+func (p *Process) OutputTail() (stdout, stderr StreamTail) { return p.captureOutput.Tail() }
+
+// Stream synchronously forwards captured output to destinations that need every byte.
+// Display consumers can read OutputTail independently instead.
 func (p *Process) Stream(stdout, stderr io.Writer) *Process {
 	if p.captureOutput == nil {
 		p.captureOutput = NewExecLogger()
