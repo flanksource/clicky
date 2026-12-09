@@ -3,7 +3,7 @@ module github.com/flanksource/clicky/cache/swr
 go 1.27.4
 
 require (
-	github.com/flanksource/clicky v1.21.108
+	github.com/flanksource/clicky v1.21.109
 	github.com/klauspost/compress v1.18.7
 	github.com/maypok86/otter/v2 v2.4.0
 	github.com/onsi/ginkgo/v2 v2.33.1
