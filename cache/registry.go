@@ -27,7 +27,7 @@ type Registry struct {
 	changes map[string]func(*http.Request) (ChangeFeed, error)
 }
 
-type rowSource func(*http.Request) (iter.Seq2[json.RawMessage, error], error)
+type rowSource func(*http.Request, query.Query) (query.Result, error)
 
 var resourceName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
@@ -46,32 +46,17 @@ func RegisterRows[T any](registry *Registry, name string, source func(*http.Requ
 	if registry.sources == nil {
 		registry.sources = make(map[string]rowSource)
 	}
-	registry.sources[name] = func(r *http.Request) (iter.Seq2[json.RawMessage, error], error) {
+	registry.sources[name] = func(r *http.Request, parsed query.Query) (query.Result, error) {
 		rows, err := source(r)
 		if err != nil {
-			return nil, err
+			return query.Result{}, err
 		}
 		if rows == nil {
-			return nil, fmt.Errorf("cache resource %q returned a nil row iterator", name)
+			return query.Result{}, fmt.Errorf("cache resource %q returned a nil row iterator", name)
 		}
-		return jsonRows(rows), nil
+		return query.Run(r.Context(), parsed, rows)
 	}
 	return nil
-}
-
-func jsonRows[T any](rows iter.Seq2[T, error]) iter.Seq2[json.RawMessage, error] {
-	return func(yield func(json.RawMessage, error) bool) {
-		for row, err := range rows {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-			raw, err := json.Marshal(row)
-			if !yield(raw, err) || err != nil {
-				return
-			}
-		}
-	}
 }
 
 // Names returns the registered resource names in lexical order.
@@ -110,12 +95,7 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		writeQueryError(w, err)
 		return
 	}
-	rows, err := source(req)
-	if err != nil {
-		writeQueryError(w, err)
-		return
-	}
-	result, err := parsed.Run(req.Context(), rows)
+	result, err := source(req, parsed)
 	if err != nil {
 		writeQueryError(w, err)
 		return
@@ -136,6 +116,15 @@ func writeQueryError(w http.ResponseWriter, err error) {
 }
 
 func writeQueryResult(w http.ResponseWriter, req *http.Request, result query.Result) {
+	var data []byte
+	if req.Method != http.MethodHead {
+		var err error
+		data, err = json.Marshal(result.Rows)
+		if err != nil {
+			writeQueryError(w, err)
+			return
+		}
+	}
 	status, length := http.StatusOK, len(result.Rows)
 	count := "*"
 	for _, header := range req.Header.Values("Prefer") {
@@ -157,7 +146,7 @@ func writeQueryResult(w http.ResponseWriter, req *http.Request, result query.Res
 	w.Header().Set("Content-Range", interval+"/"+count)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if req.Method != http.MethodHead {
-		_ = json.NewEncoder(w).Encode(result.Rows)
+	if data != nil {
+		_, _ = w.Write(append(data, '\n'))
 	}
 }

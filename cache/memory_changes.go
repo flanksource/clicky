@@ -1,14 +1,21 @@
 package cache
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
 var _ ChangeStore = (*memory)(nil)
+
+type memoryChange struct {
+	sequence uint64
+	change   Change
+}
 
 func (m *memory) AppendChanges(ctx context.Context, batch ChangeBatch) error {
 	if err := batch.Validate(); err != nil {
@@ -30,12 +37,11 @@ func (m *memory) appendChanges(batch ChangeBatch, now time.Time) error {
 	entries := m.changes[batch.Key]
 	for _, change := range batch.Events {
 		m.nextID++
-		entries = append(entries, ChangeEntry{Cursor: "0-" + strconv.FormatUint(m.nextID, 10), Change: change})
+		entries = append(entries, memoryChange{sequence: m.nextID, change: change})
 	}
 	if excess := len(entries) - batch.Limit; excess > 0 {
-		copy(entries, entries[excess:])
-		clear(entries[batch.Limit:])
-		entries = entries[:batch.Limit]
+		clear(entries[:excess])
+		entries = entries[excess:]
 	}
 	m.changes[batch.Key] = entries
 	return nil
@@ -56,11 +62,25 @@ func (m *memory) ReadChanges(ctx context.Context, req ChangeRead) ([]ChangeEntry
 	}
 	entries := m.changes[req.Key]
 	if req.After != "" && req.After != "0-0" {
-		index := slices.IndexFunc(entries, func(entry ChangeEntry) bool { return entry.Cursor == req.After })
-		if index < 0 {
+		sequence, current := strings.CutPrefix(req.After, m.changePrefix)
+		if !current {
+			return nil, ErrChangeCursorExpired
+		}
+		id, err := strconv.ParseUint(sequence, 10, 64)
+		if err != nil {
+			return nil, ErrInvalidChangeCursor
+		}
+		index, found := slices.BinarySearchFunc(entries, id, func(entry memoryChange, id uint64) int {
+			return cmp.Compare(entry.sequence, id)
+		})
+		if !found {
 			return nil, ErrChangeCursorExpired
 		}
 		entries = entries[index+1:]
 	}
-	return slices.Clone(entries[:min(req.Limit, len(entries))]), nil
+	result := make([]ChangeEntry, min(req.Limit, len(entries)))
+	for i, entry := range entries[:len(result)] {
+		result[i] = ChangeEntry{Cursor: m.changePrefix + strconv.FormatUint(entry.sequence, 10), Change: entry.change}
+	}
+	return result, nil
 }

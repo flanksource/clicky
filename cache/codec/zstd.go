@@ -19,7 +19,8 @@ func NewZstd(maxDecoded int) (*Zstd, error) {
 	if maxDecoded < 1024 || maxDecoded > 1<<30 {
 		return nil, fmt.Errorf("zstd decoded size limit must be between 1024 and %d bytes", 1<<30)
 	}
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1),
+		zstd.WithZeroFrames(true), zstd.WithSingleSegment(true))
 	if err != nil {
 		return nil, err
 	}

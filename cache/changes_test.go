@@ -93,5 +93,10 @@ var _ = Describe("Cache change streams", func() {
 		Expect(store.AppendChanges(ctx, batch)).To(Succeed())
 		_, err = feed.Read(ctx, first[0].Cursor, 1)
 		Expect(err).To(MatchError(cache.ErrChangeCursorExpired))
+
+		restarted := cache.NewMemory().(cache.ChangeLog)
+		Expect(restarted.AppendChanges(ctx, batch)).To(Succeed())
+		_, err = restarted.ReadChanges(ctx, cache.ChangeRead{Key: feed.Key, After: first[0].Cursor, Limit: 1})
+		Expect(err).To(MatchError(cache.ErrChangeCursorExpired))
 	})
 })

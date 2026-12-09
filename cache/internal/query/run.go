@@ -1,40 +1,37 @@
 package query
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"iter"
+	"reflect"
 	"slices"
 )
 
 type queryRow struct {
-	data map[string]any
+	data row
 	keys []sortValue
 }
 
 type Result struct {
-	Rows   []map[string]any
+	Rows   []any
 	Offset int
 	Total  int
 }
 
-func (q Query) Run(ctx context.Context, data iter.Seq2[json.RawMessage, error]) (Result, error) {
-	result := Result{Offset: q.offset, Rows: make([]map[string]any, 0)}
+func Run[T any](ctx context.Context, q Query, data iter.Seq2[T, error]) (Result, error) {
+	result := Result{Offset: q.offset, Rows: make([]any, 0)}
+	plans := make(map[reflect.Type]rowPlan)
 	var ordered []queryRow
-	for raw, err := range data {
+	for value, err := range data {
 		if err != nil {
 			return Result{}, err
 		}
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		var row map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&row); err != nil || row == nil {
-			return Result{}, fmt.Errorf("cache row must be a JSON object")
+		row, err := readRow(value, plans)
+		if err != nil {
+			return Result{}, err
 		}
 		m, err := matchGroup(row, q.filters, false)
 		if err != nil {
@@ -63,7 +60,7 @@ func (q Query) Run(ctx context.Context, data iter.Seq2[json.RawMessage, error]) 
 	return result, ctx.Err()
 }
 
-func (q Query) sortRow(row map[string]any) (queryRow, error) {
+func (q Query) sortRow(row row) (queryRow, error) {
 	result := queryRow{data: row, keys: make([]sortValue, len(q.order))}
 	for i, order := range q.order {
 		key, err := sortField(row, order.field)
@@ -84,13 +81,13 @@ func (q Query) compareRows(a, b queryRow) int {
 	return 0
 }
 
-func (q Query) project(row map[string]any) map[string]any {
+func (q Query) project(row row) any {
 	if q.columns == nil {
-		return row
+		return row.original
 	}
 	result := make(map[string]any, len(q.columns))
 	for _, col := range q.columns {
-		result[col.alias] = row[col.name]
+		result[col.alias] = row.field(col.name)
 	}
 	return result
 }

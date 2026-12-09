@@ -3,6 +3,8 @@ package cache
 import (
 	"context"
 	"iter"
+	"math/rand/v2"
+	"strconv"
 	"sync"
 	"time"
 
@@ -16,11 +18,12 @@ import (
 // keyspaces it backs (a prompt index, per-metric series) are small enough that
 // sorting sorted sets on demand is cheap.
 type memory struct {
-	mu      sync.Mutex
-	strings map[string][]byte
-	zsets   map[string]zset.Members
-	changes map[string][]ChangeEntry
-	nextID  uint64
+	mu           sync.Mutex
+	strings      map[string][]byte
+	zsets        map[string]zset.Members
+	changes      map[string][]memoryChange
+	changePrefix string
+	nextID       uint64
 	// expiry holds the absolute expiry for any keyed value; a key
 	// absent here never expires. Expiry is enforced lazily on access.
 	expiry map[string]time.Time
@@ -30,10 +33,11 @@ type memory struct {
 // external resources.
 func NewMemory() Store {
 	return &memory{
-		strings: make(map[string][]byte),
-		zsets:   make(map[string]zset.Members),
-		changes: make(map[string][]ChangeEntry),
-		expiry:  make(map[string]time.Time),
+		strings:      make(map[string][]byte),
+		zsets:        make(map[string]zset.Members),
+		changes:      make(map[string][]memoryChange),
+		changePrefix: strconv.FormatUint(rand.Uint64(), 10) + "-",
+		expiry:       make(map[string]time.Time),
 	}
 }
 

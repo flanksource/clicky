@@ -51,21 +51,29 @@ func parseGroup(name, expression string, negate bool, depth int) (predicate, err
 	}
 	p := predicate{op: name, negate: negate, children: make([]predicate, 0, len(items))}
 	for _, item := range items {
-		body, negated := strings.CutPrefix(item, "not.")
-		field, value, ok := strings.Cut(body, ".")
-		if !ok {
-			return predicate{}, invalid("invalid %s filter %q", name, item)
-		}
-		if negated {
-			field = "not." + field
-		}
-		child, err := parsePredicate(field, value, depth+1)
+		child, err := parseGroupMember(item, depth+1)
 		if err != nil {
 			return predicate{}, err
 		}
 		p.children = append(p.children, child)
 	}
 	return p, nil
+}
+
+func parseGroupMember(item string, depth int) (predicate, error) {
+	body, negated := strings.CutPrefix(item, "not.")
+	group, contents, grouped := strings.Cut(body, "(")
+	if grouped && (group == "and" || group == "or") {
+		if negated {
+			group = "not." + group
+		}
+		return parsePredicate(group, "("+contents, depth)
+	}
+	field, value, ok := strings.Cut(item, ".")
+	if !ok {
+		return predicate{}, invalid("invalid filter %q", item)
+	}
+	return parsePredicate(field, value, depth)
 }
 
 func (p *predicate) parseOperand(operand string) error {

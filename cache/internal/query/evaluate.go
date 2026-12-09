@@ -8,13 +8,17 @@ import (
 	"strings"
 )
 
-func (p predicate) match(row map[string]any) (truth, error) {
+func (p predicate) match(row row) (truth, error) {
 	var result truth
 	var err error
 	if p.children != nil {
 		result, err = matchGroup(row, p.children, p.op == "or")
 	} else {
-		result, err = p.matchValue(row[p.field])
+		var value any
+		value, err = comparisonValue(row.field(p.field))
+		if err == nil {
+			result, err = p.matchValue(value)
+		}
 	}
 	if err != nil {
 		return unknown, err
@@ -25,7 +29,7 @@ func (p predicate) match(row map[string]any) (truth, error) {
 	return result, nil
 }
 
-func matchGroup(row map[string]any, filters []predicate, or bool) (truth, error) {
+func matchGroup(row row, filters []predicate, or bool) (truth, error) {
 	result := matchTruth(!or)
 	for _, filter := range filters {
 		m, err := filter.match(row)
@@ -155,8 +159,12 @@ type sortValue struct {
 	flag   bool
 }
 
-func sortField(row map[string]any, field string) (sortValue, error) {
-	switch v := row[field].(type) {
+func sortField(row row, field string) (sortValue, error) {
+	value, err := comparisonValue(row.field(field))
+	if err != nil {
+		return sortValue{}, err
+	}
+	switch v := value.(type) {
 	case nil:
 		return sortValue{}, nil
 	case bool:

@@ -39,7 +39,7 @@ func preloadPolicies[T any](policies []Preload[T]) (map[Tier]Preload[T], error) 
 	return result, nil
 }
 
-func (c *Cache[T]) preloadMisses(ctx context.Context, scope Scope, ids []string, heads map[string]headRecord, values map[string]Value[T]) (map[string]Value[T], error) {
+func (c *Cache[T]) preloadMisses(ctx context.Context, scope Scope, ids []string, heads map[string]headRecord, values map[string]Value[T], warmed map[Tier]bool) (map[string]Value[T], error) {
 	var missing []string
 	memoryMiss := false
 	now := c.now()
@@ -51,8 +51,8 @@ func (c *Cache[T]) preloadMisses(ctx context.Context, scope Scope, ids []string,
 			memoryMiss = true
 		}
 	}
-	if p, ok := c.preload[Shared]; ok && len(missing) > 0 {
-		if err := c.warm(ctx, scope, p); err != nil {
+	if p, ok := c.preload[Shared]; ok && !warmed[Shared] && len(missing) > 0 {
+		if err := c.warm(ctx, scope, p, warmed); err != nil {
 			return nil, err
 		}
 		reloaded, _, err := c.lookup(ctx, scope, missing)
@@ -63,16 +63,16 @@ func (c *Cache[T]) preloadMisses(ctx context.Context, scope Scope, ids []string,
 			values[id] = value
 		}
 	}
-	if p, ok := c.preload[Memory]; ok && memoryMiss {
-		if err := c.warm(ctx, scope, p); err != nil {
+	if p, ok := c.preload[Memory]; ok && !warmed[Memory] && memoryMiss {
+		if err := c.warm(ctx, scope, p, warmed); err != nil {
 			return nil, err
 		}
 	}
 	return values, nil
 }
 
-func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T]) error {
-	_, err, _ := c.warming.Do(scope.ControlKey("preload:"+string(p.On)), func() (any, error) {
+func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T], warmed map[Tier]bool) error {
+	done := c.warming.DoChan(scope.ControlKey("preload:"+string(p.On)), func() (any, error) {
 		ids, err := p.IDs(ctx, scope)
 		if err != nil {
 			return nil, err
@@ -93,8 +93,16 @@ func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T]) error {
 		}
 		return nil, nil
 	})
-	if err != nil {
-		return fmt.Errorf("preload after %s cache miss: %w", p.On, err)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case result := <-done:
+		if result.Err != nil {
+			return fmt.Errorf("preload after %s cache miss: %w", p.On, result.Err)
+		}
+		if warmed != nil {
+			warmed[p.On] = true
+		}
 	}
 	return ctx.Err()
 }
@@ -146,8 +154,9 @@ func (c *Cache[T]) Rows(ctx context.Context, scope Scope, ids []string) iter.Seq
 			yield(zero, err)
 			return
 		}
+		warmed := make(map[Tier]bool)
 		for batch := range slices.Chunk(ids, BatchSize) {
-			values, err := c.Lookup(ctx, scope, batch)
+			values, err := c.lookupResults(ctx, scope, batch, warmed)
 			if err != nil {
 				var zero T
 				yield(zero, err)

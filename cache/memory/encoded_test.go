@@ -11,6 +11,17 @@ import (
 )
 
 var _ = ginkgo.Describe("Encoded memory cache", func() {
+	ginkgo.It("round trips a payload at the minimum Zstandard size limit", func(ctx ginkgo.SpecContext) {
+		const limit = 1024
+		filter, err := codec.NewZstd(limit)
+		Expect(err).NotTo(HaveOccurred())
+		values, err := NewEncodedCache[string](Options{}, filter)
+		Expect(err).NotTo(HaveOccurred())
+		input := strings.Repeat("x", limit-len(`""`))
+		Expect(values.Set(ctx, "repo", input, time.Minute)).To(Succeed())
+		Expect(values.Get(ctx, "repo")).To(Equal(input))
+	})
+
 	ginkgo.It("accounts for compressed bytes and returns independent typed values from point and range reads", func() {
 		type document struct {
 			Body []string `json:"body"`

@@ -1,6 +1,7 @@
 package cache_test
 
 import (
+	"errors"
 	"iter"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,43 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+type unselectedField struct{}
+
+func (unselectedField) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("unselected field was marshaled")
+}
+
 var _ = Describe("Cache resource registry", func() {
+	It("filters and projects typed rows without marshaling unselected fields", func(ctx SpecContext) {
+		type repo struct {
+			Name   string          `json:"name"`
+			Stars  uint64          `json:"stars"`
+			Active bool            `json:"active,omitempty"`
+			Extra  unselectedField `json:"extra"`
+		}
+		const stars = 9007199254740993
+		repos, err := memory.NewCache[repo](memory.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		for _, value := range []repo{
+			{Name: "smaller", Stars: stars - 1},
+			{Name: "selected", Stars: stars},
+			{Name: "active", Stars: stars + 1, Active: true},
+		} {
+			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
+		}
+		registry := &cache.Registry{}
+		Expect(cache.RegisterRows(registry, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
+			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
+		})).To(Succeed())
+		router := route.NewRouter(nil)
+		registry.RegisterRoutes(router, "/cache-data")
+		res := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/cache-data/repos?stars=gte.9007199254740993&active=is.null&select=repo:name", nil)
+		router.ServeHTTP(res, request)
+		Expect(res.Code).To(Equal(http.StatusOK))
+		Expect(res.Body.String()).To(MatchJSON(`[{"repo":"selected"}]`))
+	})
+
 	It("queries only authorized rows with filters, sorting, projection and pagination", func(ctx SpecContext) {
 		type repo struct {
 			Name   string `json:"name"`
@@ -38,7 +75,7 @@ var _ = Describe("Cache resource registry", func() {
 		router := route.NewRouter(nil)
 		registry.RegisterRoutes(router, "/cache-data")
 		params := url.Values{
-			"name": {"ilike.SVC*"}, "or": {`(name.in.("svc,api"),public.is.true)`},
+			"name": {"ilike.SVC*"}, "or": {`(name.in.("svc,api"),and(public.is.true,not.or(stars.lt.10,stars.gt.10)))`},
 			"select": {"repo:name,stars"}, "order": {"stars.desc"}, "limit": {"1"}, "offset": {"1"},
 		}
 		req := httptest.NewRequest(http.MethodGet, "/cache-data/repos?"+params.Encode(), nil)

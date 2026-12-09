@@ -4,6 +4,8 @@ Use `memory.NewCache[T]` for an indexed, in-process cache. `memory.NewEncodedCac
 
 `cache.Registry` exposes named resources from typed Go caches and other row iterators. Register a source with `cache.RegisterRows`, derive its tenant and access rules from the authenticated request, and mount the registry with `RegisterRoutes`. Use `memory.Cache.Rows` with a scoped key range or [`swr.Cache.Rows`](swr/README.md) with a scoped ID list. The source must return only rows the caller may read. A source can return `fs.ErrPermission` to send HTTP 403.
 
+The registry filters and orders ordinary structs and string-keyed maps using their Go fields and JSON tags. It applies pagination before projection and JSON-encodes the response. Raw JSON rows and custom row encodings use their JSON field representation.
+
 ```http
 GET /cache-data/repos?name=ilike.web*&stars=gte.10&order=stars.desc,name.asc&select=name,stars&limit=25&offset=0
 Prefer: count=exact

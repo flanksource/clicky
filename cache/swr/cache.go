@@ -80,7 +80,7 @@ type Config struct {
 
 type Cache[T any] struct {
 	shared      cache.ConditionalStore
-	local       *otter.Cache[string, localValue]
+	local       *otter.Cache[string, localValue[T]]
 	policy      Policy
 	codec       codec
 	now         func() time.Time
@@ -91,8 +91,9 @@ type Cache[T any] struct {
 	warming     singleflight.Group
 }
 
-type localValue struct {
-	payload  []byte
+type localValue[T any] struct {
+	data     T
+	weight   uint32
 	deadline time.Time
 }
 
@@ -137,12 +138,12 @@ func New[T any](cfg Config, policies ...Preload[T]) (*Cache[T], error) {
 	if cfg.LocalWeight == 0 {
 		cfg.LocalWeight = 64 << 20
 	}
-	local, err := otter.New(&otter.Options[string, localValue]{
+	local, err := otter.New(&otter.Options[string, localValue[T]]{
 		MaximumWeight: cfg.LocalWeight,
-		Weigher: func(key string, value localValue) uint32 {
-			return uint32(len(key) + len(value.payload))
+		Weigher: func(key string, value localValue[T]) uint32 {
+			return uint32(len(key)) + value.weight
 		},
-		ExpiryCalculator: otter.ExpiryWritingFunc(func(entry otter.Entry[string, localValue]) time.Duration {
+		ExpiryCalculator: otter.ExpiryWritingFunc(func(entry otter.Entry[string, localValue[T]]) time.Duration {
 			return max(0, entry.Value.deadline.Sub(cfg.Now()))
 		}),
 	})
@@ -200,11 +201,19 @@ func (c *Cache[T]) Lookup(ctx context.Context, scope Scope, ids []string) (map[s
 	if len(ids) > BatchSize {
 		return nil, fmt.Errorf("lookup accepts at most %d keys", BatchSize)
 	}
+	return c.lookupResults(ctx, scope, ids, nil)
+}
+
+func (c *Cache[T]) lookupResults(ctx context.Context, scope Scope, ids []string, warmed map[Tier]bool) (map[string]Value[T], error) {
 	result, heads, err := c.lookup(ctx, scope, ids)
-	if err != nil || len(c.preload) == 0 {
-		return result, err
+	if err == nil && len(c.preload) != 0 {
+		result, err = c.preloadMisses(ctx, scope, ids, heads, result, warmed)
 	}
-	return c.preloadMisses(ctx, scope, ids, heads, result)
+	for id, value := range result {
+		value.Data = cloneSnapshot(value.Data)
+		result[id] = value
+	}
+	return result, err
 }
 
 func (c *Cache[T]) lookup(ctx context.Context, scope Scope, ids []string) (map[string]Value[T], map[string]headRecord, error) {
@@ -227,7 +236,6 @@ func (c *Cache[T]) readBodies(ctx context.Context, scope Scope, heads map[string
 		key := scope.dataKey(id, record.head)
 		if from == Memory {
 			if value, ok := c.readLocal(key, record.head, now); ok {
-				value.Tier = string(Memory)
 				result[id] = value
 				continue
 			}
@@ -242,15 +250,7 @@ func (c *Cache[T]) readLocal(key string, h head, now time.Time) (Value[T], bool)
 	if !ok || !now.Before(local.deadline) {
 		return Value[T]{}, false
 	}
-	raw := local.payload
-	if c.codec.CompressLocal {
-		var err error
-		raw, err = c.codec.decode(key, raw, now)
-		if err != nil {
-			return Value[T]{}, false
-		}
-	}
-	return readValue[T](raw, h, now)
+	return snapshotValue(local.data, h, now, Memory), true
 }
 
 func (c *Cache[T]) readShared(ctx context.Context, heads map[string]headRecord, remaining map[string]string, result map[string]Value[T]) error {
@@ -276,32 +276,27 @@ func (c *Cache[T]) readShared(ctx context.Context, heads map[string]headRecord, 
 		if err != nil || !now.Before(record.ServeUntil) {
 			continue
 		}
-		value, ok := readValue[T](raw, record.head, now)
-		if !ok {
+		var data T
+		if err := json.Unmarshal(raw, &data); err != nil {
 			continue
 		}
-		value.Tier = string(Shared)
-		result[id] = value
+		result[id] = snapshotValue(data, record.head, now, Shared)
 		deadline := record.ValidatedAt.Add(c.policy.MaxLocalAge)
 		if record.ServeUntil.Before(deadline) {
 			deadline = record.ServeUntil
 		}
 		if now.Before(deadline) {
-			if c.codec.CompressLocal {
-				raw = entry.Value
-			}
-			c.local.Set(entry.Key, localValue{payload: raw, deadline: deadline})
+			c.local.Set(entry.Key, localValue[T]{data: data, deadline: deadline, weight: uint32(len(raw))})
 		}
 	}
 	return nil
 }
 
-func readValue[T any](raw []byte, h head, now time.Time) (Value[T], bool) {
-	result := Value[T]{Revision: h.Revision, State: Fresh, ValidatedAt: h.ValidatedAt,
+func snapshotValue[T any](data T, h head, now time.Time, tier Tier) Value[T] {
+	result := Value[T]{Data: data, Tier: string(tier), Revision: h.Revision, State: Fresh, ValidatedAt: h.ValidatedAt,
 		FreshUntil: h.FreshUntil, ServeUntil: h.ServeUntil}
 	if !now.Before(h.FreshUntil) {
 		result.State = Stale
 	}
-	err := json.Unmarshal(raw, &result.Data)
-	return result, err == nil
+	return result
 }

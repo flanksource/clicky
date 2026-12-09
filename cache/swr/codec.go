@@ -18,7 +18,6 @@ type CodecConfig struct {
 	MaxStored          int
 	MaxDecoded         int
 	DisableCompression bool
-	CompressLocal      bool
 }
 
 type codec struct {
