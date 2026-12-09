@@ -3,6 +3,7 @@ package swr
 import (
 	"context"
 	"fmt"
+	"iter"
 	"slices"
 	"time"
 
@@ -10,6 +11,17 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type metadataStore struct {
+	cache.ConditionalStore
+	reads []int
+}
+
+func (s *metadataStore) MGetMetadata(ctx context.Context, keys iter.Seq[string]) iter.Seq2[cache.Entry, error] {
+	batch := slices.Collect(keys)
+	s.reads = append(s.reads, len(batch))
+	return s.MGet(ctx, slices.Values(batch))
+}
 
 var _ = Describe("Tier miss policies", func() {
 	var cfg Config
@@ -77,6 +89,41 @@ var _ = Describe("Tier miss policies", func() {
 			rows = append(rows, row)
 		}
 		Expect(rows).To(Equal([]string{"repo"}))
+	})
+
+	It("batches revision reads across the inventory and observes a tombstone on the next scan", func(ctx SpecContext) {
+		shared := &metadataStore{ConditionalStore: cfg.Shared}
+		cfg.Shared = shared
+		state, err := New[string](cfg)
+		Expect(err).NotTo(HaveOccurred())
+		ids := make([]string, 2*BatchSize+1)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("repo-%d", i)
+		}
+		visible := ids[len(ids)-2:]
+		Expect(state.Revalidate(ctx, scope, Refresh[string]{IDs: visible, Load: func(_ context.Context, revisions map[string]string) (map[string]Loaded[string], error) {
+			loaded := make(map[string]Loaded[string], len(revisions))
+			for id := range revisions {
+				loaded[id] = Loaded[string]{Data: id, Revision: "1"}
+			}
+			return loaded, nil
+		}})).To(Succeed())
+		Expect(state.Lookup(ctx, scope, visible)).To(HaveLen(len(visible)))
+		readRows := func() []string {
+			var rows []string
+			for row, err := range state.Rows(ctx, scope, ids) {
+				Expect(err).NotTo(HaveOccurred())
+				rows = append(rows, row)
+			}
+			return rows
+		}
+		shared.reads = nil
+		Expect(readRows()).To(Equal(visible))
+		Expect(shared.reads).To(Equal([]int{len(ids)}))
+		Expect(state.Invalidate(ctx, scope, Invalidation{IDs: visible[:1], Delete: true})).To(Succeed())
+		shared.reads = nil
+		Expect(readRows()).To(Equal(visible[1:]))
+		Expect(shared.reads).To(Equal([]int{len(ids)}))
 	})
 
 	It("fills missing shared bodies even when those records still have local copies", func(ctx SpecContext) {

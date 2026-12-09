@@ -90,7 +90,7 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid cache query parameters", http.StatusBadRequest)
 		return
 	}
-	parsed, err := query.Parse(params)
+	parsed, err := query.Parse(req.Context(), params)
 	if err != nil {
 		writeQueryError(w, err)
 		return

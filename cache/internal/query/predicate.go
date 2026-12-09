@@ -1,24 +1,25 @@
 package query
 
 import (
+	"math/big"
 	"regexp"
 	"strings"
-)
 
-type truth uint8
-
-const (
-	unknown truth = iota
-	no
-	yes
+	"github.com/timberio/go-datemath"
 )
 
 type predicate struct {
 	field, op string
 	negate    bool
-	args      []string
-	pattern   *regexp.Regexp
+	args      []operand
+	match     func(string) bool
+	date      *datemath.Expression
 	children  []predicate
+}
+
+type operand struct {
+	text   string
+	number *big.Rat
 }
 
 func parsePredicate(field, expression string, depth int) (predicate, error) {
@@ -76,9 +77,9 @@ func parseGroupMember(item string, depth int) (predicate, error) {
 	return parsePredicate(field, value, depth)
 }
 
-func (p *predicate) parseOperand(operand string) error {
+func (p *predicate) parseOperand(raw string) error {
 	if p.op == "in" {
-		args, err := splitList(operand)
+		args, err := splitList(raw)
 		if err != nil {
 			return err
 		}
@@ -87,17 +88,18 @@ func (p *predicate) parseOperand(operand string) error {
 			if err != nil {
 				return err
 			}
-			p.args = append(p.args, value)
+			p.args = append(p.args, operand{text: value, number: parseNumber(value)})
 		}
 		return nil
 	}
-	arg, err := literal(operand)
+	arg, err := literal(raw)
 	if err != nil {
 		return err
 	}
-	p.args = []string{arg}
+	p.args = []operand{{text: arg}}
 	switch p.op {
 	case "eq", "neq", "gt", "gte", "lt", "lte":
+		p.args[0].number = parseNumber(arg)
 	case "is":
 		switch arg {
 		case "null", "not_null", "true", "false", "unknown":
@@ -105,11 +107,15 @@ func (p *predicate) parseOperand(operand string) error {
 			return invalid("invalid is operand %q", arg)
 		}
 	case "like", "ilike":
-		p.pattern, err = likePattern(arg, p.op == "ilike")
+		pattern, err := likePattern(arg, p.op == "ilike")
+		if err != nil {
+			return err
+		}
+		p.match = pattern.MatchString
 	default:
 		return invalid("unsupported filter operator %q", p.op)
 	}
-	return err
+	return nil
 }
 
 func likePattern(arg string, fold bool) (*regexp.Regexp, error) {

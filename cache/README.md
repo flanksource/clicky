@@ -6,12 +6,18 @@ Use `memory.NewCache[T]` for an indexed, in-process cache. `memory.NewEncodedCac
 
 The registry filters and orders ordinary structs and string-keyed maps using their Go fields and JSON tags. It applies pagination before projection and JSON-encodes the response. Raw JSON rows and custom row encodings use their JSON field representation.
 
+The registry compiles PostgREST filter expressions to CEL and keeps up to 256 programs in a process-local cache. The same filter can be reused across projections, sort orders, and pages. Each request evaluates its filters against the authorized rows supplied by the resource.
+
 ```http
 GET /cache-data/repos?name=ilike.web*&stars=gte.10&order=stars.desc,name.asc&select=name,stars&limit=25&offset=0
 Prefer: count=exact
 ```
 
 The [PostgREST-style syntax](https://docs.postgrest.org/en/stable/references/api/tables_views.html) supports top-level JSON fields, `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `is`, `like`, `ilike`, and negation. Use `and=(...)` or `or=(...)` for nested conditions. `select=alias:field` renames a projected field. `order` accepts multiple fields and `nullsfirst` or `nullslast`. The response is a JSON array. Use `limit` and `offset` to page through up to 1,000 rows per request. `Prefer: count=exact` includes the exact number of matching rows in `Content-Range`.
+
+The registry also accepts Mission Control's `field.filter` shorthand. For text fields, `name.filter=api*,*worker,!legacy*` matches either positive pattern case-insensitively and applies the exclusion to both. A leading or trailing `*` enables suffix, prefix, or substring matching. `!` marks an exclusion. Use ordinary URL encoding for the query and encode a literal comma within a pattern before encoding the query.
+
+On known timestamp fields such as `created_at`, `updated_at`, and `last_seen`, `.filter` accepts `go-datemath` expressions. Use `created_at.filter=%3Enow-7d` for timestamps newer than seven days ago. `<` and `=` select older or equal timestamps. A bare expression defaults to `<`. Repeated date filters are combined with AND. Relative bounds use one request-time `now`, with the same second precision as the PostgREST proxy, and compare timestamp instants.
 
 ## Subscribe to changes
 

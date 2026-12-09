@@ -22,6 +22,38 @@ func (unselectedField) MarshalJSON() ([]byte, error) {
 }
 
 var _ = Describe("Cache resource registry", func() {
+	It("combines MatchItem alternatives, exclusions and timestamp shorthand with native filters", func(ctx SpecContext) {
+		type repo struct {
+			Name      string    `json:"name"`
+			CreatedAt time.Time `json:"created_at"`
+			Active    bool      `json:"active"`
+		}
+		now := time.Now()
+		recent, old := now.Add(-time.Hour), now.AddDate(0, 0, -14)
+		repos, err := memory.NewCache[repo](memory.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		for _, value := range []repo{
+			{"Api-server", recent, true}, {"night-WORKER", recent, true}, {"legacy-worker", recent, true},
+			{"api-archive", old, true}, {"api-disabled", recent, false}, {"web", recent, true},
+		} {
+			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
+		}
+		registry := &cache.Registry{}
+		Expect(cache.RegisterRows(registry, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
+			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
+		})).To(Succeed())
+		router := route.NewRouter(nil)
+		registry.RegisterRoutes(router, "/cache-data")
+		params := url.Values{
+			"name.filter": {"api*,*worker,!legacy*"}, "created_at.filter": {">now-7d"},
+			"active": {"is.true"}, "select": {"name"}, "order": {"name.asc"},
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cache-data/repos?"+params.Encode(), nil))
+		Expect(res.Code).To(Equal(http.StatusOK), res.Body.String())
+		Expect(res.Body.String()).To(MatchJSON(`[{"name":"Api-server"},{"name":"night-WORKER"}]`))
+	})
+
 	It("filters and projects typed rows without marshaling unselected fields", func(ctx SpecContext) {
 		type repo struct {
 			Name   string          `json:"name"`
