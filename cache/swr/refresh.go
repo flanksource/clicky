@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
@@ -64,7 +66,8 @@ func (c *Cache[T]) publish(ctx context.Context, scope Scope, p publication[T]) e
 	batch := cache.ConditionalBatch{Guards: append([]cache.Guard(nil), p.guards...)}
 	var bodyWrites []cache.Write
 	var writeErrors []error
-	for id, value := range p.values {
+	for _, id := range slices.Sorted(maps.Keys(p.values)) {
+		value := p.values[id]
 		if _, ok := p.revisions[id]; !ok || (!value.Deleted && value.Revision == "") {
 			return fmt.Errorf("loader returned an unexpected identity or missing revision")
 		}
@@ -86,6 +89,7 @@ func (c *Cache[T]) publish(ctx context.Context, scope Scope, p publication[T]) e
 		if err := appendHead(&batch, scope.headKey(id), prior.raw, next, c.now()); err != nil {
 			return err
 		}
+		c.recordChange(&batch, scope, id, prior.head, next, p.observedAt)
 	}
 	if len(batch.Writes) == 0 {
 		return errors.Join(writeErrors...)
@@ -130,6 +134,11 @@ func (c *Cache[T]) Invalidate(ctx context.Context, scope Scope, request Invalida
 	if len(request.IDs) > BatchSize {
 		return fmt.Errorf("invalidations accept at most %d keys", BatchSize)
 	}
+	ids, err := uniqueIDs(request.IDs)
+	if err != nil {
+		return err
+	}
+	request.IDs = ids
 	for attempt := 0; attempt < 3; attempt++ {
 		err := c.invalidate(ctx, scope, request)
 		if !errors.Is(err, ErrSuperseded) {
@@ -157,6 +166,9 @@ func (c *Cache[T]) invalidate(ctx context.Context, scope Scope, request Invalida
 		}
 		if err := appendHead(&batch, scope.headKey(id), record.raw, next, now); err != nil {
 			return err
+		}
+		if request.Delete {
+			c.recordChange(&batch, scope, id, record.head, next, now)
 		}
 	}
 	if len(batch.Writes) == 0 {

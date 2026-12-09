@@ -1675,7 +1675,7 @@ Refs: stack trace rendering, source context, Java exception parsing
 
 * docs(api): replace example package names with generic examples
 
-Update documentation and test examples to use generic package names (com.example.admin) instead of specific internal package names (com.adminserver). This makes the codebase more suitable for public documentation and examples without exposing internal naming conventions.
+Update documentation and test examples to use generic package names such as `com.example.admin`, making them suitable for public use.
 
 ### ✨ Features
 

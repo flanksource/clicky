@@ -2,6 +2,7 @@ package valkey
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
@@ -12,8 +13,9 @@ import (
 
 var applyConditional = valkey.NewLuaScriptNoSha(`
 local guards = tonumber(ARGV[1])
+local writes = tonumber(ARGV[2])
 for i = 1, guards do
-    local at = 2 + (i - 1) * 2
+    local at = 4 + (i - 1) * 2
     local actual = redis.call('GET', KEYS[i])
     if ARGV[at] == 'missing' then
         if actual then return 0 end
@@ -21,8 +23,13 @@ for i = 1, guards do
         return 0
     end
 end
-for i = guards + 1, #KEYS do
-    local at = 2 + (i - 1) * 2
+if #KEYS > guards + writes then
+    for at = 4 + (guards + writes) * 2, #ARGV do
+        redis.call('XADD', KEYS[#KEYS], 'MAXLEN', '=', ARGV[3], '*', 'change', ARGV[at])
+    end
+end
+for i = guards + 1, guards + writes do
+    local at = 4 + (i - 1) * 2
     local ttl = tonumber(ARGV[at])
     if ttl == 0 then
         redis.call('DEL', KEYS[i])
@@ -37,10 +44,14 @@ func (s *kvStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (bool
 	if err := batch.Validate(); err != nil {
 		return false, err
 	}
+	return s.apply(ctx, batch)
+}
+
+func (s *kvStore) apply(ctx context.Context, batch cache.ConditionalBatch) (bool, error) {
 	count := len(batch.Guards) + len(batch.Writes)
-	keys := make([]string, 0, count)
-	args := make([]string, 1, 1+2*count)
-	args[0] = strconv.Itoa(len(batch.Guards))
+	keys := make([]string, 0, count+1)
+	args := make([]string, 3, 3+2*count)
+	args[0], args[1] = strconv.Itoa(len(batch.Guards)), strconv.Itoa(len(batch.Writes))
 	for _, guard := range batch.Guards {
 		keys = append(keys, guard.Key)
 		match := "value"
@@ -56,6 +67,17 @@ func (s *kvStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (bool
 			ttl = atLeastOneMilli(write.TTL)
 		}
 		args = append(args, strconv.FormatInt(ttl, 10), string(write.Value))
+	}
+	if b := batch.Changes; b != nil {
+		keys = append(keys, b.Key)
+		args[2] = strconv.Itoa(b.Limit)
+		for _, change := range b.Events {
+			raw, err := json.Marshal(change)
+			if err != nil {
+				return false, err
+			}
+			args = append(args, string(raw))
+		}
 	}
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()

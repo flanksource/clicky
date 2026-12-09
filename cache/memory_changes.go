@@ -1,0 +1,86 @@
+package cache
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var _ ChangeStore = (*memory)(nil)
+
+type memoryChange struct {
+	sequence uint64
+	change   Change
+}
+
+func (m *memory) AppendChanges(ctx context.Context, batch ChangeBatch) error {
+	if err := batch.Validate(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.appendChanges(batch, time.Now())
+}
+
+func (m *memory) appendChanges(batch ChangeBatch, now time.Time) error {
+	m.dropIfExpiredAt(batch.Key, now)
+	if _, ok := m.strings[batch.Key]; ok || m.zsets[batch.Key] != nil {
+		return fmt.Errorf("change log key %q holds a different type", batch.Key)
+	}
+	entries := m.changes[batch.Key]
+	for _, change := range batch.Events {
+		m.nextID++
+		entries = append(entries, memoryChange{sequence: m.nextID, change: change})
+	}
+	if excess := len(entries) - batch.Limit; excess > 0 {
+		clear(entries[:excess])
+		entries = entries[excess:]
+	}
+	m.changes[batch.Key] = entries
+	return nil
+}
+
+func (m *memory) ReadChanges(ctx context.Context, req ChangeRead) ([]ChangeEntry, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.dropIfExpired(req.Key)
+	if _, ok := m.strings[req.Key]; ok || m.zsets[req.Key] != nil {
+		return nil, fmt.Errorf("change log key %q holds a different type", req.Key)
+	}
+	entries := m.changes[req.Key]
+	if req.After != "" && req.After != "0-0" {
+		sequence, current := strings.CutPrefix(req.After, m.changePrefix)
+		if !current {
+			return nil, ErrChangeCursorExpired
+		}
+		id, err := strconv.ParseUint(sequence, 10, 64)
+		if err != nil {
+			return nil, ErrInvalidChangeCursor
+		}
+		index, found := slices.BinarySearchFunc(entries, id, func(entry memoryChange, id uint64) int {
+			return cmp.Compare(entry.sequence, id)
+		})
+		if !found {
+			return nil, ErrChangeCursorExpired
+		}
+		entries = entries[index+1:]
+	}
+	result := make([]ChangeEntry, min(req.Limit, len(entries)))
+	for i, entry := range entries[:len(result)] {
+		result[i] = ChangeEntry{Cursor: m.changePrefix + strconv.FormatUint(entry.sequence, 10), Change: entry.change}
+	}
+	return result, nil
+}

@@ -2,13 +2,27 @@ package swr
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type observedSnapshot struct {
+	Lines []string `json:"lines"`
+}
+
+var snapshotDecodes atomic.Int64
+
+func (v *observedSnapshot) UnmarshalJSON(raw []byte) error {
+	snapshotDecodes.Add(1)
+	type plain observedSnapshot
+	return json.Unmarshal(raw, (*plain)(v))
+}
 
 var _ = Describe("Tiered observations", func() {
 	var (
@@ -93,7 +107,31 @@ var _ = Describe("Tiered observations", func() {
 		}
 	})
 
+	It("decodes the shared body once and returns independent copies on local hits", func() {
+		const id = "repository"
+		content := strings.Repeat("repository description ", 5000)
+		snapshotDecodes.Store(0)
+		state, err := New[observedSnapshot](cfg)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Revalidate(ctx, scope, Refresh[observedSnapshot]{IDs: []string{id}, Load: func(context.Context, map[string]string) (map[string]Loaded[observedSnapshot], error) {
+			return map[string]Loaded[observedSnapshot]{id: {Data: observedSnapshot{Lines: []string{content}}, Revision: "1"}}, nil
+		}})).To(Succeed())
+		values, err := state.Lookup(ctx, scope, []string{id})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values[id].Tier).To(Equal(string(Shared)))
+		values[id].Data.Lines[0] = "mutated caller copy"
+		for range 2 {
+			values, err = state.Lookup(ctx, scope, []string{id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(values[id].Tier).To(Equal(string(Memory)))
+			Expect(values[id].Data.Lines).To(Equal([]string{content}))
+			values[id].Data.Lines[0] = "mutated caller copy"
+		}
+		Expect(snapshotDecodes.Load()).To(Equal(int64(1)))
+	})
+
 	It("fences a refresh that observed the old head before deletion", func() {
+		cfg.ChangeLogLimit = 10
 		state, err := New[string](cfg)
 		Expect(err).NotTo(HaveOccurred())
 		const id = "revoked-issue"
@@ -104,5 +142,8 @@ var _ = Describe("Tiered observations", func() {
 		values, err := state.Lookup(ctx, scope, []string{id})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(values).To(BeEmpty())
+		feed, err := state.Changes(scope)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(feed.Read(ctx, "", 10)).To(BeEmpty())
 	})
 })
