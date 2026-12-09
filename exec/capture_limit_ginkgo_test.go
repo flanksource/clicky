@@ -61,6 +61,42 @@ var _ = Describe("Process capture limits", func() {
 		Expect(process.GetStderr()).To(Equal("fghij"))
 	})
 
+	It("exposes each captured tail before writing to its synchronous destination", func() {
+		stdoutReader, stdoutWriter := io.Pipe()
+		stderrReader, stderrWriter := io.Pipe()
+		DeferCleanup(stdoutReader.Close)
+		DeferCleanup(stderrReader.Close)
+		DeferCleanup(stdoutWriter.Close)
+		DeferCleanup(stderrWriter.Close)
+		process := NewExec("/bin/sh", "-c", "printf 0123456789; printf abcdefghij >&2").
+			Stream(stdoutWriter, stderrWriter).WithCaptureLimit(5)
+		finished := make(chan *ExecResult, 1)
+		go func() { finished <- process.Run().Result() }()
+
+		Eventually(func() []StreamTail {
+			stdout, stderr := process.OutputTail()
+			return []StreamTail{stdout, stderr}
+		}).Should(Equal([]StreamTail{{Data: "56789", Offset: 5}, {Data: "fghij", Offset: 5}}))
+		Consistently(finished, 50*time.Millisecond).ShouldNot(Receive())
+		for reader, expected := range map[*io.PipeReader]string{stdoutReader: "0123456789", stderrReader: "abcdefghij"} {
+			got := make([]byte, len(expected))
+			_, err := io.ReadFull(reader, got)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(got)).To(Equal(expected))
+		}
+		var result *ExecResult
+		Eventually(finished).Should(Receive(&result))
+		Expect(result.Error).NotTo(HaveOccurred())
+	})
+
+	It("completes with bounded tails when there is no live reader", func() {
+		process := NewExec("/bin/sh", "-c", "printf 0123456789; printf abcdefghij >&2").
+			WithProcessGroup().WithCaptureLimit(5).Run()
+		Expect(process.Result().Error).NotTo(HaveOccurred())
+		stdout, stderr := process.OutputTail()
+		Expect([]StreamTail{stdout, stderr}).To(Equal([]StreamTail{{Data: "56789", Offset: 5}, {Data: "fghij", Offset: 5}}))
+	})
+
 	It("preserves the limit on wrapper clones", func() {
 		run := NewExec("printf").WithCaptureLimit(4).AsWrapper()
 

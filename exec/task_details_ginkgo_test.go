@@ -62,18 +62,20 @@ var _ = Describe("Exec task details", func() {
 	})
 	It("projects ExecResult output into an attached task group", func() {
 		group := task.StartGroup[ExecResult]("commit", task.WithKind("gavel-commit"))
-		process := NewExec("printf stdout; printf stderr >&2")
+		process := NewExec("printf stdout; printf stderr >&2").WithCaptureLimit(3)
 		handle := process.RunAsTask("create commit", task.WithGroup(group.Group))
 
 		result, err := handle.GetResult()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(result.Stdout).To(Equal("stdout"))
-		Expect(result.Stderr).To(Equal("stderr"))
+		Expect(result.Stdout).To(Equal("out"))
+		Expect(result.Stderr).To(Equal("err"))
 
 		snapshots := task.SnapshotByID(group.ID())
 		Expect(snapshots).To(HaveLen(2))
-		Expect(snapshots[1].Stdout).To(Equal("stdout"))
-		Expect(snapshots[1].Stderr).To(Equal("stderr"))
+		Expect(snapshots[1].Stdout).To(Equal("out"))
+		Expect(snapshots[1].Stderr).To(Equal("err"))
+		Expect(snapshots[1].StdoutOffset).To(BeEquivalentTo(3))
+		Expect(snapshots[1].StderrOffset).To(BeEquivalentTo(3))
 		Expect(snapshots[1].Details).ToNot(BeNil())
 	})
 
