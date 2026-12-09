@@ -203,7 +203,7 @@ func (c *Cache[T]) heads(ctx context.Context, scope Scope, ids []string) (map[st
 	return result, nil
 }
 
-func (c *Cache[T]) readBatchSize() int {
+func (c *Cache[T]) headBatchSize() int {
 	if _, ok := c.shared.(metadataReader); ok {
 		return metadataReadBatchSize
 	}
@@ -215,11 +215,15 @@ func (c *Cache[T]) Lookup(ctx context.Context, scope Scope, ids []string) (map[s
 	if len(ids) > BatchSize {
 		return nil, fmt.Errorf("lookup accepts at most %d keys", BatchSize)
 	}
-	return c.lookupResults(ctx, scope, ids, nil)
+	heads, err := c.heads(ctx, scope, ids)
+	if err != nil {
+		return nil, err
+	}
+	return c.lookupResults(ctx, scope, ids, heads, nil)
 }
 
-func (c *Cache[T]) lookupResults(ctx context.Context, scope Scope, ids []string, warmed map[Tier]bool) (map[string]Value[T], error) {
-	result, heads, err := c.lookup(ctx, scope, ids)
+func (c *Cache[T]) lookupResults(ctx context.Context, scope Scope, ids []string, heads map[string]headRecord, warmed map[Tier]bool) (map[string]Value[T], error) {
+	result, err := c.readBodies(ctx, scope, ids, heads, Memory)
 	if err == nil && len(c.preload) != 0 {
 		result, err = c.preloadMisses(ctx, scope, ids, heads, result, warmed)
 	}
@@ -230,20 +234,15 @@ func (c *Cache[T]) lookupResults(ctx context.Context, scope Scope, ids []string,
 	return result, err
 }
 
-func (c *Cache[T]) lookup(ctx context.Context, scope Scope, ids []string) (map[string]Value[T], map[string]headRecord, error) {
-	heads, err := c.heads(ctx, scope, ids)
-	if err != nil {
-		return nil, nil, err
+func (c *Cache[T]) readBodies(ctx context.Context, scope Scope, ids []string, heads map[string]headRecord, from Tier) (map[string]Value[T], error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	values, err := c.readBodies(ctx, scope, heads, Memory)
-	return values, heads, err
-}
-
-func (c *Cache[T]) readBodies(ctx context.Context, scope Scope, heads map[string]headRecord, from Tier) (map[string]Value[T], error) {
 	now := c.now()
-	result := make(map[string]Value[T], len(heads))
-	remaining := make(map[string]string, len(heads))
-	for id, record := range heads {
+	result := make(map[string]Value[T], min(len(ids), len(heads)))
+	remaining := make(map[string]string, min(len(ids), len(heads)))
+	for _, id := range ids {
+		record := heads[id]
 		if record.Deleted || record.Revision == "" || record.Publication == "" || !now.Before(record.ServeUntil) {
 			continue
 		}

@@ -54,6 +54,35 @@ var _ = Describe("Cache resource registry", func() {
 		Expect(res.Body.String()).To(MatchJSON(`[{"name":"Api-server"},{"name":"night-WORKER"}]`))
 	})
 
+	DescribeTable("preserves punctuation in HTTP MatchItem patterns", func(rawFilter, expected string) {
+		rows := []map[string]string{
+			{"name": "C++"}, {"name": "C"}, {"name": "100%"}, {"name": "literal%2B%25%zz"},
+			{"name": "service,api"}, {"name": "service"}, {"name": "api"},
+		}
+		resources := &registry.Registry{}
+		Expect(registry.RegisterRows(resources, "repos", func(*http.Request) (iter.Seq2[map[string]string, error], error) {
+			return func(yield func(map[string]string, error) bool) {
+				for _, row := range rows {
+					if !yield(row, nil) {
+						return
+					}
+				}
+			}, nil
+		})).To(Succeed())
+		router := route.NewRouter(nil)
+		resources.RegisterRoutes(router, "/cache-data")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cache-data/repos?name.filter="+rawFilter, nil))
+		Expect(res.Code).To(Equal(http.StatusOK), "%s", res.Body.String())
+		Expect(res.Body.String()).To(MatchJSON(expected))
+	},
+		Entry("encoded plus signs", "C%2B%2B", `[{"name":"C++"}]`),
+		Entry("an encoded percent sign", "100%25", `[{"name":"100%"}]`),
+		Entry("literal percent sequences", "literal%252B%2525%25zz", `[{"name":"literal%2B%25%zz"}]`),
+		Entry("an escaped comma", "service%252Capi", `[{"name":"service,api"}]`),
+		Entry("a lowercase escaped comma in an exclusion", "service%2Capi%2C!service%252capi", `[{"name":"service"},{"name":"api"}]`),
+	)
+
 	It("filters and projects typed rows without marshaling unselected fields", func(ctx SpecContext) {
 		type repo struct {
 			Name   string          `json:"name"`
@@ -120,6 +149,10 @@ var _ = Describe("Cache resource registry", func() {
 
 		res = httptest.NewRecorder()
 		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cache-data/repos?stars=oops.10", nil))
+		Expect(res.Code).To(Equal(http.StatusBadRequest))
+
+		res = httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cache-data/repos?name.filter=%zz", nil))
 		Expect(res.Code).To(Equal(http.StatusBadRequest))
 	})
 })

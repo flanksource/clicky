@@ -70,13 +70,10 @@ var _ = Describe("Compiled cache filters", func() {
 		Expect(page.Rows).To(Equal([]any{map[string]any{"name": "Build*ID"}, map[string]any{"name": "service,api"}, map[string]any{"name": "WORKER_NAME"}}))
 	})
 
-	DescribeTable("rejects malformed shorthand operands", func(ctx SpecContext, params url.Values, message string) {
-		_, err := Parse(ctx, params)
-		Expect(err).To(MatchError(ContainSubstring(message)))
-	},
-		Entry("invalid URL escape", url.Values{"name.filter": {"%zz"}}, "invalid match pattern"),
-		Entry("invalid relative date", url.Values{"created_at.filter": {">now-7qq"}}, "invalid date math"),
-	)
+	It("rejects an invalid relative date", func(ctx SpecContext) {
+		_, err := Parse(ctx, url.Values{"created_at.filter": {">now-7qq"}})
+		Expect(err).To(MatchError(ContainSubstring("invalid date math")))
+	})
 
 	It("preserves null negation, exact decimal comparison and text comparison", func(ctx SpecContext) {
 		type repo struct {

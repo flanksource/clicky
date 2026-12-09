@@ -55,7 +55,11 @@ func (c *Cache[T]) preloadMisses(ctx context.Context, scope Scope, ids []string,
 		if err := c.warm(ctx, scope, p, warmed); err != nil {
 			return nil, err
 		}
-		reloaded, _, err := c.lookup(ctx, scope, missing)
+		refreshedHeads, err := c.heads(ctx, scope, missing)
+		if err != nil {
+			return nil, err
+		}
+		reloaded, err := c.readBodies(ctx, scope, missing, refreshedHeads, Memory)
 		if err != nil {
 			return nil, err
 		}
@@ -81,17 +85,11 @@ func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T], warmed m
 		if err != nil {
 			return nil, err
 		}
-		batchSize := BatchSize
 		if p.On == Memory {
-			batchSize = c.readBatchSize()
+			return nil, c.warmMemory(ctx, scope, ids)
 		}
-		for batch := range slices.Chunk(ids, batchSize) {
-			if p.On == Memory {
-				_, _, err = c.lookup(ctx, scope, batch)
-			} else {
-				err = c.warmShared(ctx, scope, batch, p)
-			}
-			if err != nil {
+		for batch := range slices.Chunk(ids, BatchSize) {
+			if err := c.warmShared(ctx, scope, batch, p); err != nil {
 				return nil, err
 			}
 		}
@@ -111,6 +109,21 @@ func (c *Cache[T]) warm(ctx context.Context, scope Scope, p Preload[T], warmed m
 	return ctx.Err()
 }
 
+func (c *Cache[T]) warmMemory(ctx context.Context, scope Scope, ids []string) error {
+	for chunk := range slices.Chunk(ids, c.headBatchSize()) {
+		heads, err := c.heads(ctx, scope, chunk)
+		if err != nil {
+			return err
+		}
+		for batch := range slices.Chunk(chunk, BatchSize) {
+			if _, err := c.readBodies(ctx, scope, batch, heads, Memory); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (c *Cache[T]) warmShared(ctx context.Context, scope Scope, ids []string, p Preload[T]) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		err := c.loadMissing(ctx, scope, ids, p)
@@ -126,7 +139,7 @@ func (c *Cache[T]) loadMissing(ctx context.Context, scope Scope, ids []string, p
 	if err != nil {
 		return err
 	}
-	values, err := c.readBodies(ctx, scope, heads, Shared)
+	values, err := c.readBodies(ctx, scope, ids, heads, Shared)
 	if err != nil {
 		return err
 	}
@@ -152,27 +165,47 @@ func (c *Cache[T]) loadMissing(ctx context.Context, scope Scope, ids []string, p
 // scope and IDs must already be authorized for the caller.
 func (c *Cache[T]) Rows(ctx context.Context, scope Scope, ids []string) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		ids, err := uniqueIDs(ids)
-		if err != nil {
+		if err := c.scanRows(ctx, scope, ids, yield); err != nil {
 			var zero T
 			yield(zero, err)
-			return
 		}
-		warmed := make(map[Tier]bool)
-		for batch := range slices.Chunk(ids, c.readBatchSize()) {
-			values, err := c.lookupResults(ctx, scope, batch, warmed)
+	}
+}
+
+func (c *Cache[T]) scanRows(ctx context.Context, scope Scope, ids []string, yield func(T, error) bool) error {
+	ids, err := uniqueIDs(ids)
+	if err != nil {
+		return err
+	}
+	warmed := make(map[Tier]bool)
+	for chunk := range slices.Chunk(ids, c.headBatchSize()) {
+		var heads map[string]headRecord
+		for len(chunk) > 0 {
+			if heads == nil {
+				heads, err = c.heads(ctx, scope, chunk)
+				if err != nil {
+					return err
+				}
+			}
+			batch := chunk[:min(BatchSize, len(chunk))]
+			wasSharedWarmed := warmed[Shared]
+			values, err := c.lookupResults(ctx, scope, batch, heads, warmed)
 			if err != nil {
-				var zero T
-				yield(zero, err)
-				return
+				return err
 			}
 			for _, id := range batch {
 				if value, ok := values[id]; ok && !yield(value.Data, nil) {
-					return
+					return nil
 				}
+			}
+			chunk = chunk[len(batch):]
+			if !wasSharedWarmed && warmed[Shared] {
+				// Preloading can publish heads for IDs still ahead in this chunk.
+				heads = nil
 			}
 		}
 	}
+	return nil
 }
 
 func uniqueIDs(ids []string) ([]string, error) {
