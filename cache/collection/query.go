@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/flanksource/commons/collections"
 
@@ -23,6 +24,14 @@ type Query[T any] struct {
 	Scopes  []string
 	Filters map[string][]string
 	Match   func(T) bool
+	// Since and Until bound the records' expiry anchor, or without one their
+	// time sort index, to [Since, Until) at millisecond precision; a zero
+	// value leaves that end open. A Since inside the anchor's L1 window is
+	// answered from the indexes alone. An older or zero Since reads the
+	// scopes' records from L2 (every retained record, for a zero Since),
+	// without holding them in L1.
+	Since time.Time
+	Until time.Time
 	// Desc orders by the sort index high to low; ties order by scope and id.
 	Desc   bool
 	Offset int
@@ -37,9 +46,12 @@ type Page[T any] struct {
 	HasMore bool
 }
 
-type candidate struct {
-	key  Key
-	sort float64
+// candidate is one selected record: its filed member and, when an L2 read
+// already decoded it, its value.
+type candidate[T any] struct {
+	key    Key
+	member member
+	value  *T
 }
 
 // Query returns the page of records q selects.
@@ -47,12 +59,12 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 	if q.Offset < 0 || q.Limit < 0 {
 		return Page[T]{}, fmt.Errorf("collection %s: offset and limit cannot be negative", c.opts.Namespace)
 	}
-	candidates, err := c.candidates(ctx, q.Scopes, q.Filters, "")
+	candidates, err := c.candidates(ctx, q, "")
 	if err != nil {
 		return Page[T]{}, err
 	}
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		order := cmp.Compare(a.sort, b.sort)
+	slices.SortFunc(candidates, func(a, b candidate[T]) int {
+		order := cmp.Compare(a.member.Sort, b.member.Sort)
 		if q.Desc {
 			order = -order
 		}
@@ -78,24 +90,15 @@ func (c *Collection[T]) Counts(ctx context.Context, q Query[T], index string) (m
 	if !c.indexes.has(index) {
 		return nil, fmt.Errorf("collection %s: no index %q", c.opts.Namespace, index)
 	}
-	candidates, err := c.candidates(ctx, q.Scopes, q.Filters, index)
+	candidates, err := c.candidates(ctx, q, index)
 	if err != nil {
 		return nil, err
 	}
 	counts := map[string]int{}
-	byScope := map[string][]string{}
 	for _, cand := range candidates {
-		byScope[cand.key.Scope] = append(byScope[cand.key.Scope], cand.key.ID)
-	}
-	for scope, ids := range byScope {
-		st := c.scope(scope)
-		st.mu.RLock()
-		for _, id := range ids {
-			for _, value := range st.members[id].Values[index] {
-				counts[value]++
-			}
+		for _, value := range cand.member.Values[index] {
+			counts[value]++
 		}
-		st.mu.RUnlock()
 	}
 	return counts, nil
 }
@@ -110,31 +113,52 @@ func (c *Collection[T]) Scopes(ctx context.Context) ([]string, error) {
 	return scopes, nil
 }
 
-// candidates are the records of scopes that filters select, ignoring the
-// filter on skip.
-func (c *Collection[T]) candidates(ctx context.Context, scopes []string, filters map[string][]string, skip string) ([]candidate, error) {
-	for name := range filters {
+// candidates are the records of q's scopes and time span that its filters
+// select, ignoring the filter on skip.
+func (c *Collection[T]) candidates(ctx context.Context, q Query[T], skip string) ([]candidate[T], error) {
+	for name := range q.Filters {
 		if !c.indexes.has(name) {
 			return nil, fmt.Errorf("collection %s: no index %q to filter on", c.opts.Namespace, name)
 		}
 	}
+	sp, err := c.span(q)
+	if err != nil {
+		return nil, err
+	}
+	scopes := q.Scopes
 	if scopes == nil {
-		var err error
 		if scopes, err = c.Scopes(ctx); err != nil {
 			return nil, err
 		}
 	}
-	var out []candidate
+	var out []candidate[T]
 	for _, scope := range scopes {
-		st, err := c.ensure(ctx, scope)
+		var found []candidate[T]
+		if sp.l2 {
+			found, err = c.l2Candidates(ctx, scope, q.Filters, skip, sp)
+		} else {
+			found, err = c.residentCandidates(ctx, scope, q.Filters, skip, sp)
+		}
 		if err != nil {
 			return nil, err
 		}
-		st.mu.RLock()
-		for _, id := range st.selected(filters, skip) {
-			out = append(out, candidate{key: Key{Scope: scope, ID: id}, sort: st.members[id].Sort})
+		out = append(out, found...)
+	}
+	return out, nil
+}
+
+func (c *Collection[T]) residentCandidates(ctx context.Context, scope string, filters map[string][]string, skip string, sp span) ([]candidate[T], error) {
+	st, err := c.ensure(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	var out []candidate[T]
+	for _, id := range st.selected(filters, skip) {
+		if m := st.members[id]; c.residentAt(m, sp.now) && sp.includes(m) {
+			out = append(out, candidate[T]{key: Key{Scope: scope, ID: id}, member: m})
 		}
-		st.mu.RUnlock()
 	}
 	return out, nil
 }
@@ -209,13 +233,16 @@ func window[E any](all []E, offset, limit int) []E {
 	return slices.Clone(all[offset:end])
 }
 
-// readValues reads candidates' values in order, from L1 and else in one L2 pass.
-// A candidate L2 no longer holds is pruned from the index and left out.
-func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate) ([]T, error) {
+// readValues reads candidates' values in order: the ones an L2 read decoded,
+// then L1, and else in one L2 pass. A candidate L2 no longer holds is pruned
+// from the index and left out.
+func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T]) ([]T, error) {
 	values := make([]*T, len(candidates))
 	var missing []int
 	for i, cand := range candidates {
-		if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
+		if cand.value != nil {
+			values[i] = cand.value
+		} else if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
 			values[i] = &cached.value
 		} else {
 			missing = append(missing, i)
@@ -233,7 +260,10 @@ func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate) 
 	return out, nil
 }
 
-func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate, missing []int, values []*T) error {
+func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[T], missing []int, values []*T) error {
+	if len(missing) == 0 {
+		return nil
+	}
 	keys := func(yield func(string) bool) {
 		for _, i := range missing {
 			if !yield(c.key("r", candidates[i].key)) {
@@ -249,17 +279,19 @@ func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate,
 		i := missing[n]
 		n++
 		k := candidates[i].key
-		if !found.Found {
+		var record stored[T]
+		if found.Found {
+			if record, err = c.decode(k, found.Value); err != nil {
+				return err
+			}
+		}
+		if !record.found {
 			if err := c.observe(ctx, k, stored[T]{}, false); err != nil {
 				return err
 			}
 			continue
 		}
-		record, err := c.decode(k, found.Value)
-		if err != nil {
-			return err
-		}
-		if err := c.values.Set(ctx, c.key("r", k), &entry[T]{value: record.value, revision: record.revision}, c.opts.TTL); err != nil {
+		if _, err := c.hold(ctx, k, record); err != nil {
 			return err
 		}
 		values[i] = &record.value
