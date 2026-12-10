@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/route"
+	"github.com/flanksource/clicky/rpc"
 	"github.com/flanksource/clicky/sse"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,15 +42,14 @@ var _ = Describe("Cache change streams", func() {
 		appendChange("missed")
 
 		resources := &registry.Registry{}
-		Expect(registry.RegisterRows(resources, "repos", func(*http.Request) (iter.Seq2[map[string]string, error], error) {
+		Expect(registry.NewResource[map[string]string]("repos").Rows(func(context.Context) (iter.Seq2[map[string]string, error], error) {
 			return func(func(map[string]string, error) bool) {}, nil
-		})).To(Succeed())
-		Expect(resources.RegisterChanges("repos", func(r *http.Request) (cache.ChangeFeed, error) {
-			if r.Header.Get("X-Test-Tenant") != "alpha" {
+		}).Changes(func(ctx context.Context) (cache.ChangeFeed, error) {
+			if r, ok := rpc.RequestFromContext(ctx); !ok || r.Header.Get("X-Test-Tenant") != "alpha" {
 				return cache.ChangeFeed{}, fs.ErrPermission
 			}
 			return feed, nil
-		})).To(Succeed())
+		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
 		server := httptest.NewServer(router)

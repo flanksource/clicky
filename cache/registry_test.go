@@ -1,6 +1,7 @@
 package cache_test
 
 import (
+	"context"
 	"errors"
 	"iter"
 	"net/http"
@@ -39,9 +40,9 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		Expect(registry.RegisterRows(resources, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
-			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
-		})).To(Succeed())
+		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+			return repos.Rows(ctx, memory.RangeRequest{}), nil
+		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
 		params := url.Values{
@@ -60,7 +61,7 @@ var _ = Describe("Cache resource registry", func() {
 			{"name": "service,api"}, {"name": "service"}, {"name": "api"},
 		}
 		resources := &registry.Registry{}
-		Expect(registry.RegisterRows(resources, "repos", func(*http.Request) (iter.Seq2[map[string]string, error], error) {
+		Expect(registry.NewResource[map[string]string]("repos").Rows(func(ctx context.Context) (iter.Seq2[map[string]string, error], error) {
 			return func(yield func(map[string]string, error) bool) {
 				for _, row := range rows {
 					if !yield(row, nil) {
@@ -68,7 +69,7 @@ var _ = Describe("Cache resource registry", func() {
 					}
 				}
 			}, nil
-		})).To(Succeed())
+		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
 		res := httptest.NewRecorder()
@@ -101,9 +102,9 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		Expect(registry.RegisterRows(resources, "repos", func(r *http.Request) (iter.Seq2[repo, error], error) {
-			return repos.Rows(r.Context(), memory.RangeRequest{}), nil
-		})).To(Succeed())
+		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+			return repos.Rows(ctx, memory.RangeRequest{}), nil
+		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
 		res := httptest.NewRecorder()
@@ -128,11 +129,11 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, key, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		source := func(r *http.Request) (iter.Seq2[repo, error], error) {
-			return repos.Rows(r.Context(), memory.RangeRequest{Prefix: "alpha:"}), nil
-		}
-		Expect(registry.RegisterRows(resources, "repos", source)).To(Succeed())
-		Expect(registry.RegisterRows(resources, "repos", source)).NotTo(Succeed())
+		builder := registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+			return repos.Rows(ctx, memory.RangeRequest{Prefix: "alpha:"}), nil
+		})
+		Expect(builder.RegisterIn(resources)).To(Succeed())
+		Expect(builder.RegisterIn(resources)).To(MatchError(ContainSubstring("already registered")))
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
 		params := url.Values{
