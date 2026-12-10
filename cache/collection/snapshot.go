@@ -84,25 +84,37 @@ func (c *Collection[T]) readSnapshot(ctx context.Context, scope string) (snapsho
 // persistSnapshot writes a loaded scope's index under the writer lease,
 // unless L2 already holds one at or past this process's cursor.
 func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error {
+	if c.writeBack != nil {
+		// The index holds local writes; none may reach a snapshot before L2.
+		if err := c.writeBack.Flush(ctx); err != nil {
+			return fmt.Errorf("collection %s: flush before snapshot of %q: %w", c.opts.Namespace, scope, err)
+		}
+	}
 	st := c.scope(scope)
 	cursor := c.follower.position()
-	st.mu.Lock()
+	st.mu.RLock()
 	if !st.loaded {
-		st.mu.Unlock()
+		st.mu.RUnlock()
 		return nil
 	}
 	snap := snapshot{Schema: c.indexes.hash, Cursor: cursor, Members: make(map[string]member, len(st.members))}
 	for id, m := range st.members {
 		snap.Members[id] = m
 	}
-	st.changed = 0
-	st.mu.Unlock()
+	persisted := st.changed
+	st.mu.RUnlock()
 	release, held, err := c.takeLease(ctx, c.snapshotKey(scope, ":writer"))
 	if err != nil || !held {
 		return err
 	}
 	defer release()
-	return c.publishSnapshot(ctx, scope, snap)
+	if err := c.publishSnapshot(ctx, scope, snap); err != nil {
+		return err
+	}
+	st.mu.Lock()
+	st.changed = max(0, st.changed-persisted)
+	st.mu.Unlock()
+	return nil
 }
 
 func (c *Collection[T]) publishSnapshot(ctx context.Context, scope string, snap snapshot) error {
@@ -115,9 +127,17 @@ func (c *Collection[T]) publishSnapshot(ctx context.Context, scope string, snap 
 	case err != nil:
 		return fmt.Errorf("collection %s: read snapshot cursor of %q: %w", c.opts.Namespace, scope, err)
 	default:
-		past, err := cursorAtOrPast(string(stored), snap.Cursor)
-		if err != nil || past {
+		_, compatible, err := c.readSnapshot(ctx, scope)
+		if err != nil {
 			return err
+		}
+		past, err := cursorAtOrPast(string(stored), snap.Cursor)
+		if err != nil {
+			return err
+		}
+		// A snapshot under other index declarations is replaced whatever its cursor.
+		if past && compatible {
+			return nil
 		}
 	}
 	snapshots, err := snapshotCodec()

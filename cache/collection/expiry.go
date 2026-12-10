@@ -135,7 +135,15 @@ func (c *Collection[T]) hold(ctx context.Context, k Key, record stored[T]) (bool
 	if ttl <= 0 {
 		return false, c.values.Del(ctx, l1Key)
 	}
-	if err := c.values.Set(ctx, l1Key, &entry[T]{value: record.value, revision: record.revision}, ttl); err != nil {
+	var size int64
+	if c.opts.Memory.MaxBytes > 0 || c.opts.Memory.EvictionPolicy != 0 {
+		body, err := c.codec.Encode(record.value)
+		if err != nil {
+			return false, fmt.Errorf("collection %s: size %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
+		}
+		size = int64(len(body))
+	}
+	if err := c.values.Set(ctx, l1Key, &entry[T]{value: record.value, revision: record.revision, size: size}, ttl); err != nil {
 		return false, fmt.Errorf("collection %s: cache %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
 	}
 	return true, nil

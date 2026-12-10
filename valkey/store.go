@@ -158,12 +158,14 @@ func (s *kvStore) mgetEntries(ctx context.Context, keys iter.Seq[string], batchS
 			batch = batch[:0]
 			if err != nil {
 				failed = err
-				yield(cache.Entry{}, err)
+				timer.outside(func() bool { return yield(cache.Entry{}, err) })
 				return false
 			}
 			for _, entry := range entries {
 				timer.found(entry.Found)
-				if !yield(entry, nil) {
+			}
+			for _, entry := range entries {
+				if !timer.outside(func() bool { return yield(entry, nil) }) {
 					return false
 				}
 			}

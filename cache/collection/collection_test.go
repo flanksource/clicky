@@ -312,9 +312,11 @@ var _ = Describe("Index snapshots", func() {
 		Expect(after.Delete(ctx, Key{Scope: "dev", ID: "r03"})).To(Succeed())
 
 		filters := map[string][]string{"status": {"failed"}}
-		fromSnapshot, err := h.open(snapshots).Query(ctx, Query[run]{Filters: filters, Desc: true})
+		counting := &countingStore{ChangeStore: h.store}
+		fromSnapshot, err := h.open(snapshots, func(o *Options[run]) { o.Store = counting }).Query(ctx, Query[run]{Scopes: []string{"dev"}, Filters: filters, Desc: true})
 		Expect(err).NotTo(HaveOccurred())
-		rebuilt, err := h.open().Query(ctx, Query[run]{Filters: filters, Desc: true})
+		Expect(counting.lists.Load()).To(BeZero(), "the snapshot reader lists no membership set")
+		rebuilt, err := h.open().Query(ctx, Query[run]{Scopes: []string{"dev"}, Filters: filters, Desc: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ids(fromSnapshot.Items)).To(Equal(ids(rebuilt.Items)))
 		Expect(ids(fromSnapshot.Items)).To(ContainElement("r00"))
@@ -363,7 +365,7 @@ var _ = Describe("Index snapshots", func() {
 		Expect(err).NotTo(HaveOccurred())
 		put(a, runs()[3], runs()[6], runs()[9])
 
-		entries, err := b.nextChanges(ctx, b.follower.position())
+		entries, err := b.nextChanges(ctx, b.follower.position(), defaultWatchBlock)
 		Expect(err).To(MatchError(cache.ErrChangeCursorExpired))
 		Expect(entries).To(BeEmpty())
 		Expect(b.resync(ctx, b.follower)).To(Succeed())

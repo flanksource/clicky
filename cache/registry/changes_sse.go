@@ -15,7 +15,13 @@ const changePageSize = 100
 
 func (r *Registry) serveChanges(w http.ResponseWriter, req *http.Request) {
 	res := r.get(req.PathValue("resource"))
-	if res == nil || res.changes == nil {
+	if res != nil && res.changes == nil {
+		// The literal route shadows {id}, so a resource without a feed still
+		// owns a record whose id is "changes".
+		r.lookup(w, req, res, "changes")
+		return
+	}
+	if res == nil {
 		http.NotFound(w, req)
 		return
 	}

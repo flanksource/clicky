@@ -17,14 +17,16 @@ type Change[T any] struct {
 
 type listeners[T any] struct {
 	mu       sync.Mutex
-	dispatch sync.Mutex
 	next     int
 	byID     map[int]func(Change[T])
+	queue    []Change[T]
+	draining bool
 }
 
 // Listen calls fn for every change after L1 and the index hold it, one at a
-// time in the order this process observed them. fn must not call back into
-// the collection's writes. The returned func stops the calls.
+// time in the order this process observed them, possibly on the goroutine of
+// an earlier change's writer. fn must not wait for the collection's writes.
+// The returned func stops the calls.
 func (c *Collection[T]) Listen(fn func(Change[T])) (cancel func()) {
 	l := &c.listeners
 	l.mu.Lock()
@@ -42,17 +44,39 @@ func (c *Collection[T]) Listen(fn func(Change[T])) (cancel func()) {
 	}
 }
 
+// notify queues change behind the ones already waiting. The goroutine that
+// finds no delivery running delivers the queue, so listeners hear changes one
+// at a time in order, while a slow listener never blocks the writers behind it.
 func (l *listeners[T]) notify(change Change[T]) {
-	l.dispatch.Lock()
-	defer l.dispatch.Unlock()
 	l.mu.Lock()
-	fns := make([]func(Change[T]), 0, len(l.byID))
-	for _, fn := range l.byID {
-		fns = append(fns, fn)
+	l.queue = append(l.queue, change)
+	if l.draining {
+		l.mu.Unlock()
+		return
 	}
+	l.draining = true
 	l.mu.Unlock()
-	for _, fn := range fns {
-		fn(change)
+	defer func() {
+		l.mu.Lock()
+		l.draining = false
+		l.mu.Unlock()
+	}()
+	for {
+		l.mu.Lock()
+		if len(l.queue) == 0 {
+			l.mu.Unlock()
+			return
+		}
+		next := l.queue[0]
+		l.queue = l.queue[1:]
+		fns := make([]func(Change[T]), 0, len(l.byID))
+		for _, fn := range l.byID {
+			fns = append(fns, fn)
+		}
+		l.mu.Unlock()
+		for _, fn := range fns {
+			fn(next)
+		}
 	}
 }
 

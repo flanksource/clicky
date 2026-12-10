@@ -71,21 +71,25 @@ func (c *Collection[T]) tail(ctx context.Context) (string, error) {
 func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 	lastSnapshot, lastAged := time.Now(), time.Now()
 	for ctx.Err() == nil {
-		entries, err := c.nextChanges(ctx, f.position())
+		due := lastAged.Add(ageInterval)
+		if interval := c.opts.Snapshot.Interval; interval > 0 && lastSnapshot.Add(interval).Before(due) {
+			due = lastSnapshot.Add(interval)
+		}
+		entries, err := c.nextChanges(ctx, f.position(), min(defaultWatchBlock, time.Until(due)))
 		if errors.Is(err, cache.ErrChangeCursorExpired) {
 			err = c.resync(ctx, f)
 		}
 		if err == nil {
 			err = c.applyChanges(ctx, f, entries)
 		}
-		if err == nil && time.Since(lastAged) >= ageInterval {
-			err, lastAged = c.ageOut(ctx), time.Now()
+		// Maintenance runs whatever the changelog did, so a failing changelog
+		// cannot starve aging and snapshots.
+		if time.Since(lastAged) >= ageInterval {
+			err, lastAged = errors.Join(err, c.ageOut(ctx)), time.Now()
 		}
-		if err == nil {
-			err = c.persistDue(ctx, time.Since(lastSnapshot))
-			if c.opts.Snapshot.Interval > 0 && time.Since(lastSnapshot) >= c.opts.Snapshot.Interval {
-				lastSnapshot = time.Now()
-			}
+		err = errors.Join(err, c.persistDue(ctx, time.Since(lastSnapshot)))
+		if c.opts.Snapshot.Interval > 0 && time.Since(lastSnapshot) >= c.opts.Snapshot.Interval {
+			lastSnapshot = time.Now()
 		}
 		if err != nil && ctx.Err() == nil {
 			c.opts.OnError(fmt.Errorf("collection %s: follow changelog: %w", c.opts.Namespace, err))
@@ -94,16 +98,16 @@ func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 	}
 }
 
-// nextChanges blocks for the changes after cursor when the store can, and
-// otherwise polls.
-func (c *Collection[T]) nextChanges(ctx context.Context, cursor string) ([]cache.ChangeEntry, error) {
+// nextChanges blocks for up to block for the changes after cursor when the
+// store can, and otherwise polls.
+func (c *Collection[T]) nextChanges(ctx context.Context, cursor string, block time.Duration) ([]cache.ChangeEntry, error) {
 	read := cache.ChangeRead{Key: c.changesKey(), After: cursor, Limit: changePage}
 	if watcher, ok := c.store.(cache.ChangeWatcher); ok {
-		return watcher.WatchChanges(ctx, read, defaultWatchBlock)
+		return watcher.WatchChanges(ctx, read, block)
 	}
 	entries, err := c.store.ReadChanges(ctx, read)
 	if err == nil && len(entries) == 0 {
-		sleep(ctx, c.opts.PollInterval)
+		sleep(ctx, min(c.opts.PollInterval, max(block, 0)))
 	}
 	return entries, err
 }

@@ -156,13 +156,16 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Registry) serveLookup(w http.ResponseWriter, req *http.Request) {
+	r.lookup(w, req, r.get(req.PathValue("resource")), req.PathValue("id"))
+}
+
+func (r *Registry) lookup(w http.ResponseWriter, req *http.Request, res *resource, id string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	res := r.get(req.PathValue("resource"))
 	if res == nil || res.lookup == nil {
 		http.NotFound(w, req)
 		return
 	}
-	row, err := res.lookup(requestContext(req), req.PathValue("id"))
+	row, err := res.lookup(requestContext(req), id)
 	if err != nil {
 		writeQueryError(w, err)
 		return

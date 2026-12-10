@@ -71,9 +71,7 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 		return cmp.Or(order, cmp.Compare(a.key.Scope, b.key.Scope), cmp.Compare(a.key.ID, b.key.ID))
 	})
 	if q.Match == nil {
-		page := window(candidates, q.Offset, q.Limit)
-		items, err := c.readValues(ctx, page)
-		return Page[T]{Items: items, Total: len(candidates), HasMore: q.Offset+len(page) < len(candidates)}, err
+		return c.pageOf(ctx, candidates, q)
 	}
 	all, err := c.readValues(ctx, candidates)
 	if err != nil {
@@ -82,6 +80,35 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 	matched := slices.DeleteFunc(all, func(v T) bool { return !q.Match(v) })
 	items := window(matched, q.Offset, q.Limit)
 	return Page[T]{Items: items, Total: len(matched), HasMore: q.Offset+len(items) < len(matched)}, nil
+}
+
+// pageOf reads the page of sorted candidates. A candidate L2 no longer holds
+// is pruned and the page is read again, so a pruned record neither shortens
+// the page nor counts towards Total and HasMore.
+func (c *Collection[T]) pageOf(ctx context.Context, candidates []candidate[T], q Query[T]) (Page[T], error) {
+	for {
+		page := window(candidates, q.Offset, q.Limit)
+		slots, err := c.readSlots(ctx, page)
+		if err != nil {
+			return Page[T]{}, err
+		}
+		items := make([]T, 0, len(page))
+		gone := map[Key]struct{}{}
+		for i, v := range slots {
+			if v == nil {
+				gone[page[i].key] = struct{}{}
+			} else {
+				items = append(items, *v)
+			}
+		}
+		if len(gone) == 0 {
+			return Page[T]{Items: items, Total: len(candidates), HasMore: q.Offset+len(items) < len(candidates)}, nil
+		}
+		candidates = slices.DeleteFunc(candidates, func(cand candidate[T]) bool {
+			_, ok := gone[cand.key]
+			return ok
+		})
+	}
 }
 
 // Counts is the facet of index under q: how many records each of its values
@@ -93,6 +120,19 @@ func (c *Collection[T]) Counts(ctx context.Context, q Query[T], index string) (m
 	candidates, err := c.candidates(ctx, q, index)
 	if err != nil {
 		return nil, err
+	}
+	if q.Match != nil {
+		slots, err := c.readSlots(ctx, candidates)
+		if err != nil {
+			return nil, err
+		}
+		var matched []candidate[T]
+		for i, cand := range candidates {
+			if slots[i] != nil && q.Match(*slots[i]) {
+				matched = append(matched, cand)
+			}
+		}
+		candidates = matched
 	}
 	counts := map[string]int{}
 	for _, cand := range candidates {
@@ -228,7 +268,7 @@ func window[E any](all []E, offset, limit int) []E {
 	}
 	end := len(all)
 	if limit > 0 {
-		end = min(end, offset+limit)
+		end = offset + min(limit, len(all)-offset)
 	}
 	return slices.Clone(all[offset:end])
 }
@@ -237,18 +277,8 @@ func window[E any](all []E, offset, limit int) []E {
 // then L1, and else in one L2 pass. A candidate L2 no longer holds is pruned
 // from the index and left out.
 func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T]) ([]T, error) {
-	values := make([]*T, len(candidates))
-	var missing []int
-	for i, cand := range candidates {
-		if cand.value != nil {
-			values[i] = cand.value
-		} else if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
-			values[i] = &cached.value
-		} else {
-			missing = append(missing, i)
-		}
-	}
-	if err := c.readMissing(ctx, candidates, missing, values); err != nil {
+	values, err := c.readSlots(ctx, candidates)
+	if err != nil {
 		return nil, err
 	}
 	out := make([]T, 0, len(values))
@@ -258,6 +288,26 @@ func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T
 		}
 	}
 	return out, nil
+}
+
+// readSlots reads candidates' values as readValues does, aligned with
+// candidates: a candidate L2 no longer holds has a nil slot.
+func (c *Collection[T]) readSlots(ctx context.Context, candidates []candidate[T]) ([]*T, error) {
+	values := make([]*T, len(candidates))
+	var missing []int
+	for i, cand := range candidates {
+		if cand.value != nil {
+			values[i] = cand.value
+		} else if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale.Load() {
+			values[i] = &cached.value
+		} else {
+			missing = append(missing, i)
+		}
+	}
+	if err := c.readMissing(ctx, candidates, missing, values); err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[T], missing []int, values []*T) error {

@@ -49,8 +49,9 @@ func (s *kvStore) ReadChanges(ctx context.Context, req cache.ChangeRead) (_ []ca
 
 // WatchChanges reads like ReadChanges, which still reports a trimmed cursor,
 // and when nothing follows the cursor blocks on XREAD for up to block. XREAD
-// returns only entries after the cursor, which was the tail, so a wait never
-// skips an event.
+// only wakes the watcher: the entries it returns are read again by ReadChanges
+// from the original cursor, so a cursor trimmed during the wait is reported as
+// expired instead of silently skipped.
 func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block time.Duration) ([]cache.ChangeEntry, error) {
 	entries, err := s.ReadChanges(ctx, req)
 	if err != nil || len(entries) != 0 || block <= 0 {
@@ -60,9 +61,9 @@ func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block 
 	if after == "" {
 		after = "0-0"
 	}
-	ctx, cancel := context.WithTimeout(ctx, block+s.opTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, block+s.opTimeout)
 	defer cancel()
-	streams, err := s.client.Do(ctx, s.client.B().Xread().Count(int64(req.Limit)).Block(block.Milliseconds()).
+	streams, err := s.client.Do(waitCtx, s.client.B().Xread().Count(1).Block(block.Milliseconds()).
 		Streams().Key(req.Key).Id(after).Build()).AsXRead()
 	if valkey.IsValkeyNil(err) {
 		return nil, nil
@@ -70,7 +71,10 @@ func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block 
 	if err != nil {
 		return nil, err
 	}
-	return decodeChanges(streams[req.Key])
+	if len(streams[req.Key]) == 0 {
+		return nil, nil
+	}
+	return s.ReadChanges(ctx, req)
 }
 
 var _ cache.ChangeWatcher = (*kvStore)(nil)

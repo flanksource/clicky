@@ -31,6 +31,19 @@ type opTimer struct {
 	started time.Time
 	hits    int64
 	misses  int64
+	// away is the time spent in the consumer, which the operation does not own.
+	away time.Duration
+}
+
+// outside runs fn, the consumer of a streamed result, without counting its
+// duration towards the operation.
+func (t *opTimer) outside(fn func() bool) bool {
+	if t == nil {
+		return fn()
+	}
+	start := time.Now()
+	defer func() { t.away += time.Since(start) }()
+	return fn()
 }
 
 // track starts timing an operation, or returns nil when the store records no
@@ -70,7 +83,7 @@ func (t *opTimer) done(err *error) {
 	default:
 		failed = 1
 	}
-	rpchttp.AddTiming(t.ctx, rpchttp.TimingMetric{Name: t.name, Duration: time.Since(t.started), Counters: []rpchttp.TimingCounter{
+	rpchttp.AddTiming(t.ctx, rpchttp.TimingMetric{Name: t.name, Duration: time.Since(t.started) - t.away, Counters: []rpchttp.TimingCounter{
 		{Name: "ops", Value: 1}, {Name: "hits", Value: t.hits}, {Name: "misses", Value: t.misses}, {Name: "errors", Value: failed},
 	}})
 }

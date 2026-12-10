@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
@@ -112,11 +113,15 @@ type Collection[T any] struct {
 type entry[T any] struct {
 	value    T
 	revision uint64
-	stale    bool
+	stale    atomic.Bool
+	size     int64
 }
 
+// SizeBytes is the record's encoded size, which Memory.MaxBytes bounds.
+func (e *entry[T]) SizeBytes() int64 { return e.size }
+
 // New builds a collection and starts following its changelog from its tail.
-func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
+func New[T any](ctx context.Context, opts Options[T]) (_ *Collection[T], err error) {
 	indexes, err := buildIndexes(opts.Indexes, opts.Expiry)
 	if err != nil {
 		return nil, err
@@ -136,6 +141,14 @@ func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 		c.store = c.writeBack.store()
 	}
 	c.source = newSourcing(c.opts.Source, c.opts.RefreshAfter)
+	defer func() {
+		if err != nil {
+			c.source.stop()
+			if c.writeBack != nil {
+				err = errors.Join(err, c.writeBack.close(ctx))
+			}
+		}
+	}()
 	if c.codec = c.opts.Codec; c.codec == nil {
 		if c.codec, err = defaultCodec[T](); err != nil {
 			return nil, err

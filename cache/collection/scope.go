@@ -93,11 +93,16 @@ func (c *Collection[T]) ensure(ctx context.Context, name string) (*scopeState, e
 	}
 	for _, id := range slices.Sorted(maps.Keys(replay)) {
 		if err := c.refresh(ctx, Key{Scope: name, ID: id}); err != nil {
+			st.mu.Lock()
+			st.loaded, st.members, st.postings = false, nil, nil
+			st.mu.Unlock()
 			return nil, err
 		}
 	}
 	if rebuilt && c.opts.Snapshot.enabled() {
-		return st, c.persistSnapshot(ctx, name)
+		if err := c.persistSnapshot(ctx, name); err != nil {
+			c.opts.OnError(err)
+		}
 	}
 	return st, nil
 }

@@ -117,7 +117,7 @@ func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key) error {
 // encoding.
 func (c *Collection[T]) holdsValue(ctx context.Context, k Key, value T) (bool, error) {
 	cached, err := c.values.Get(ctx, c.key("r", k))
-	if err != nil || cached.stale {
+	if err != nil || cached.stale.Load() {
 		return false, nil
 	}
 	held, err := c.codec.Encode(cached.value)

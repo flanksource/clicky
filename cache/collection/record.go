@@ -148,7 +148,7 @@ func (c *Collection[T]) addMember(ctx context.Context, k Key, value T, expireAt 
 // Get returns a record, from L1 unless it is missing or marked stale, then
 // from L2, then from the Source when one is set.
 func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
-	if cached, err := c.values.Get(ctx, c.key("r", k)); err == nil && !cached.stale {
+	if cached, err := c.values.Get(ctx, c.key("r", k)); err == nil && !cached.stale.Load() {
 		c.refreshAhead(k)
 		return cached.value, nil
 	}
@@ -288,7 +288,7 @@ func (c *Collection[T]) Evict(ctx context.Context, keys ...Key) error {
 func (c *Collection[T]) MarkStale(ctx context.Context, keys ...Key) {
 	for _, k := range keys {
 		if cached, err := c.values.Get(ctx, c.key("r", k)); err == nil {
-			cached.stale = true
+			cached.stale.Store(true)
 		}
 	}
 }
@@ -319,6 +319,9 @@ func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], fo
 		if known {
 			c.listeners.notify(Change[T]{Kind: cache.Removed, Key: k})
 		}
+		return nil
+	}
+	if known && record.revision < held && !force {
 		return nil
 	}
 	resident, err := c.hold(ctx, k, record)

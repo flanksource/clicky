@@ -210,16 +210,17 @@ func tagIndex[T any](field reflect.StructField, path []int, tag string) (Index[T
 		}
 	}
 	read := func(value T) reflect.Value { return fieldAt(reflect.ValueOf(value), path) }
+	version := fmt.Sprintf("tag:%v:%s:%s", path, field.Type, options)
 	if sort {
 		if multi || !sortable(field.Type) {
 			return Index[T]{}, fmt.Errorf("collection: sort index %q on field %s must be one time.Time or number", name, field.Name)
 		}
-		return Index[T]{Name: name, Sort: func(value T) float64 { return sortScore(read(value)) }}, nil
+		return Index[T]{Name: name, Version: version, Sort: func(value T) float64 { return sortScore(read(value)) }}, nil
 	}
 	if multi && field.Type.Kind() != reflect.Slice {
 		return Index[T]{}, fmt.Errorf("collection: multi index %q on field %s needs a slice", name, field.Name)
 	}
-	return Index[T]{Name: name, Values: func(value T) []string { return filedValues(read(value), multi) }}, nil
+	return Index[T]{Name: name, Version: version, Values: func(value T) []string { return filedValues(read(value), multi) }}, nil
 }
 
 func jsonName(field reflect.StructField) string {
@@ -295,28 +296,48 @@ func filedValues(v reflect.Value, multi bool) []string {
 	return out
 }
 
-// filedString is the string a field value is filed under; an empty or nil
-// value is filed under nothing.
-func filedString(v reflect.Value) (string, bool) {
-	for v.IsValid() && v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return "", false
-		}
-		v = v.Elem()
-	}
-	if !v.IsValid() {
-		return "", false
-	}
-	var s string
+// textOf renders v through its TextMarshaler or Stringer, when its own type
+// has one.
+func textOf(v reflect.Value) (string, bool) {
 	switch {
 	case v.Type().Implements(marshalerType):
 		raw, err := v.Interface().(encoding.TextMarshaler).MarshalText()
 		if err != nil {
 			panic(fmt.Sprintf("collection: index value %s cannot be filed: %v", v.Type(), err))
 		}
-		s = string(raw)
+		return string(raw), true
 	case v.Type().Implements(stringerType):
-		s = v.Interface().(fmt.Stringer).String()
+		return v.Interface().(fmt.Stringer).String(), true
+	}
+	return "", false
+}
+
+// filedString is the string a field value is filed under; an empty or nil
+// value is filed under nothing.
+func filedString(v reflect.Value) (string, bool) {
+	for v.IsValid() {
+		if v.Kind() == reflect.Pointer && v.IsNil() {
+			return "", false
+		}
+		if s, ok := textOf(v); ok {
+			return s, s != ""
+		}
+		if v.Kind() != reflect.Pointer {
+			break
+		}
+		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return "", false
+	}
+	if reflect.PointerTo(v.Type()).Implements(marshalerType) || reflect.PointerTo(v.Type()).Implements(stringerType) {
+		addressable := reflect.New(v.Type())
+		addressable.Elem().Set(v)
+		s, _ := textOf(addressable)
+		return s, s != ""
+	}
+	var s string
+	switch {
 	case v.Kind() == reflect.String:
 		s = v.String()
 	case v.Kind() == reflect.Bool:

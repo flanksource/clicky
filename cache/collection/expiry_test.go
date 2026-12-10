@@ -249,7 +249,7 @@ var _ = Describe("Expiry anchors", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(page.Total).To(Equal(len(want)))
 			Expect(page.HasMore).To(Equal(len(want) > 3))
-			Expect(jobIDs(page.Items)).To(Equal(jobIDs(window(want, 1, 2))))
+			Expect(jobIDs(page.Items)).To(Equal(jobIDs(want[min(1, len(want)):min(3, len(want))])), "the page skips one match and holds at most two")
 			counts, err := c.Counts(ctx, q, "status")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(counts).To(Equal(statusCounts(rangeOracle(all, Query[job]{Since: q.Since, Until: q.Until}))))
