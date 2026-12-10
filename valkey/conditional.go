@@ -30,18 +30,21 @@ if #KEYS > guards + writes then
 end
 for i = guards + 1, guards + writes do
     local at = 4 + (i - 1) * 2
-    local ttl = tonumber(ARGV[at])
-    if ttl == 0 then
+    local expiry = ARGV[at]
+    if expiry == 'del' then
         redis.call('DEL', KEYS[i])
+    elseif string.sub(expiry, 1, 1) == '@' then
+        redis.call('SET', KEYS[i], ARGV[at + 1], 'PXAT', string.sub(expiry, 2))
     else
-        redis.call('SET', KEYS[i], ARGV[at + 1], 'PX', ttl)
+        redis.call('SET', KEYS[i], ARGV[at + 1], 'PX', expiry)
     end
 end
 return 1
 `)
 
-func (s *kvStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (bool, error) {
-	if err := batch.Validate(); err != nil {
+func (s *kvStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (_ bool, err error) {
+	defer s.track(ctx).done(&err)
+	if err = batch.Validate(); err != nil {
 		return false, err
 	}
 	return s.apply(ctx, batch)
@@ -62,11 +65,7 @@ func (s *kvStore) apply(ctx context.Context, batch cache.ConditionalBatch) (bool
 	}
 	for _, write := range batch.Writes {
 		keys = append(keys, write.Key)
-		ttl := int64(0)
-		if !write.Delete {
-			ttl = atLeastOneMilli(write.TTL)
-		}
-		args = append(args, strconv.FormatInt(ttl, 10), string(write.Value))
+		args = append(args, writeExpiry(write), string(write.Value))
 	}
 	if b := batch.Changes; b != nil {
 		keys = append(keys, b.Key)
@@ -85,12 +84,26 @@ func (s *kvStore) apply(ctx context.Context, batch cache.ConditionalBatch) (bool
 	return ok == 1, err
 }
 
-func (s *kvStore) SetBatch(ctx context.Context, writes []cache.Write) error {
+// writeExpiry is a write's expiry argument to applyConditional: "del", a PX
+// milliseconds count, or "@" and a PXAT unix-milliseconds deadline.
+func writeExpiry(write cache.Write) string {
+	switch {
+	case write.Delete:
+		return "del"
+	case !write.ExpireAt.IsZero():
+		return "@" + strconv.FormatInt(max(write.ExpireAt.UnixMilli(), 1), 10)
+	default:
+		return strconv.FormatInt(atLeastOneMilli(write.TTL), 10)
+	}
+}
+
+func (s *kvStore) SetBatch(ctx context.Context, writes []cache.Write) (err error) {
+	defer s.track(ctx).done(&err)
 	commands := make([]valkey.Completed, 0, len(writes))
 	var bytes int
 	for _, write := range writes {
-		if write.Delete || write.Key == "" || write.TTL <= 0 {
-			return fmt.Errorf("batch SET requires keys and positive expiry")
+		if write.Delete || write.Key == "" || write.TTL <= 0 || !write.ExpireAt.IsZero() {
+			return fmt.Errorf("batch SET requires keys and a positive TTL (ExpireAt is for ConditionalBatch)")
 		}
 		commands = append(commands, s.client.B().Set().Key(write.Key).Value(string(write.Value)).
 			PxMilliseconds(atLeastOneMilli(write.TTL)).Build())
