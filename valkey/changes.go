@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
+	"github.com/valkey-io/valkey-go"
 
 	"github.com/flanksource/clicky/cache"
 )
@@ -39,6 +42,38 @@ func (s *kvStore) ReadChanges(ctx context.Context, req cache.ChangeRead) ([]cach
 		}
 		entries = entries[1:]
 	}
+	return decodeChanges(entries)
+}
+
+// WatchChanges reads like ReadChanges, which still reports a trimmed cursor,
+// and when nothing follows the cursor blocks on XREAD for up to block. XREAD
+// returns only entries after the cursor, which was the tail, so a wait never
+// skips an event.
+func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block time.Duration) ([]cache.ChangeEntry, error) {
+	entries, err := s.ReadChanges(ctx, req)
+	if err != nil || len(entries) != 0 || block <= 0 {
+		return entries, err
+	}
+	after := req.After
+	if after == "" {
+		after = "0-0"
+	}
+	ctx, cancel := context.WithTimeout(ctx, block+s.opTimeout)
+	defer cancel()
+	streams, err := s.client.Do(ctx, s.client.B().Xread().Count(int64(req.Limit)).Block(block.Milliseconds()).
+		Streams().Key(req.Key).Id(after).Build()).AsXRead()
+	if valkey.IsValkeyNil(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return decodeChanges(streams[req.Key])
+}
+
+var _ cache.ChangeWatcher = (*kvStore)(nil)
+
+func decodeChanges(entries []valkey.XRangeEntry) ([]cache.ChangeEntry, error) {
 	result := make([]cache.ChangeEntry, 0, len(entries))
 	for _, row := range entries {
 		entry := cache.ChangeEntry{Cursor: row.ID}

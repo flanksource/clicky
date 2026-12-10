@@ -97,6 +97,15 @@ type ChangeLog interface {
 	ReadChanges(context.Context, ChangeRead) ([]ChangeEntry, error)
 }
 
+// ChangeWatcher is the optional capability of a ChangeLog that can wait for
+// changes: WatchChanges reads like ReadChanges, but when nothing follows the
+// cursor it blocks up to block for the next change instead of returning empty
+// (Redis XREAD BLOCK). An empty result means block elapsed. Followers detect
+// it by type assertion and poll ReadChanges without it.
+type ChangeWatcher interface {
+	WatchChanges(ctx context.Context, read ChangeRead, block time.Duration) ([]ChangeEntry, error)
+}
+
 // ChangeStore can append changes atomically with a guarded state publication.
 type ChangeStore interface {
 	ConditionalStore
