@@ -5,7 +5,7 @@ Use `memory.NewCache[T]` for an indexed, in-process cache. `memory.NewEncodedCac
 Import `github.com/flanksource/clicky/cache/registry` to expose named resources from typed Go caches and other row iterators. Register a resource the way you register a Clicky entity, with a builder, then mount every registered resource once:
 
 ```go
-registry.NewResource[Repo]("repos").
+err := registry.NewResource[Repo]("repos").
 	Rows(func(ctx context.Context) (iter.Seq2[Repo, error], error) {
 		tenant, err := tenantFrom(ctx)
 		if err != nil {
@@ -15,12 +15,15 @@ registry.NewResource[Repo]("repos").
 	}).
 	Lookup(getRepo).          // GET /cache-data/repos/{id}
 	Changes(repoChanges).     // GET /cache-data/repos/changes
-	Register()                // adds to registry.Default; panics on an invalid or duplicate resource
+	Register()                // adds to registry.Default
+if err != nil {
+	return err
+}
 
 registry.RegisterRoutes(router, "/cache-data")
 ```
 
-`Register` adds the resource to `registry.Default`, and `registry.GetResource` and `registry.GetResources` describe what is registered. Use `RegisterIn(&r)` to register on a registry you own, such as one only a server process mounts, and `Build` to validate a resource without registering it.
+`Register` adds the resource to `registry.Default`. It returns an error for an invalid name, a resource without rows, or a name already registered. `registry.GetResource` and `registry.GetResource` and `registry.GetResources` describe what is registered. Use `RegisterIn(&r)` to register on a registry you own, such as one only a server process mounts, and `Build` to validate a resource without registering it.
 
 Every function runs in the request's context. Derive the tenant and access rules from it, and call `rpc.RequestFromContext(ctx)` when you need the request itself. Use `memory.Cache.Rows` with a scoped key range or [`swr.Cache.Rows`](swr/README.md) with a scoped ID list. Rows must include only rows the caller may read. Return an error that wraps `fs.ErrPermission` to send HTTP 403, or `fs.ErrNotExist` to send HTTP 404. A lookup should report a row the caller may not read as not found.
 
