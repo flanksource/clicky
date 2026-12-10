@@ -57,7 +57,8 @@ func (l *listeners[T]) notify(change Change[T]) {
 }
 
 // Changes is the collection's changelog as a feed, for
-// registry.RegisterChanges and other cross-process readers.
+// a registry resource's Changes and other cross-process readers; Resource
+// binds it to a caller.
 func (c *Collection[T]) Changes() cache.ChangeFeed {
 	return cache.ChangeFeed{Store: c.store, Key: c.changesKey()}
 }

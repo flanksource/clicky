@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/memory"
@@ -17,6 +18,8 @@ type member struct {
 	Revision uint64              `json:"revision"`
 	Values   map[string][]string `json:"values,omitempty"`
 	Sort     float64             `json:"sort,omitempty"`
+	// Anchor is the record's expiry anchor in unix milliseconds.
+	Anchor int64 `json:"anchor,omitempty"`
 }
 
 // scopeState is one scope's index. load serializes loading; mu guards the
@@ -110,7 +113,7 @@ func (c *Collection[T]) loadMembers(ctx context.Context, scope string) (map[stri
 		if ok {
 			replay, err := c.changedSince(ctx, scope, snap.Cursor)
 			if err == nil {
-				return snap.Members, replay, false, nil
+				return c.residentMembers(snap.Members), replay, false, nil
 			}
 			if !errors.Is(err, cache.ErrChangeCursorExpired) {
 				return nil, nil, false, err
@@ -121,13 +124,51 @@ func (c *Collection[T]) loadMembers(ctx context.Context, scope string) (map[stri
 	return members, map[string]struct{}{}, true, err
 }
 
-// rebuild files every record the scope's membership set names, pruning the
-// members whose payload expired.
+// rebuild files every resident record the scope's membership set names. With
+// an expiry anchor it reads only the members in their L1 window, by score.
 func (c *Collection[T]) rebuild(ctx context.Context, scope string) (map[string]member, error) {
-	ids, err := c.store.ZRevRange(ctx, c.membersKey(scope), 0, -1)
+	ids, err := c.residentIDs(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	records, err := c.readScope(ctx, scope, ids)
+	if err != nil {
+		return nil, err
+	}
+	members := make(map[string]member, len(records))
+	for id, record := range records {
+		resident, err := c.hold(ctx, Key{Scope: scope, ID: id}, record)
+		if err != nil {
+			return nil, err
+		}
+		if resident {
+			members[id] = c.member(record.value, record.revision)
+		}
+	}
+	return members, nil
+}
+
+func (c *Collection[T]) residentIDs(ctx context.Context, scope string) ([]string, error) {
+	var ids []string
+	var err error
+	if c.indexes.anchor == nil {
+		ids, err = c.store.ZRevRange(ctx, c.membersKey(scope), 0, -1)
+	} else {
+		now := time.Now()
+		if err := c.pruneExpired(ctx, scope, now); err != nil {
+			return nil, err
+		}
+		ids, err = c.store.ZRangeByScore(ctx, c.membersKey(scope), c.residentFloor(now), cache.PosInf)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("collection %s: list scope %q: %w", c.opts.Namespace, scope, err)
 	}
+	return ids, nil
+}
+
+// readScope reads the scope's records ids name from L2 in one MGET pass,
+// pruning the members whose payload expired.
+func (c *Collection[T]) readScope(ctx context.Context, scope string, ids []string) (map[string]stored[T], error) {
 	keys := func(yield func(string) bool) {
 		for _, id := range ids {
 			if !yield(c.key("r", Key{Scope: scope, ID: id})) {
@@ -135,7 +176,7 @@ func (c *Collection[T]) rebuild(ctx context.Context, scope string) (map[string]m
 			}
 		}
 	}
-	members := make(map[string]member, len(ids))
+	records := make(map[string]stored[T], len(ids))
 	i := 0
 	for found, err := range c.store.MGet(ctx, keys) {
 		if err != nil {
@@ -153,16 +194,19 @@ func (c *Collection[T]) rebuild(ctx context.Context, scope string) (map[string]m
 		if err != nil {
 			return nil, err
 		}
-		if err := c.values.Set(ctx, c.key("r", k), &entry[T]{value: record.value, revision: record.revision}, c.opts.TTL); err != nil {
-			return nil, err
+		if record.found {
+			records[k.ID] = record
 		}
-		members[k.ID] = c.member(record.value, record.revision)
 	}
-	return members, nil
+	return records, nil
 }
 
 func (c *Collection[T]) member(value T, revision uint64) member {
-	return member{Revision: revision, Values: c.indexes.values(value), Sort: c.indexes.score(value)}
+	m := member{Revision: revision, Values: c.indexes.values(value), Sort: c.indexes.score(value)}
+	if a := c.indexes.anchor; a != nil {
+		m.Anchor = a.at(value).UnixMilli()
+	}
+	return m
 }
 
 // changedSince lists the scope's record ids the changelog names after cursor.

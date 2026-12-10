@@ -61,8 +61,12 @@ type Options[T any] struct {
 	// Store is the shared L2. Nil keeps the collection in this process, on a
 	// cache.NewMemory store.
 	Store cache.ChangeStore
-	// TTL bounds every L2 key's life; it must be positive.
+	// TTL bounds every L2 key's life; it must be positive, unless an expiry
+	// anchor sets record lifetimes, which leaves it unset.
 	TTL time.Duration
+	// Expiry anchors each record's lifetime in L1 and L2 on one of its times;
+	// a `cache:"ttl-l1=…,ttl-l2=…"` tag on a time.Time field is the tag form.
+	Expiry *Anchor[T]
 	// Codec serializes records; the default is JSON compressed with zstd.
 	Codec Codec[T]
 	// Indexes add derived indexes to the ones `index:` tags declare.
@@ -78,6 +82,14 @@ type Options[T any] struct {
 	// OnError receives the changelog follower's failures, which it retries.
 	// It is required: a follower that fails silently serves stale data.
 	OnError func(error)
+	// Source makes Get read through to the system the collection caches when
+	// neither L1 nor L2 holds a record; Refresh re-reads records from it.
+	Source Source[T]
+	// RefreshAfter, with a Source, serves a record read more than this long
+	// after the source last returned it and refreshes it in the background.
+	RefreshAfter time.Duration
+	// WriteBack, when set, writes L2 asynchronously; see WriteBack.
+	WriteBack *WriteBack
 }
 
 // Collection is safe for concurrent use. Close stops its changelog follower.
@@ -91,6 +103,8 @@ type Collection[T any] struct {
 	scopes    map[string]*scopeState
 	listeners listeners[T]
 	follower  *follower
+	source    *sourcing[T]
+	writeBack *writeBackStore
 }
 
 // entry is one record in L1. Freshness fields (validated/fresh/serve
@@ -103,15 +117,25 @@ type entry[T any] struct {
 
 // New builds a collection and starts following its changelog from its tail.
 func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
-	if err := opts.validate(); err != nil {
-		return nil, err
-	}
-	indexes, err := buildIndexes(opts.Indexes)
+	indexes, err := buildIndexes(opts.Indexes, opts.Expiry)
 	if err != nil {
 		return nil, err
 	}
+	if err := opts.validate(indexes.anchor != nil); err != nil {
+		return nil, err
+	}
 	c := &Collection[T]{opts: opts.withDefaults(), indexes: indexes, scopes: map[string]*scopeState{}}
+	if indexes.anchor != nil {
+		// Records expire by their anchor; the keys around them (scope and
+		// membership sets, snapshots, tombstones) live for ttl-l2.
+		c.opts.TTL = indexes.anchor.ttl.L2
+	}
 	c.store = c.opts.Store
+	if c.opts.WriteBack != nil {
+		c.writeBack = newWriteBackStore(c.store, *c.opts.WriteBack, c.opts.OnError)
+		c.store = c.writeBack.store()
+	}
+	c.source = newSourcing(c.opts.Source, c.opts.RefreshAfter)
 	if c.codec = c.opts.Codec; c.codec == nil {
 		if c.codec, err = defaultCodec[T](); err != nil {
 			return nil, err
@@ -126,18 +150,22 @@ func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	return c, nil
 }
 
-func (o Options[T]) validate() error {
+func (o Options[T]) validate(anchored bool) error {
 	switch {
 	case strings.TrimSpace(o.Namespace) == "" || strings.ContainsAny(o.Namespace, "{}"):
 		return fmt.Errorf("collection: a namespace without braces is required")
 	case o.ID == nil:
 		return fmt.Errorf("collection %s: an ID function is required", o.Namespace)
-	case o.TTL <= 0:
-		return fmt.Errorf("collection %s: a positive TTL is required", o.Namespace)
+	case !anchored && o.TTL <= 0:
+		return fmt.Errorf("collection %s: a positive TTL, or an expiry anchor, is required", o.Namespace)
+	case anchored && o.TTL != 0:
+		return fmt.Errorf("collection %s: an expiry anchor sets record lifetimes; leave TTL unset", o.Namespace)
 	case o.OnError == nil:
 		return fmt.Errorf("collection %s: an OnError handler is required", o.Namespace)
 	case o.ChangeRetention < 0 || o.PollInterval < 0:
 		return fmt.Errorf("collection %s: change retention and poll interval cannot be negative", o.Namespace)
+	case o.RefreshAfter < 0 || (o.RefreshAfter > 0 && o.Source == nil):
+		return fmt.Errorf("collection %s: RefreshAfter must be positive and requires a Source", o.Namespace)
 	}
 	return o.Snapshot.validate()
 }
@@ -212,13 +240,25 @@ func (c *Collection[T]) keyOf(value T) (Key, error) {
 // Close stops following the changelog and persists the loaded scopes'
 // snapshots when a snapshot policy is set.
 func (c *Collection[T]) Close(ctx context.Context) error {
+	c.source.stop()
 	c.follower.stop()
-	if !c.opts.Snapshot.enabled() {
-		return nil
-	}
 	var errs []error
-	for _, scope := range c.loadedScopes() {
-		errs = append(errs, c.persistSnapshot(ctx, scope))
+	if c.opts.Snapshot.enabled() {
+		for _, scope := range c.loadedScopes() {
+			errs = append(errs, c.persistSnapshot(ctx, scope))
+		}
+	}
+	if c.writeBack != nil {
+		errs = append(errs, c.writeBack.close(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// Flush writes every pending write-back operation to L2 now. Without
+// WriteBack every write is already in L2 and Flush does nothing.
+func (c *Collection[T]) Flush(ctx context.Context) error {
+	if c.writeBack == nil {
+		return nil
+	}
+	return c.writeBack.Flush(ctx)
 }

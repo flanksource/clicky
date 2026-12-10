@@ -383,22 +383,22 @@ var _ = DescribeTable("index declarations are checked when the collection is bui
 		type bad struct {
 			Name string `index:"-,sort"`
 		}
-		_, err := buildIndexes[bad](nil)
+		_, err := buildIndexes[bad](nil, nil)
 		return err
 	}, "must be one time.Time or number"),
 	Entry("a multi index on a scalar", func() error {
 		type bad struct {
 			Name string `index:"-,multi"`
 		}
-		_, err := buildIndexes[bad](nil)
+		_, err := buildIndexes[bad](nil, nil)
 		return err
 	}, "needs a slice"),
 	Entry("a name declared twice", func() error {
-		_, err := buildIndexes[run]([]Index[run]{{Name: "status", Values: func(run) []string { return nil }}})
+		_, err := buildIndexes[run]([]Index[run]{{Name: "status", Values: func(run) []string { return nil }}}, nil)
 		return err
 	}, `index "status" is unnamed or declared twice`),
 	Entry("two sort orders", func() error {
-		_, err := buildIndexes[run]([]Index[run]{{Name: "count", Sort: func(r run) float64 { return float64(r.Count) }}})
+		_, err := buildIndexes[run]([]Index[run]{{Name: "count", Sort: func(r run) float64 { return float64(r.Count) }}}, nil)
 		return err
 	}, "both declare the sort order"),
 )
