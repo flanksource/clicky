@@ -15,8 +15,8 @@ func SetAll(ctx context.Context, store Store, writes []Write) error {
 		return nil
 	}
 	for _, write := range writes {
-		if write.Delete || write.Key == "" || write.TTL <= 0 {
-			return fmt.Errorf("batch SET requires keys and positive expiry")
+		if write.Delete || write.Key == "" || write.TTL <= 0 || !write.ExpireAt.IsZero() {
+			return fmt.Errorf("batch SET requires keys and a positive TTL (ExpireAt is for ConditionalBatch)")
 		}
 	}
 	if batch, ok := store.(BatchSetter); ok {

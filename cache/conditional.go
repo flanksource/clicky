@@ -20,11 +20,22 @@ type Guard struct {
 	Value []byte // nil requires an absent key
 }
 
+// Write is one key a ConditionalBatch sets or deletes. A set expires after
+// TTL, or at ExpireAt (PXAT) when that is set instead: exactly one of them.
 type Write struct {
-	Key    string
-	Value  []byte
-	TTL    time.Duration
-	Delete bool
+	Key      string
+	Value    []byte
+	TTL      time.Duration
+	ExpireAt time.Time
+	Delete   bool
+}
+
+// expiresAt is when a SET write expires, counted from now for a TTL.
+func (w Write) expiresAt(now time.Time) time.Time {
+	if !w.ExpireAt.IsZero() {
+		return w.ExpireAt
+	}
+	return now.Add(w.TTL)
 }
 
 type ConditionalBatch struct {
@@ -43,8 +54,8 @@ func (b ConditionalBatch) Validate() error {
 		}
 	}
 	for _, write := range b.Writes {
-		if write.Key == "" || (!write.Delete && write.TTL <= 0) {
-			return fmt.Errorf("conditional write requires a key and a positive TTL for SET")
+		if write.Key == "" || (!write.Delete && (write.TTL <= 0) == write.ExpireAt.IsZero()) {
+			return fmt.Errorf("conditional write requires a key and, for SET, either a positive TTL or an ExpireAt")
 		}
 	}
 	if b.Changes != nil {
@@ -102,7 +113,7 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 			continue
 		}
 		m.strings[write.Key] = bytes.Clone(write.Value)
-		m.expiry[write.Key] = now.Add(write.TTL)
+		m.expiry[write.Key] = write.expiresAt(now)
 	}
 	return true, nil
 }
