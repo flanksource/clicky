@@ -2,7 +2,29 @@
 
 Use `memory.NewCache[T]` for an indexed, in-process cache. `memory.NewEncodedCache[T]` takes the same capacity settings and automatically marshals values to JSON. Pass `nil` for JSON alone, or create a filter with `codec.NewZstd(maxDecodedBytes)` to store compressed values. Byte limits measure the stored representation. Each read decodes its own copy of the value.
 
-Import `github.com/flanksource/clicky/cache/registry` to expose named resources from typed Go caches and other row iterators. Register a source on a `registry.Registry` with `registry.RegisterRows`, derive its tenant and access rules from the authenticated request, and mount the registry with `RegisterRoutes`. Use `memory.Cache.Rows` with a scoped key range or [`swr.Cache.Rows`](swr/README.md) with a scoped ID list. The source must return only rows the caller may read. A source can return `fs.ErrPermission` to send HTTP 403.
+Import `github.com/flanksource/clicky/cache/registry` to expose named resources from typed Go caches and other row iterators. Register a resource the way you register a Clicky entity, with a builder, then mount every registered resource once:
+
+```go
+registry.NewResource[Repo]("repos").
+	Rows(func(ctx context.Context) (iter.Seq2[Repo, error], error) {
+		tenant, err := tenantFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return repos.Rows(ctx, memory.RangeRequest{Prefix: tenant + ":"}), nil
+	}).
+	Lookup(getRepo).          // GET /cache-data/repos/{id}
+	Changes(repoChanges).     // GET /cache-data/repos/changes
+	Register()                // adds to registry.Default; panics on an invalid or duplicate resource
+
+registry.RegisterRoutes(router, "/cache-data")
+```
+
+`Register` adds the resource to `registry.Default`, and `registry.GetResource` and `registry.GetResources` describe what is registered. Use `RegisterIn(&r)` to register on a registry you own, such as one only a server process mounts, and `Build` to validate a resource without registering it.
+
+Every function runs in the request's context. Derive the tenant and access rules from it, and call `rpc.RequestFromContext(ctx)` when you need the request itself. Use `memory.Cache.Rows` with a scoped key range or [`swr.Cache.Rows`](swr/README.md) with a scoped ID list. Rows must include only rows the caller may read. Return an error that wraps `fs.ErrPermission` to send HTTP 403, or `fs.ErrNotExist` to send HTTP 404. A lookup should report a row the caller may not read as not found.
+
+A [`collection.Collection`](collection/README.md) supplies all three at once: `NewResource[Run]("runs").From(runs.Resource(collection.ResourceOptions[Run]{Scopes: callerEnvironments}))`. Its rows are the caller's scopes, newest first. Its lookup takes a record's change key, and its change feed drops changes to other scopes.
 
 The registry filters and orders ordinary structs and string-keyed maps using their Go fields and JSON tags. It applies pagination before projection and JSON-encodes the response. Raw JSON rows and custom row encodings use their JSON field representation.
 
@@ -21,7 +43,7 @@ On known timestamp fields such as `created_at`, `updated_at`, and `last_seen`, `
 
 ## Subscribe to changes
 
-Call `Registry.RegisterChanges` for a resource and supply a `ChangeFeed` bound to the authenticated scope. `ChangeFeed.Allow` can enforce additional per-record permissions. SWR can publish changes automatically. Other producers can call `ChangeLog.AppendChanges` with the same `cache.Change` type.
+Give the resource builder a `Changes` function that returns a `ChangeFeed` bound to the authenticated scope. `ChangeFeed.Allow` can enforce additional per-record permissions. SWR can publish changes automatically. Other producers can call `ChangeLog.AppendChanges` with the same `cache.Change` type.
 
 ```js
 const events = new EventSource('/cache-data/repos/changes');

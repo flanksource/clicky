@@ -14,7 +14,7 @@ type RangeRequest struct {
 	End    string
 }
 
-// Rows yields the values in a key range for use with registry.RegisterRows.
+// Rows yields the values in a key range for use as a registry.NewResource row source.
 func (c *Cache[V]) Rows(ctx context.Context, req RangeRequest) iter.Seq2[V, error] {
 	return rows(c.Range(ctx, req))
 }

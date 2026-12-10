@@ -1,63 +1,67 @@
 // Package registry exposes cache resources over HTTP with CEL-backed filters.
+// Register a resource with NewResource, the way entity.NewEntity registers an
+// entity, and mount the registry once with RegisterRoutes.
 package registry
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"iter"
 	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
 	"github.com/flanksource/clicky/route"
+	"github.com/flanksource/clicky/rpc"
 )
 
-// Registry exposes explicitly registered cache resources. Its zero value is
-// ready to use, and registration and queries are safe to perform concurrently.
+// Registry holds named cache resources. Its zero value is ready to use, and
+// registration and queries are safe to perform concurrently.
 type Registry struct {
-	mu      sync.RWMutex
-	sources map[string]rowSource
-	changes map[string]func(*http.Request) (cache.ChangeFeed, error)
+	mu        sync.RWMutex
+	resources map[string]*resource
 }
 
-type rowSource func(*http.Request, query.Query) (query.Result, error)
+// Default is the registry NewResource(...).Register() adds to and the
+// package-level RegisterRoutes mounts.
+var Default = &Registry{}
+
+// ResourceInfo describes a registered resource.
+type ResourceInfo struct {
+	Name string
+	// Type is the row type the resource yields.
+	Type reflect.Type
+	// Lookup and Changes report whether GET {resource}/{id} and
+	// GET {resource}/changes are served.
+	Lookup  bool
+	Changes bool
+}
 
 var resourceName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
-// RegisterRows registers a source of JSON objects. The source must authorize
-// the request and return only rows the caller may read. To deny an authorized
-// resource lookup, return an error wrapping fs.ErrPermission.
-func RegisterRows[T any](registry *Registry, name string, source func(*http.Request) (iter.Seq2[T, error], error)) error {
-	if registry == nil || !resourceName.MatchString(name) || source == nil {
-		return fmt.Errorf("cache registration requires a registry, a valid name, and a source")
+// Add registers a built resource. A name may be registered once.
+func (r *Registry) Add(res Resource) error {
+	if res.r == nil {
+		return errors.New("cache registry: resource was not built")
 	}
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
-	if _, exists := registry.sources[name]; exists {
-		return fmt.Errorf("cache resource %q already registered", name)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.resources[res.r.info.Name]; exists {
+		return fmt.Errorf("cache resource %q already registered", res.r.info.Name)
 	}
-	if registry.sources == nil {
-		registry.sources = make(map[string]rowSource)
+	if r.resources == nil {
+		r.resources = make(map[string]*resource)
 	}
-	registry.sources[name] = func(r *http.Request, parsed query.Query) (query.Result, error) {
-		rows, err := source(r)
-		if err != nil {
-			return query.Result{}, err
-		}
-		if rows == nil {
-			return query.Result{}, fmt.Errorf("cache resource %q returned a nil row iterator", name)
-		}
-		return query.Run(r.Context(), parsed, rows)
-	}
+	r.resources[res.r.info.Name] = res.r
 	return nil
 }
 
@@ -65,25 +69,71 @@ func RegisterRows[T any](registry *Registry, name string, source func(*http.Requ
 func (r *Registry) Names() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return slices.Sorted(maps.Keys(r.sources))
+	return slices.Sorted(maps.Keys(r.resources))
 }
 
-// RegisterRoutes mounts GET and HEAD at prefix/{resource}. Mount on a router
-// with the application's usual authentication middleware.
+// Resources describes every registered resource, in name order.
+func (r *Registry) Resources() []ResourceInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]ResourceInfo, 0, len(r.resources))
+	for _, name := range slices.Sorted(maps.Keys(r.resources)) {
+		out = append(out, r.resources[name].info)
+	}
+	return out
+}
+
+// Resource describes the resource registered as name.
+func (r *Registry) Resource(name string) (ResourceInfo, bool) {
+	res := r.get(name)
+	if res == nil {
+		return ResourceInfo{}, false
+	}
+	return res.info, true
+}
+
+func (r *Registry) get(name string) *resource {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.resources[name]
+}
+
+// GetResources describes every resource in Default.
+func GetResources() []ResourceInfo { return Default.Resources() }
+
+// GetResource describes the resource registered in Default as name.
+func GetResource(name string) (ResourceInfo, bool) { return Default.Resource(name) }
+
+// RegisterRoutes mounts Default at prefix.
+func RegisterRoutes(router *route.Router, prefix string) { Default.RegisterRoutes(router, prefix) }
+
+// RegisterRoutes mounts, for every resource registered now or later:
+//
+//	GET prefix/{resource}          rows, filtered, ordered and paged by the query
+//	GET prefix/{resource}/{id}     one row, when the resource has a lookup
+//	GET prefix/{resource}/changes  its change feed as SSE, when it has one
+//
+// Mount on a router with the application's usual authentication middleware.
+// Sources run in the request's context, which carries the request itself for
+// rpc.RequestFromContext.
 func (r *Registry) RegisterRoutes(router *route.Router, prefix string) {
 	resource := strings.TrimSuffix(prefix, "/") + "/{resource}"
 	router.RawFunc("GET "+resource, r.serve,
 		route.Meta{Entity: "cache", Verb: "query", IDParam: "resource", ReadOnly: true})
+	router.RawFunc("GET "+resource+"/{id}", r.serveLookup,
+		route.Meta{Entity: "cache", Verb: "get", IDParam: "resource", ReadOnly: true})
 	router.RawFunc("GET "+resource+"/changes", r.serveChanges,
 		route.Meta{Entity: "cache", Verb: "changes", IDParam: "resource", ReadOnly: true})
 }
 
+func requestContext(req *http.Request) context.Context {
+	return rpc.ContextWithRequest(req.Context(), req)
+}
+
 func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	r.mu.RLock()
-	source := r.sources[req.PathValue("resource")]
-	r.mu.RUnlock()
-	if source == nil {
+	res := r.get(req.PathValue("resource"))
+	if res == nil {
 		http.NotFound(w, req)
 		return
 	}
@@ -97,12 +147,35 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		writeQueryError(w, err)
 		return
 	}
-	result, err := source(req, parsed)
+	result, err := res.rows(requestContext(req), parsed)
 	if err != nil {
 		writeQueryError(w, err)
 		return
 	}
 	writeQueryResult(w, req, result)
+}
+
+func (r *Registry) serveLookup(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	res := r.get(req.PathValue("resource"))
+	if res == nil || res.lookup == nil {
+		http.NotFound(w, req)
+		return
+	}
+	row, err := res.lookup(requestContext(req), req.PathValue("id"))
+	if err != nil {
+		writeQueryError(w, err)
+		return
+	}
+	data, err := json.Marshal(row)
+	if err != nil {
+		writeQueryError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if req.Method != http.MethodHead {
+		_, _ = w.Write(append(data, '\n'))
+	}
 }
 
 func writeQueryError(w http.ResponseWriter, err error) {
@@ -112,6 +185,8 @@ func writeQueryError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, fs.ErrPermission):
 		http.Error(w, "forbidden", http.StatusForbidden)
+	case errors.Is(err, fs.ErrNotExist):
+		http.Error(w, "not found", http.StatusNotFound)
 	default:
 		http.Error(w, "cache query failed", http.StatusInternalServerError)
 	}

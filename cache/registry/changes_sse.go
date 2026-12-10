@@ -2,7 +2,6 @@ package registry
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -14,33 +13,13 @@ import (
 
 const changePageSize = 100
 
-// RegisterChanges enables GET {prefix}/{name}/changes for a registered query
-// resource. Source authorizes the request and binds it to a scope's changelog.
-func (r *Registry) RegisterChanges(name string, source func(*http.Request) (cache.ChangeFeed, error)) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.sources[name] == nil || source == nil {
-		return fmt.Errorf("cache changes require a registered resource and a change source")
-	}
-	if r.changes[name] != nil {
-		return fmt.Errorf("cache changes already registered for %q", name)
-	}
-	if r.changes == nil {
-		r.changes = make(map[string]func(*http.Request) (cache.ChangeFeed, error))
-	}
-	r.changes[name] = source
-	return nil
-}
-
 func (r *Registry) serveChanges(w http.ResponseWriter, req *http.Request) {
-	r.mu.RLock()
-	source := r.changes[req.PathValue("resource")]
-	r.mu.RUnlock()
-	if source == nil {
+	res := r.get(req.PathValue("resource"))
+	if res == nil || res.changes == nil {
 		http.NotFound(w, req)
 		return
 	}
-	feed, err := source(req)
+	feed, err := res.changes(requestContext(req))
 	if err != nil {
 		writeQueryError(w, err)
 		return
