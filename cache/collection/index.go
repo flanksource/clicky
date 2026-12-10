@@ -111,6 +111,18 @@ func (s indexSet[T]) values(value T) map[string][]string {
 	return out
 }
 
+// check files value as a write would, turning the panic of an index value that
+// cannot be filed into an error so a write fails before it commits to L2.
+func (s indexSet[T]) check(value T) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+		}
+	}()
+	s.values(value)
+	return nil
+}
+
 func (s indexSet[T]) score(value T) float64 {
 	if s.sort == nil {
 		return 0

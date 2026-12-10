@@ -103,6 +103,7 @@ type Collection[T any] struct {
 	mu        sync.Mutex
 	scopes    map[string]*scopeState
 	listeners listeners[T]
+	publish   keyedLocks
 	follower  *follower
 	source    *sourcing[T]
 	writeBack *writeBackStore
@@ -137,7 +138,7 @@ func New[T any](ctx context.Context, opts Options[T]) (_ *Collection[T], err err
 	}
 	c.store = c.opts.Store
 	if c.opts.WriteBack != nil {
-		c.writeBack = newWriteBackStore(c.store, *c.opts.WriteBack, c.opts.OnError)
+		c.writeBack = newWriteBackStore(c.store, *c.opts.WriteBack, c.opts.OnError, c.rebaseBatch)
 		c.store = c.writeBack.store()
 	}
 	c.source = newSourcing(c.opts.Source, c.opts.RefreshAfter)

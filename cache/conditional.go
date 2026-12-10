@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/flanksource/clicky/cache/internal/zset"
 )
 
 // ConditionalStore atomically applies bounded string writes when all guards match.
@@ -38,15 +40,35 @@ func (w Write) expiresAt(now time.Time) time.Time {
 	return now.Add(w.TTL)
 }
 
+// SetOp adds a member to a sorted set, or removes it, inside a batch, so the
+// membership changes only when the guarded writes do. An add also extends the
+// set's expiry to at least TTL from now; it never shortens it.
+type SetOp struct {
+	Key    string
+	Member string
+	Score  float64
+	TTL    time.Duration
+	Remove bool
+}
+
 type ConditionalBatch struct {
 	Guards  []Guard
 	Writes  []Write
+	Sets    []SetOp
 	Changes *ChangeBatch
 }
 
 func (b ConditionalBatch) Validate() error {
-	if len(b.Guards) == 0 || len(b.Writes) == 0 || len(b.Guards)+len(b.Writes) > 256 {
-		return fmt.Errorf("conditional batch requires guards and writes, with at most 256 operations")
+	if len(b.Guards) == 0 || len(b.Writes)+len(b.Sets) == 0 || len(b.Guards)+len(b.Writes)+len(b.Sets) > 256 {
+		return fmt.Errorf("conditional batch requires guards and writes or set operations, with at most 256 operations")
+	}
+	for _, op := range b.Sets {
+		if op.Key == "" || (!op.Remove && op.TTL <= 0) {
+			return fmt.Errorf("conditional set operation requires a key and, for an add, a positive TTL")
+		}
+	}
+	if b.Changes != nil && len(b.Writes) == 0 {
+		return fmt.Errorf("a batch with changes requires writes")
 	}
 	for _, guard := range b.Guards {
 		if guard.Key == "" {
@@ -114,6 +136,22 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 		}
 		m.strings[write.Key] = bytes.Clone(write.Value)
 		m.expiry[write.Key] = write.expiresAt(now)
+	}
+	for _, op := range batch.Sets {
+		m.dropIfExpiredAt(op.Key, now)
+		if op.Remove {
+			m.removeMembers(op.Key, op.Member)
+			continue
+		}
+		delete(m.strings, op.Key)
+		delete(m.changes, op.Key)
+		if m.zsets[op.Key] == nil {
+			m.zsets[op.Key] = make(zset.Members)
+		}
+		m.zsets[op.Key][op.Member] = op.Score
+		if current, ok := m.expiry[op.Key]; !ok || now.Add(op.TTL).After(current) {
+			m.expiry[op.Key] = now.Add(op.TTL)
+		}
 	}
 	return true, nil
 }

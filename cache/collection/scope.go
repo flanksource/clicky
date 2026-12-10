@@ -190,7 +190,13 @@ func (c *Collection[T]) readScope(ctx context.Context, scope string, ids []strin
 		k := Key{Scope: scope, ID: ids[i]}
 		i++
 		if !found.Found {
-			if err := c.store.ZRem(ctx, c.membersKey(scope), k.ID); err != nil {
+			// A Put commits payload and membership together, so a member still
+			// without a payload is an orphan; the guard keeps a Put that lands
+			// meanwhile from losing its membership.
+			if _, err := c.store.Apply(ctx, cache.ConditionalBatch{
+				Guards: []cache.Guard{{Key: c.key("r", k)}},
+				Sets:   []cache.SetOp{{Key: c.membersKey(scope), Member: k.ID, Remove: true}},
+			}); err != nil {
 				return nil, fmt.Errorf("collection %s: prune %s/%s: %w", c.opts.Namespace, scope, k.ID, err)
 			}
 			continue

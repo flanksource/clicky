@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"sync"
 	"time"
 
@@ -61,9 +62,13 @@ type writeBackStore struct {
 	queue   []*pendingOp
 	byKey   map[string]*pendingOp
 
-	flushing sync.Mutex
+	// flushing holds one token while a Flush owns the queue head; acquiring
+	// it honours the caller's context.
+	flushing chan struct{}
 	cancel   context.CancelFunc
 	done     chan struct{}
+	// rebase gives a batch whose record L2 moved past it a revision of its own.
+	rebase func(batch cache.ConditionalBatch, remote []cache.Guard) (cache.ConditionalBatch, error)
 }
 
 type pendingValue struct {
@@ -85,15 +90,15 @@ type pendingOp struct {
 	seq      uint64
 	run      func(context.Context) error
 	values   []string
-	member   *[2]string
+	members  [][2]string
 	// payload is the record batch an "apply" op writes, kept to coalesce events.
 	payload cache.ConditionalBatch
 }
 
-func newWriteBackStore(remote cache.ChangeStore, opts WriteBack, onError func(error)) *writeBackStore {
+func newWriteBackStore(remote cache.ChangeStore, opts WriteBack, onError func(error), rebase func(cache.ConditionalBatch, []cache.Guard) (cache.ConditionalBatch, error)) *writeBackStore {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &writeBackStore{
-		remote: remote, opts: opts.withDefaults(), onError: onError,
+		remote: remote, opts: opts.withDefaults(), onError: onError, rebase: rebase, flushing: make(chan struct{}, 1),
 		values: map[string]pendingValue{}, members: map[string]map[string]pendingMember{},
 		byKey: map[string]*pendingOp{}, cancel: cancel, done: make(chan struct{}),
 	}
@@ -134,7 +139,11 @@ func (s *writeBackStore) run(ctx context.Context) {
 // close stops the background flusher and drains what is pending.
 func (s *writeBackStore) close(ctx context.Context) error {
 	s.cancel()
-	<-s.done
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	return s.Flush(ctx)
 }
 
@@ -148,8 +157,12 @@ func (s *writeBackStore) Pending() int {
 // Flush writes every pending operation to L2 in order. A failed operation
 // stays at the head of the queue for the next flush.
 func (s *writeBackStore) Flush(ctx context.Context) error {
-	s.flushing.Lock()
-	defer s.flushing.Unlock()
+	select {
+	case s.flushing <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.flushing }()
 	for {
 		s.mu.Lock()
 		if len(s.queue) == 0 {
@@ -180,12 +193,12 @@ func (s *writeBackStore) clearLocked(op *pendingOp) {
 			delete(s.values, key)
 		}
 	}
-	if op.member != nil {
-		set := s.members[op.member[0]]
-		if p, ok := set[op.member[1]]; ok && p.seq == op.seq {
-			delete(set, op.member[1])
+	for _, m := range op.members {
+		set := s.members[m[0]]
+		if p, ok := set[m[1]]; ok && p.seq == op.seq {
+			delete(set, m[1])
 			if len(set) == 0 {
-				delete(s.members, op.member[0])
+				delete(s.members, m[0])
 			}
 		}
 	}
@@ -195,7 +208,7 @@ func (s *writeBackStore) clearLocked(op *pendingOp) {
 // coalescing key in place. It reports whether the queue is full.
 func (s *writeBackStore) enqueueLocked(op *pendingOp) bool {
 	if queued, ok := s.byKey[op.coalesce]; ok {
-		queued.seq, queued.run, queued.values, queued.member, queued.payload = op.seq, op.run, op.values, op.member, op.payload
+		queued.seq, queued.run, queued.values, queued.members, queued.payload = op.seq, op.run, op.values, op.members, op.payload
 	} else {
 		s.queue = append(s.queue, op)
 		s.byKey[op.coalesce] = op
@@ -265,6 +278,13 @@ func (s *writeBackStore) Apply(ctx context.Context, batch cache.ConditionalBatch
 		s.values[w.Key] = pendingValue{value: w.Value, deleted: w.Delete, seq: seq}
 		op.values = append(op.values, w.Key)
 	}
+	for _, set := range batch.Sets {
+		if s.members[set.Key] == nil {
+			s.members[set.Key] = map[string]pendingMember{}
+		}
+		s.members[set.Key][set.Member] = pendingMember{score: set.Score, removed: set.Remove, seq: seq}
+		op.members = append(op.members, [2]string{set.Key, set.Member})
+	}
 	if queued, ok := s.byKey[op.coalesce]; ok {
 		batch = coalesceChanges(queued.payload, batch)
 	}
@@ -292,7 +312,11 @@ func (s *writeBackStore) applyRemote(batch cache.ConditionalBatch) func(context.
 					guards[i].Value = current
 				}
 			}
-			ok, err := s.remote.Apply(ctx, cache.ConditionalBatch{Guards: guards, Writes: batch.Writes, Changes: batch.Changes})
+			rebased, err := s.rebase(batch, guards)
+			if err != nil {
+				return err
+			}
+			ok, err := s.remote.Apply(ctx, cache.ConditionalBatch{Guards: guards, Writes: rebased.Writes, Sets: rebased.Sets, Changes: rebased.Changes})
 			if err != nil || ok {
 				return err
 			}
@@ -393,7 +417,7 @@ func (s *writeBackStore) queueMember(ctx context.Context, key, member string, pe
 		s.members[key] = map[string]pendingMember{}
 	}
 	s.members[key][member] = pending
-	full := s.enqueueLocked(&pendingOp{coalesce: "z:" + key + "\x00" + member, seq: pending.seq, run: run, member: &[2]string{key, member}})
+	full := s.enqueueLocked(&pendingOp{coalesce: "z:" + key + "\x00" + member, seq: pending.seq, run: run, members: [][2]string{{key, member}}})
 	s.mu.Unlock()
 	s.backpressure(ctx, full)
 }
@@ -409,7 +433,7 @@ func (s *writeBackStore) Expire(ctx context.Context, key string, ttl time.Durati
 }
 
 // ZRevRange merges pending members into a full-range read; any other range
-// flushes first so ranks and scores come from L2.
+// flushes first so ranks come from L2.
 func (s *writeBackStore) ZRevRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
 	if start != 0 || stop != -1 {
 		if err := s.Flush(ctx); err != nil {
@@ -417,42 +441,59 @@ func (s *writeBackStore) ZRevRange(ctx context.Context, key string, start, stop 
 		}
 		return s.remote.ZRevRange(ctx, key, start, stop)
 	}
+	before := s.pendingMembers(key)
 	members, err := s.remote.ZRevRange(ctx, key, start, stop)
-	return s.mergeMembers(key, members), err
+	return s.mergeMembers(key, before, members, cache.NegInf, cache.PosInf), err
 }
 
+// ZRangeByScore reads L2 and applies the pending members to it, so a failing
+// queued write never hides a record from a query.
 func (s *writeBackStore) ZRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) ([]string, error) {
-	if lower.Inf != -1 || upper.Inf != 1 {
-		if err := s.Flush(ctx); err != nil {
-			return nil, err
-		}
-		return s.remote.ZRangeByScore(ctx, key, lower, upper)
-	}
+	before := s.pendingMembers(key)
 	members, err := s.remote.ZRangeByScore(ctx, key, lower, upper)
-	return s.mergeMembers(key, members), err
+	return s.mergeMembers(key, before, members, lower, upper), err
 }
 
-func (s *writeBackStore) mergeMembers(key string, members []string) []string {
+func (s *writeBackStore) pendingMembers(key string) map[string]pendingMember {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pending := s.members[key]
+	return maps.Clone(s.members[key])
+}
+
+// mergeMembers applies pending members to what L2 returned for the bounds.
+// before is the pending set captured before L2 was read: a write flushed in
+// between is in neither the read nor the current overlay, but is in before. A
+// current pending entry is newer than before's, and a pending score decides
+// membership of the bounds over the score L2 still holds.
+func (s *writeBackStore) mergeMembers(key string, before map[string]pendingMember, members []string, lower, upper cache.Bound) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending := maps.Clone(before)
+	if pending == nil {
+		pending = map[string]pendingMember{}
+	}
+	maps.Copy(pending, s.members[key])
 	if len(pending) == 0 {
 		return members
 	}
 	out := make([]string, 0, len(members)+len(pending))
-	seen := make(map[string]struct{}, len(members))
 	for _, m := range members {
-		seen[m] = struct{}{}
-		if p, ok := pending[m]; !ok || !p.removed {
+		if _, ok := pending[m]; !ok {
 			out = append(out, m)
 		}
 	}
 	for m, p := range pending {
-		if _, ok := seen[m]; !ok && !p.removed {
+		if !p.removed && within(p.score, lower, upper) {
 			out = append(out, m)
 		}
 	}
 	return out
+}
+
+func within(score float64, lower, upper cache.Bound) bool {
+	above := lower.Inf < 0 || score > lower.Score || (lower.Inclusive && score == lower.Score)
+	below := upper.Inf > 0 || score < upper.Score || (upper.Inclusive && score == upper.Score)
+	return above && below
 }
 
 // The remaining commands are not on the collection's write path: they flush
@@ -472,11 +513,20 @@ func (s *writeBackStore) Del(ctx context.Context, key string) error {
 	return s.remote.Del(ctx, key)
 }
 
+// ZRemRangeByScore prunes L2 now and turns the pending additions in the range
+// into removals, so pruning does not wait on queued writes that may fail.
 func (s *writeBackStore) ZRemRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) error {
-	if err := s.Flush(ctx); err != nil {
+	if err := s.remote.ZRemRangeByScore(ctx, key, lower, upper); err != nil {
 		return err
 	}
-	return s.remote.ZRemRangeByScore(ctx, key, lower, upper)
+	for member, p := range s.pendingMembers(key) {
+		if !p.removed && within(p.score, lower, upper) {
+			if err := s.ZRem(ctx, key, member); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *writeBackStore) ZRemRangeByRank(ctx context.Context, key string, start, stop int64) error {

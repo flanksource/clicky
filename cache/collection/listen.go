@@ -44,30 +44,34 @@ func (c *Collection[T]) Listen(fn func(Change[T])) (cancel func()) {
 	}
 }
 
-// notify queues change behind the ones already waiting. The goroutine that
-// finds no delivery running delivers the queue, so listeners hear changes one
-// at a time in order, while a slow listener never blocks the writers behind it.
-func (l *listeners[T]) notify(change Change[T]) {
+// enqueue fixes change's place in the delivery order without delivering, so a
+// caller holding a lock can order its changes and deliver after releasing it.
+func (l *listeners[T]) enqueue(change Change[T]) {
 	l.mu.Lock()
 	l.queue = append(l.queue, change)
+	l.mu.Unlock()
+}
+
+// drain delivers the queue unless another goroutine already is, so listeners
+// hear changes one at a time in order, while a slow listener never blocks the
+// writers behind it.
+func (l *listeners[T]) drain() {
+	l.mu.Lock()
 	if l.draining {
 		l.mu.Unlock()
 		return
 	}
 	l.draining = true
 	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		l.draining = false
-		l.mu.Unlock()
-	}()
 	for {
 		l.mu.Lock()
 		if len(l.queue) == 0 {
+			l.draining = false
 			l.mu.Unlock()
 			return
 		}
 		next := l.queue[0]
+		l.queue[0] = Change[T]{}
 		l.queue = l.queue[1:]
 		fns := make([]func(Change[T]), 0, len(l.byID))
 		for _, fn := range l.byID {

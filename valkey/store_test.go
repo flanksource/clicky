@@ -69,6 +69,43 @@ var _ = Describe("Conditional publication", func() {
 	})
 })
 
+var _ = DescribeTable("A conditional batch's set operations",
+	func(ctx SpecContext, newStore func() (cache.ConditionalStore, func())) {
+		store, cleanup := newStore()
+		DeferCleanup(cleanup)
+		payload, members := "{set-ops}:payload", "{set-ops}:members"
+		held := cache.Guard{Key: payload}
+		add := cache.ConditionalBatch{
+			Guards: []cache.Guard{held},
+			Writes: []cache.Write{{Key: payload, Value: []byte("v1"), TTL: time.Minute}},
+			Sets: []cache.SetOp{{Key: members, Member: "a", Score: 2, TTL: time.Minute},
+				{Key: members, Member: "b", Score: 1, TTL: time.Minute}},
+		}
+
+		Expect(store.Apply(ctx, add)).To(BeTrue())
+		Expect(store.ZRevRange(ctx, members, 0, -1)).To(Equal([]string{"a", "b"}))
+
+		stale := add
+		stale.Sets = []cache.SetOp{{Key: members, Member: "c", Score: 3, TTL: time.Minute}}
+		Expect(store.Apply(ctx, stale)).To(BeFalse())
+		Expect(store.ZRevRange(ctx, members, 0, -1)).To(Equal([]string{"a", "b"}))
+
+		remove := cache.ConditionalBatch{
+			Guards: []cache.Guard{{Key: payload, Value: []byte("v1")}},
+			Sets:   []cache.SetOp{{Key: members, Member: "a", Remove: true}},
+		}
+		Expect(store.Apply(ctx, remove)).To(BeTrue())
+		Expect(store.ZRevRange(ctx, members, 0, -1)).To(Equal([]string{"b"}))
+	},
+	Entry("on the in-memory store", func() (cache.ConditionalStore, func()) {
+		return cache.NewMemory().(cache.ConditionalStore), func() {}
+	}),
+	Entry("on the valkey store", func() (cache.ConditionalStore, func()) {
+		client, server := newClient()
+		return valkey.NewStore(client).(cache.ConditionalStore), func() { client.Close(); server.Close() }
+	}),
+)
+
 // The prompt and metrics stores are written once over cache.Store. These specs
 // run the same behaviour against both backends — the dependency-free in-memory
 // one and the valkey adapter over miniredis — so the two can never silently

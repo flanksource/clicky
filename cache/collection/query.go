@@ -82,33 +82,33 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 	return Page[T]{Items: items, Total: len(matched), HasMore: q.Offset+len(items) < len(matched)}, nil
 }
 
-// pageOf reads the page of sorted candidates. A candidate L2 no longer holds
-// is pruned and the page is read again, so a pruned record neither shortens
-// the page nor counts towards Total and HasMore.
+// pageOf reads the page of sorted candidates, scanning forward from the offset
+// in batches of what the page still lacks. A candidate L2 no longer holds is
+// pruned and read past, so a pruned record neither shortens the page nor counts
+// towards Total and HasMore.
 func (c *Collection[T]) pageOf(ctx context.Context, candidates []candidate[T], q Query[T]) (Page[T], error) {
-	for {
-		page := window(candidates, q.Offset, q.Limit)
-		slots, err := c.readSlots(ctx, page)
+	items := []T{}
+	gone := 0
+	for pos := min(q.Offset, len(candidates)); pos < len(candidates) && (q.Limit <= 0 || len(items) < q.Limit); {
+		end := len(candidates)
+		if q.Limit > 0 {
+			end = min(pos+q.Limit-len(items), end)
+		}
+		slots, err := c.readSlots(ctx, candidates[pos:end])
 		if err != nil {
 			return Page[T]{}, err
 		}
-		items := make([]T, 0, len(page))
-		gone := map[Key]struct{}{}
-		for i, v := range slots {
+		for _, v := range slots {
 			if v == nil {
-				gone[page[i].key] = struct{}{}
+				gone++
 			} else {
 				items = append(items, *v)
 			}
 		}
-		if len(gone) == 0 {
-			return Page[T]{Items: items, Total: len(candidates), HasMore: q.Offset+len(items) < len(candidates)}, nil
-		}
-		candidates = slices.DeleteFunc(candidates, func(cand candidate[T]) bool {
-			_, ok := gone[cand.key]
-			return ok
-		})
+		pos = end
 	}
+	total := len(candidates) - gone
+	return Page[T]{Items: items, Total: total, HasMore: q.Offset+len(items) < total}, nil
 }
 
 // Counts is the facet of index under q: how many records each of its values

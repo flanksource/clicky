@@ -14,8 +14,9 @@ import (
 var applyConditional = valkey.NewLuaScriptNoSha(`
 local guards = tonumber(ARGV[1])
 local writes = tonumber(ARGV[2])
+local sets = tonumber(ARGV[4])
 for i = 1, guards do
-    local at = 4 + (i - 1) * 2
+    local at = 5 + (i - 1) * 2
     local actual = redis.call('GET', KEYS[i])
     if ARGV[at] == 'missing' then
         if actual then return 0 end
@@ -23,13 +24,14 @@ for i = 1, guards do
         return 0
     end
 end
-if #KEYS > guards + writes then
-    for at = 4 + (guards + writes) * 2, #ARGV do
+local setBase = 5 + (guards + writes) * 2
+if #KEYS > guards + writes + sets then
+    for at = setBase + sets * 4, #ARGV do
         redis.call('XADD', KEYS[#KEYS], 'MAXLEN', '=', ARGV[3], '*', 'change', ARGV[at])
     end
 end
 for i = guards + 1, guards + writes do
-    local at = 4 + (i - 1) * 2
+    local at = 5 + (i - 1) * 2
     local expiry = ARGV[at]
     if expiry == 'del' then
         redis.call('DEL', KEYS[i])
@@ -37,6 +39,19 @@ for i = guards + 1, guards + writes do
         redis.call('SET', KEYS[i], ARGV[at + 1], 'PXAT', string.sub(expiry, 2))
     else
         redis.call('SET', KEYS[i], ARGV[at + 1], 'PX', expiry)
+    end
+end
+for j = 1, sets do
+    local at = setBase + (j - 1) * 4
+    local key = KEYS[guards + writes + j]
+    if ARGV[at] == 'rem' then
+        redis.call('ZREM', key, ARGV[at + 2])
+    else
+        redis.call('ZADD', key, ARGV[at + 1], ARGV[at + 2])
+        local ttl = tonumber(ARGV[at + 3])
+        if redis.call('PTTL', key) < ttl then
+            redis.call('PEXPIRE', key, ttl)
+        end
     end
 end
 return 1
@@ -52,9 +67,9 @@ func (s *kvStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (_ bo
 
 func (s *kvStore) apply(ctx context.Context, batch cache.ConditionalBatch) (bool, error) {
 	count := len(batch.Guards) + len(batch.Writes)
-	keys := make([]string, 0, count+1)
-	args := make([]string, 3, 3+2*count)
-	args[0], args[1] = strconv.Itoa(len(batch.Guards)), strconv.Itoa(len(batch.Writes))
+	keys := make([]string, 0, count+len(batch.Sets)+1)
+	args := make([]string, 4, 4+2*count+4*len(batch.Sets))
+	args[0], args[1], args[3] = strconv.Itoa(len(batch.Guards)), strconv.Itoa(len(batch.Writes)), strconv.Itoa(len(batch.Sets))
 	for _, guard := range batch.Guards {
 		keys = append(keys, guard.Key)
 		match := "value"
@@ -66,6 +81,14 @@ func (s *kvStore) apply(ctx context.Context, batch cache.ConditionalBatch) (bool
 	for _, write := range batch.Writes {
 		keys = append(keys, write.Key)
 		args = append(args, writeExpiry(write), string(write.Value))
+	}
+	for _, op := range batch.Sets {
+		keys = append(keys, op.Key)
+		verb := "add"
+		if op.Remove {
+			verb = "rem"
+		}
+		args = append(args, verb, strconv.FormatFloat(op.Score, 'g', -1, 64), op.Member, strconv.FormatInt(atLeastOneMilli(op.TTL), 10))
 	}
 	if b := batch.Changes; b != nil {
 		keys = append(keys, b.Key)

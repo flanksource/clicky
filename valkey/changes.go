@@ -57,6 +57,7 @@ func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block 
 	if err != nil || len(entries) != 0 || block <= 0 {
 		return entries, err
 	}
+	block = max(block, time.Millisecond) // BLOCK 0 would wait without a server timeout
 	after := req.After
 	if after == "" {
 		after = "0-0"

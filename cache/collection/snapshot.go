@@ -103,6 +103,12 @@ func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error
 	}
 	persisted := st.changed
 	st.mu.RUnlock()
+	// A write indexed before this copy was queued before it, so an empty queue
+	// now means the copy holds nothing L2 has not accepted. Otherwise a failed
+	// flush could leave a snapshot that omits what L2 still holds.
+	if c.writeBack != nil && c.writeBack.Pending() > 0 {
+		return nil
+	}
 	release, held, err := c.takeLease(ctx, c.snapshotKey(scope, ":writer"))
 	if err != nil || !held {
 		return err
