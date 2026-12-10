@@ -13,16 +13,18 @@ import (
 
 var _ cache.ChangeStore = (*kvStore)(nil)
 
-func (s *kvStore) AppendChanges(ctx context.Context, batch cache.ChangeBatch) error {
-	if err := batch.Validate(); err != nil {
+func (s *kvStore) AppendChanges(ctx context.Context, batch cache.ChangeBatch) (err error) {
+	defer s.track(ctx).done(&err)
+	if err = batch.Validate(); err != nil {
 		return err
 	}
-	_, err := s.apply(ctx, cache.ConditionalBatch{Changes: &batch})
+	_, err = s.apply(ctx, cache.ConditionalBatch{Changes: &batch})
 	return err
 }
 
-func (s *kvStore) ReadChanges(ctx context.Context, req cache.ChangeRead) ([]cache.ChangeEntry, error) {
-	if err := req.Validate(); err != nil {
+func (s *kvStore) ReadChanges(ctx context.Context, req cache.ChangeRead) (_ []cache.ChangeEntry, err error) {
+	defer s.track(ctx).done(&err)
+	if err = req.Validate(); err != nil {
 		return nil, err
 	}
 	start, count := "-", req.Limit

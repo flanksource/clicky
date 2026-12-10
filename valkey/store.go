@@ -49,6 +49,8 @@ type kvStore struct {
 	client         valkey.Client
 	opTimeout      time.Duration
 	payloadTimeout time.Duration
+	// timing names the Server-Timing metric WithServerTiming records.
+	timing string
 }
 
 // NewStore returns a cache.Store backed by client. The client is owned by the
@@ -94,7 +96,8 @@ type pipelineContext struct{ context.Context }
 
 func (pipelineContext) Deadline() (time.Time, bool) { return time.Time{}, false }
 
-func (s *kvStore) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+func (s *kvStore) Set(ctx context.Context, key string, value []byte, ttl time.Duration) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := context.WithTimeout(ctx, s.setTimeout(len(value)))
 	defer cancel()
 	set := s.client.B().Set().Key(key).Value(string(value))
@@ -114,16 +117,19 @@ func (s *kvStore) setTimeout(size int) time.Duration {
 
 // Get reads one small value inside the op timeout. Read a value of megabytes with
 // MGet, whose budget grows.
-func (s *kvStore) Get(ctx context.Context, key string) ([]byte, error) {
+func (s *kvStore) Get(ctx context.Context, key string) (data []byte, err error) {
+	timer := s.track(ctx)
+	defer timer.done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
-	data, err := s.client.Do(ctx, s.client.B().Get().Key(key).Build()).AsBytes()
+	data, err = s.client.Do(ctx, s.client.B().Get().Key(key).Build()).AsBytes()
 	if valkey.IsValkeyNil(err) {
 		return nil, cache.ErrKeyNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	timer.found(true)
 	return data, nil
 }
 
@@ -142,16 +148,21 @@ func (s *kvStore) MGetMetadata(ctx context.Context, keys iter.Seq[string]) iter.
 
 func (s *kvStore) mgetEntries(ctx context.Context, keys iter.Seq[string], batchSize int) iter.Seq2[cache.Entry, error] {
 	return func(yield func(cache.Entry, error) bool) {
+		timer := s.track(ctx)
+		var failed error
+		defer func() { timer.done(&failed) }()
 		batch := make([]string, 0, batchSize)
 		var budget time.Duration
 		flush := func() bool {
 			entries, err := s.mgetAdaptive(ctx, batch, &budget)
 			batch = batch[:0]
 			if err != nil {
+				failed = err
 				yield(cache.Entry{}, err)
 				return false
 			}
 			for _, entry := range entries {
+				timer.found(entry.Found)
 				if !yield(entry, nil) {
 					return false
 				}
@@ -217,13 +228,15 @@ func (s *kvStore) mget(ctx context.Context, keys []string) ([]cache.Entry, error
 	return entries, nil
 }
 
-func (s *kvStore) Del(ctx context.Context, key string) error {
+func (s *kvStore) Del(ctx context.Context, key string) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Del().Key(key).Build()).Error()
 }
 
-func (s *kvStore) Expire(ctx context.Context, key string, ttl time.Duration) error {
+func (s *kvStore) Expire(ctx context.Context, key string, ttl time.Duration) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	// ttl <= 0 removes the expiry (PERSIST), matching the in-memory store; a 1ms
@@ -234,39 +247,45 @@ func (s *kvStore) Expire(ctx context.Context, key string, ttl time.Duration) err
 	return s.client.Do(ctx, s.client.B().Pexpire().Key(key).Milliseconds(atLeastOneMilli(ttl)).Build()).Error()
 }
 
-func (s *kvStore) ZAdd(ctx context.Context, key string, score float64, member string) error {
+func (s *kvStore) ZAdd(ctx context.Context, key string, score float64, member string) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zadd().Key(key).ScoreMember().ScoreMember(score, member).Build()).Error()
 }
 
-func (s *kvStore) ZRem(ctx context.Context, key, member string) error {
+func (s *kvStore) ZRem(ctx context.Context, key, member string) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zrem().Key(key).Member(member).Build()).Error()
 }
 
-func (s *kvStore) ZRevRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
+func (s *kvStore) ZRevRange(ctx context.Context, key string, start, stop int64) (members []string, err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zrevrange().Key(key).Start(start).Stop(stop).Build()).AsStrSlice()
 }
 
-func (s *kvStore) ZRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) ([]string, error) {
+func (s *kvStore) ZRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) (members []string, err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zrangebyscore().Key(key).
 		Min(lower.Redis()).Max(upper.Redis()).Build()).AsStrSlice()
 }
 
-func (s *kvStore) ZRemRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) error {
+func (s *kvStore) ZRemRangeByScore(ctx context.Context, key string, lower, upper cache.Bound) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zremrangebyscore().Key(key).
 		Min(lower.Redis()).Max(upper.Redis()).Build()).Error()
 }
 
-func (s *kvStore) ZRemRangeByRank(ctx context.Context, key string, start, stop int64) error {
+func (s *kvStore) ZRemRangeByRank(ctx context.Context, key string, start, stop int64) (err error) {
+	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zremrangebyrank().Key(key).Start(start).Stop(stop).Build()).Error()
