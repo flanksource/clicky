@@ -130,10 +130,7 @@ func (b *ResourceBuilder[T]) RegisterIn(r *Registry) error {
 	return r.Add(res)
 }
 
-// Register adds the resource to Default. An invalid or duplicate resource is
-// a programming error, so it panics, as entity registration does at init.
-func (b *ResourceBuilder[T]) Register() {
-	if err := b.RegisterIn(Default); err != nil {
-		panic(err)
-	}
+// Register builds the resource and adds it to Default.
+func (b *ResourceBuilder[T]) Register() error {
+	return b.RegisterIn(Default)
 }

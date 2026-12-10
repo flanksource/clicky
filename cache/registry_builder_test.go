@@ -55,14 +55,14 @@ var _ = Describe("Cache resource builder", func() {
 		Entry("no rows", registry.NewResource[service]("services").Lookup(lookup), "has no rows"),
 	)
 
-	It("registers into Default, describes the resource, and panics on a duplicate", func() {
+	It("registers into Default, describes the resource, and refuses a duplicate", func() {
 		name := "builder-default-services"
-		registry.NewResource[service](name).Rows(rows).Lookup(lookup).Register()
+		Expect(registry.NewResource[service](name).Rows(rows).Lookup(lookup).Register()).To(Succeed())
 		info, ok := registry.GetResource(name)
 		Expect(ok).To(BeTrue())
 		Expect(info).To(Equal(registry.ResourceInfo{Name: name, Type: reflect.TypeFor[service](), Lookup: true}))
 		Expect(registry.GetResources()).To(ContainElement(info))
-		Expect(func() { registry.NewResource[service](name).Rows(rows).Register() }).To(PanicWith(MatchError(ContainSubstring("already registered"))))
+		Expect(registry.NewResource[service](name).Rows(rows).Register()).To(MatchError(ContainSubstring("already registered")))
 	})
 
 	It("serves rows, a looked-up row, and 404 for a missing row or an unserved operation", func() {
