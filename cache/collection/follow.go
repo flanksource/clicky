@@ -69,7 +69,7 @@ func (c *Collection[T]) tail(ctx context.Context) (string, error) {
 }
 
 func (c *Collection[T]) follow(ctx context.Context, f *follower) {
-	lastSnapshot := time.Now()
+	lastSnapshot, lastAged := time.Now(), time.Now()
 	for ctx.Err() == nil {
 		entries, err := c.nextChanges(ctx, f.position())
 		if errors.Is(err, cache.ErrChangeCursorExpired) {
@@ -77,6 +77,9 @@ func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 		}
 		if err == nil {
 			err = c.applyChanges(ctx, f, entries)
+		}
+		if err == nil && time.Since(lastAged) >= ageInterval {
+			err, lastAged = c.ageOut(ctx), time.Now()
 		}
 		if err == nil {
 			err = c.persistDue(ctx, time.Since(lastSnapshot))

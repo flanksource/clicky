@@ -40,15 +40,28 @@ var (
 type indexSet[T any] struct {
 	equality []Index[T]
 	sort     *Index[T]
+	anchor   *Anchor[T]
 	hash     string
 }
 
-func buildIndexes[T any](explicit []Index[T]) (indexSet[T], error) {
-	tagged, err := taggedIndexes[T]()
+func buildIndexes[T any](explicit []Index[T], expiry *Anchor[T]) (indexSet[T], error) {
+	tagged, anchors, err := taggedFields[T]()
 	if err != nil {
 		return indexSet[T]{}, err
 	}
-	var set indexSet[T]
+	if expiry != nil {
+		anchors = append(anchors, expiry)
+	}
+	if len(anchors) > 1 {
+		return indexSet[T]{}, fmt.Errorf("collection: %d expiry anchors are declared (cache tags and Options.Expiry); a collection has one", len(anchors))
+	}
+	set := indexSet[T]{}
+	if len(anchors) == 1 {
+		if err := anchors[0].validate(); err != nil {
+			return indexSet[T]{}, err
+		}
+		set.anchor = anchors[0]
+	}
 	seen := map[string]bool{}
 	for _, index := range append(tagged, explicit...) {
 		if index.Name == "" || seen[index.Name] {
@@ -78,6 +91,9 @@ func (s indexSet[T]) schemaHash() string {
 	if s.sort != nil {
 		parts = append(parts, "sort:"+s.sort.Name+"@"+s.sort.Version)
 	}
+	if a := s.anchor; a != nil {
+		parts = append(parts, "expiry:"+a.name+"@"+a.ttl.L1.String()+","+a.ttl.L2.String())
+	}
 	slices.Sort(parts)
 	parts = append(parts, reflect.TypeFor[T]().String())
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
@@ -102,32 +118,56 @@ func (s indexSet[T]) score(value T) float64 {
 	return s.sort.Sort(value)
 }
 
+// memberScore is a record's score in its scope's L2 membership set: its
+// expiry anchor in unix milliseconds when the collection has one, so a time
+// range reads the set by score, else its sort score.
+func (s indexSet[T]) memberScore(value T) float64 {
+	if s.anchor != nil {
+		return float64(s.anchor.at(value).UnixMilli())
+	}
+	return s.score(value)
+}
+
 // has reports whether name is an equality index.
 func (s indexSet[T]) has(name string) bool {
 	return slices.ContainsFunc(s.equality, func(index Index[T]) bool { return index.Name == name })
 }
 
-func taggedIndexes[T any]() ([]Index[T], error) {
+// taggedFields reads the indexes `index:` tags declare and the expiry anchors
+// `cache:` tags declare.
+func taggedFields[T any]() ([]Index[T], []*Anchor[T], error) {
 	root := reflect.TypeFor[T]()
 	for root.Kind() == reflect.Pointer {
 		root = root.Elem()
 	}
 	if root.Kind() != reflect.Struct {
-		return nil, nil
+		return nil, nil, nil
 	}
-	var out []Index[T]
+	var indexes []Index[T]
+	var anchors []*Anchor[T]
 	err := walkFields(root, nil, func(field reflect.StructField, path []int) (bool, error) {
-		tag, ok := field.Tag.Lookup(indexTag)
-		if !ok || !field.IsExported() {
+		if !field.IsExported() {
 			return false, nil
 		}
-		index, err := tagIndex[T](field, path, tag)
-		if err == nil {
-			out = append(out, index)
+		indexSpec, indexed := field.Tag.Lookup(indexTag)
+		cacheSpec, anchored := field.Tag.Lookup(cacheTag)
+		if indexed {
+			index, err := tagIndex[T](field, path, indexSpec)
+			if err != nil {
+				return true, err
+			}
+			indexes = append(indexes, index)
 		}
-		return true, err
+		if anchored {
+			anchor, err := tagAnchor[T](field, path, cacheSpec)
+			if err != nil {
+				return true, err
+			}
+			anchors = append(anchors, anchor)
+		}
+		return indexed || anchored, nil
 	})
-	return out, err
+	return indexes, anchors, err
 }
 
 // walkFields visits every exported field. An embedded struct is offered to
