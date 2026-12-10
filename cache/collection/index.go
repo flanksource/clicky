@@ -1,0 +1,292 @@
+package collection
+
+import (
+	"crypto/sha256"
+	"encoding"
+	"encoding/hex"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Index is a derived index: Values are the strings a record is filed under,
+// and a non-nil Sort makes it the collection's order (and its L2 membership
+// score). Version names the extractor's logic: change it whenever Values or
+// Sort would file existing records differently, which discards persisted
+// snapshots.
+type Index[T any] struct {
+	Name    string
+	Version string
+	Values  func(T) []string
+	Sort    func(T) float64
+}
+
+// A struct field declares an index with `index:"name[,multi][,sort]"`.
+// name "-" or empty takes the field's json name. multi files a slice's
+// elements one by one; sort orders records by the field, which must be a
+// time.Time or a number. Every other field kind is filed under its string
+// form: a string, a number, a bool, or a fmt.Stringer/TextMarshaler.
+const indexTag = "index"
+
+var (
+	timeType      = reflect.TypeFor[time.Time]()
+	stringerType  = reflect.TypeFor[fmt.Stringer]()
+	marshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+type indexSet[T any] struct {
+	equality []Index[T]
+	sort     *Index[T]
+	hash     string
+}
+
+func buildIndexes[T any](explicit []Index[T]) (indexSet[T], error) {
+	tagged, err := taggedIndexes[T]()
+	if err != nil {
+		return indexSet[T]{}, err
+	}
+	var set indexSet[T]
+	seen := map[string]bool{}
+	for _, index := range append(tagged, explicit...) {
+		if index.Name == "" || seen[index.Name] {
+			return indexSet[T]{}, fmt.Errorf("collection: index %q is unnamed or declared twice", index.Name)
+		}
+		seen[index.Name] = true
+		switch {
+		case index.Sort != nil && set.sort != nil:
+			return indexSet[T]{}, fmt.Errorf("collection: indexes %q and %q both declare the sort order", set.sort.Name, index.Name)
+		case index.Sort != nil:
+			set.sort = &index
+		case index.Values == nil:
+			return indexSet[T]{}, fmt.Errorf("collection: index %q has neither values nor a sort", index.Name)
+		default:
+			set.equality = append(set.equality, index)
+		}
+	}
+	set.hash = set.schemaHash()
+	return set, nil
+}
+
+func (s indexSet[T]) schemaHash() string {
+	var parts []string
+	for _, index := range s.equality {
+		parts = append(parts, "eq:"+index.Name+"@"+index.Version)
+	}
+	if s.sort != nil {
+		parts = append(parts, "sort:"+s.sort.Name+"@"+s.sort.Version)
+	}
+	slices.Sort(parts)
+	parts = append(parts, reflect.TypeFor[T]().String())
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+// values files a record under each equality index.
+func (s indexSet[T]) values(value T) map[string][]string {
+	out := make(map[string][]string, len(s.equality))
+	for _, index := range s.equality {
+		if filed := index.Values(value); len(filed) != 0 {
+			out[index.Name] = filed
+		}
+	}
+	return out
+}
+
+func (s indexSet[T]) score(value T) float64 {
+	if s.sort == nil {
+		return 0
+	}
+	return s.sort.Sort(value)
+}
+
+// has reports whether name is an equality index.
+func (s indexSet[T]) has(name string) bool {
+	return slices.ContainsFunc(s.equality, func(index Index[T]) bool { return index.Name == name })
+}
+
+func taggedIndexes[T any]() ([]Index[T], error) {
+	root := reflect.TypeFor[T]()
+	for root.Kind() == reflect.Pointer {
+		root = root.Elem()
+	}
+	if root.Kind() != reflect.Struct {
+		return nil, nil
+	}
+	var out []Index[T]
+	err := walkFields(root, nil, func(field reflect.StructField, path []int) (bool, error) {
+		tag, ok := field.Tag.Lookup(indexTag)
+		if !ok || !field.IsExported() {
+			return false, nil
+		}
+		index, err := tagIndex[T](field, path, tag)
+		if err == nil {
+			out = append(out, index)
+		}
+		return true, err
+	})
+	return out, err
+}
+
+// walkFields visits every exported field. An embedded struct is offered to
+// visit first and descended into only when visit does not claim it.
+func walkFields(t reflect.Type, prefix []int, visit func(reflect.StructField, []int) (bool, error)) error {
+	for i := range t.NumField() {
+		field := t.Field(i)
+		path := append(slices.Clone(prefix), i)
+		if !field.IsExported() && !field.Anonymous {
+			continue
+		}
+		claimed, err := visit(field, path)
+		if err != nil {
+			return err
+		}
+		if !claimed && field.Anonymous && field.Type.Kind() == reflect.Struct {
+			if err := walkFields(field.Type, path, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func tagIndex[T any](field reflect.StructField, path []int, tag string) (Index[T], error) {
+	name, options, _ := strings.Cut(tag, ",")
+	if name == "" || name == "-" {
+		name = jsonName(field)
+	}
+	multi, sort := false, false
+	for option := range strings.SplitSeq(options, ",") {
+		switch option {
+		case "":
+		case "multi":
+			multi = true
+		case "sort":
+			sort = true
+		default:
+			return Index[T]{}, fmt.Errorf("collection: field %s has unknown index option %q", field.Name, option)
+		}
+	}
+	read := func(value T) reflect.Value { return fieldAt(reflect.ValueOf(value), path) }
+	if sort {
+		if multi || !sortable(field.Type) {
+			return Index[T]{}, fmt.Errorf("collection: sort index %q on field %s must be one time.Time or number", name, field.Name)
+		}
+		return Index[T]{Name: name, Sort: func(value T) float64 { return sortScore(read(value)) }}, nil
+	}
+	if multi && field.Type.Kind() != reflect.Slice {
+		return Index[T]{}, fmt.Errorf("collection: multi index %q on field %s needs a slice", name, field.Name)
+	}
+	return Index[T]{Name: name, Values: func(value T) []string { return filedValues(read(value), multi) }}, nil
+}
+
+func jsonName(field reflect.StructField) string {
+	if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" && name != "-" {
+		return name
+	}
+	return field.Name
+}
+
+// fieldAt follows path through v; a nil pointer on the way is the zero Value.
+func fieldAt(v reflect.Value, path []int) reflect.Value {
+	for _, i := range path {
+		for v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}
+			}
+			v = v.Elem()
+		}
+		v = v.Field(i)
+	}
+	return v
+}
+
+func sortable(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+		return true
+	}
+	return t == timeType
+}
+
+func sortScore(v reflect.Value) float64 {
+	for v.IsValid() && v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return 0
+		}
+		v = v.Elem()
+	}
+	switch {
+	case !v.IsValid():
+		return 0
+	case v.Type() == timeType:
+		return float64(v.Interface().(time.Time).UnixMilli())
+	case v.CanInt():
+		return float64(v.Int())
+	case v.CanUint():
+		return float64(v.Uint())
+	default:
+		return v.Float()
+	}
+}
+
+func filedValues(v reflect.Value, multi bool) []string {
+	if !multi {
+		if s, ok := filedString(v); ok {
+			return []string{s}
+		}
+		return nil
+	}
+	if !v.IsValid() {
+		return nil
+	}
+	out := make([]string, 0, v.Len())
+	for i := range v.Len() {
+		if s, ok := filedString(v.Index(i)); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// filedString is the string a field value is filed under; an empty or nil
+// value is filed under nothing.
+func filedString(v reflect.Value) (string, bool) {
+	for v.IsValid() && v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return "", false
+		}
+		v = v.Elem()
+	}
+	if !v.IsValid() {
+		return "", false
+	}
+	var s string
+	switch {
+	case v.Type().Implements(marshalerType):
+		raw, err := v.Interface().(encoding.TextMarshaler).MarshalText()
+		if err != nil {
+			panic(fmt.Sprintf("collection: index value %s cannot be filed: %v", v.Type(), err))
+		}
+		s = string(raw)
+	case v.Type().Implements(stringerType):
+		s = v.Interface().(fmt.Stringer).String()
+	case v.Kind() == reflect.String:
+		s = v.String()
+	case v.Kind() == reflect.Bool:
+		s = strconv.FormatBool(v.Bool())
+	case v.CanInt():
+		s = strconv.FormatInt(v.Int(), 10)
+	case v.CanUint():
+		s = strconv.FormatUint(v.Uint(), 10)
+	default:
+		s = fmt.Sprint(v.Interface())
+	}
+	return s, s != ""
+}
