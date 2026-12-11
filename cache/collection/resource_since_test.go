@@ -24,6 +24,7 @@ var _ = Describe("Registry resource of a prewarmed collection", func() {
 			o.SourceChanged, o.QuerySource = d.sourceChanged, d.querySource(visitIndex)
 		})
 		Expect(c.Prewarm(ctx, "dev")).To(Succeed())
+		Eventually(func() bool { return c.Stats("dev").Warm.Warming }).Should(BeFalse(), "the background SourceChanged scan seeds the ranks L0 answers from")
 		resources := &registry.Registry{}
 		Expect(registry.NewResource[visit]("visits").From(c.Resource(ResourceOptions[visit]{Scopes: func(context.Context) ([]string, error) { return []string{"dev"}, nil }})).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
