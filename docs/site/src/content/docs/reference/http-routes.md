@@ -22,6 +22,17 @@ These routes come from running a sample entity through `rpc.NewConverter(rpc.Def
 | custom command via `RegisterSubCommandFn("widgets", …)` | `app widgets summary` | `POST /api/v1/widgets/summary` (method inferred from the verb) |
 | family instance | — | `/api/v1/{family}/{name}` |
 
+## Serving part of a tree
+
+Every runnable command under the root becomes a route. To serve only some of them, for example only the entity operations of a root that also holds plain CLI commands, set `rpc.ServeConfig.Include` (or `Config.Include` when converting directly). The executor's routes, the OpenAPI document and the routes on `/api/entities` all come from the same filtered set:
+
+```go
+rpc.NewSwaggerServer(&rpc.ServeConfig{
+	Executor: &rpc.ExecutorConfig{Enabled: true},
+	Include:  func(op *rpc.RPCOperation) bool { return op.Clicky != nil && op.Clicky.Entity != "" },
+}, root, openAPIConfig)
+```
+
 ## Method inference
 
 CRUD verbs use fixed methods. For actions and commands, the method is inferred from the last word of the command path:

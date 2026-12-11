@@ -331,6 +331,9 @@ func (c *Converter) ConvertCommandTree(rootCmd *cobra.Command) (*RPCService, err
 			if err != nil {
 				return err
 			}
+			if c.config.Include != nil && !c.config.Include(op) {
+				return nil
+			}
 			operations = append(operations, *op)
 		}
 		return nil
