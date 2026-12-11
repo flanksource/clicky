@@ -221,7 +221,8 @@ func addNamedCommand[T any, R any](
 	if carrier, ok := optsValue.Interface().(Filterable[T]); ok {
 		subFilters = carrier.Filters()
 	}
-	if meta := GetCommandOpenAPIMeta(parent); meta != nil {
+	entityAction := GetCommandOpenAPIMeta(parent) != nil && !isPlainMount(parent)
+	if entityAction {
 		annotateEntityOperationCommand(cmd, parent, "action", "", "collection", name, "", len(subFilters) > 0, false, false, MCPToolHints{})
 	}
 	if len(subFilters) > 0 {
@@ -231,7 +232,7 @@ func addNamedCommand[T any, R any](
 
 	if namer, ok := optsValue.Interface().(Name); ok {
 		cmd.Use = namer.GetName()
-		if meta := GetCommandOpenAPIMeta(parent); meta != nil {
+		if entityAction {
 			actionName := strings.Fields(cmd.Use)
 			if len(actionName) > 0 {
 				setCommandAnnotation(cmd, annotationClickyOperationAction, actionName[0])
