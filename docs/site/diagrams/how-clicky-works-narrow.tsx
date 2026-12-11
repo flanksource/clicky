@@ -6,8 +6,8 @@
 import type { CSSProperties } from 'react';
 import { Arrow, Diagram } from '@flanksource/facet';
 import { Go, Mcp, Swagger } from '@flanksource/icons/mi';
-import { UiLayoutDashboard, UiStack, UiTerminal } from '@flanksource/clicky-ui/icons';
-import { Card, canvas, column, hubIconStyle, hubStyle, IconTile, Line, NIGHT, row, Title } from './night';
+import { UiLayoutDashboard, UiTerminal } from '@flanksource/clicky-ui/icons';
+import { Card, canvas, ClickyMark, column, hubStyle, IconTile, Line, NIGHT, row, Title } from './night';
 
 const ICON: CSSProperties = { width: 30, height: 30 };
 const SURFACE: CSSProperties = { ...row(16), paddingTop: 14 };
@@ -30,9 +30,7 @@ export default function HowClickyWorksNarrow() {
             </Card>
 
             <div id={id('registry')} style={{ ...hubStyle, width: 360 }}>
-              <span style={hubIconStyle}>
-                <UiStack style={{ width: 30, height: 30, color: NIGHT.text }} />
-              </span>
+              <ClickyMark size={64} />
               <div style={{ fontSize: 28, fontWeight: 700, color: NIGHT.text }}>clicky registry</div>
               <div style={{ fontSize: 19, lineHeight: 1.45, textAlign: 'center', textWrap: 'balance', color: NIGHT.muted }}>Every surface calls the same handlers</div>
             </div>

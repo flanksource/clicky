@@ -1,0 +1,177 @@
+---
+title: Ranking and prewarm
+description: Rank a collection's records by last_ref, keep each scope's highest-ranked records in L0, answer the queries L0 covers without L2, and refresh L0 from the source on a leased schedule.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+A [collection](/cache/collection/) loads a scope's whole index the first time a process reads it. That suits scopes of thousands of records. When a scope holds far more records than anyone reads, prewarm keeps only the ones that matter: each record is ranked by its `last_ref`, and each scope's highest-ranked records stay in L0, a per-scope tier that is indexed, held outside L1's eviction, and served without an L2 read. A scheduler keeps L0 fresh from the source, and a `QuerySource` answers what L0 does not hold.
+
+<Figure
+  name="cache-collection-prewarm"
+  width={1320}
+  caption="Accesses rank records in a shared sorted set. A scope warms its highest-ranked records into L0 from L2 and the source; L0 then serves reads and the queries it covers, and one process per scope refreshes it."
+/>
+
+```go
+type Build struct {
+	ID       string    `json:"id"`
+	Repo     string    `json:"repo"`
+	Status   string    `json:"status" index:"-"`
+	Updated  time.Time `json:"updated" index:"-,sort" cache:"ref"`
+	Finished bool      `json:"finished"`
+}
+
+builds, err := collection.New(ctx, collection.Options[Build]{
+	Namespace: "app:builds:v1",
+	ID:        func(b Build) string { return b.ID },
+	Scope:     func(b Build) string { return b.Repo },
+	Store:     store, // must implement cache.ScoreRaiser, as Valkey does
+	TTL:       24 * time.Hour,
+	OnError:   func(err error) { logger.Warnf("build cache: %v", err) },
+	Prewarm: collection.Prewarm{
+		MinCount: 100, Count: 500, // adaptive: starts at the minimums, grows toward the maximums
+		MinSince: 24 * time.Hour, Since: 30 * 24 * time.Hour,
+	},
+	SourceMany: func(ctx context.Context, repo string, ids []string) ([]Build, error) {
+		return db.BuildsByID(ctx, repo, ids) // an id it does not return is gone
+	},
+	SourceChanged: func(ctx context.Context, repo string, since time.Time) ([]Build, error) {
+		limit, seeding := collection.SeedLimit(ctx) // a seed scan reads only the newest Count rows
+		return db.BuildsUpdatedSince(ctx, repo, since, limit, seeding) // a zero since reads every build
+	},
+	QuerySource: func(ctx context.Context, q collection.Query[Build]) (collection.Page[Build], error) {
+		return db.QueryBuilds(ctx, q) // Limit and Offset pushed down, counts for q.Facets
+	},
+})
+```
+
+## Ranking by `last_ref`
+
+A record's `last_ref` is the later of its ref field and its last access. Declare the ref field with a `cache:"ref"` tag on a `time.Time` field, or with `Options.Ref: collection.Ref(func(b Build) time.Time { return b.Updated })`. A collection ranks by one field, and one field may carry both `ref` and the [expiry anchor](/cache/collection-lifetimes/#record-lifetimes) options. `New` fails when the store does not implement `cache.ScoreRaiser`.
+
+| Call | Effect on `last_ref` |
+| --- | --- |
+| `Get(ctx, key)` | an access: raises the record's rank now. In a prewarmed scope, a record served from L1 is offered to L0 and enters it, and the index, when it ranks inside the targets; this admits records written before their scope warmed. A `Get` that finds nothing records nothing |
+| `Put(ctx, value)` | ranks the record by its ref field |
+| `Touch(ctx, keys...)` | an access to each key, without reading or changing the record. In a prewarmed scope, a key L0 does not hold is read, so it enters L0 when it ranks inside the targets |
+| `TouchWhere(ctx, scope, filters)` | touches every record of the scope the filters select, as `Query` selects them |
+| `LastRef(key)` | the rank this process holds, when the record's scope is loaded |
+
+The raise is immediate in this process. Accesses are coalesced, keeping the latest time per record, and written every second, on `Flush` and on `Close`:
+
+- One `ZADD GT` per scope on `{ns}:ref:<scope>`, so a rank only ever rises. A failed write is retried on the next flush.
+- The set is trimmed to the top 4×`Count` ids and to the `Since` window.
+- A `touched` changelog event names the ids, up to 128 per event. Other processes' followers read their new scores with `ZMSCORE`, lift their ranks, and read the ids that now rank inside their L0 targets from L2. A [registry resource](/cache/registry/#subscribe-to-changes) over the collection leaves these events out.
+
+## Prewarm targets
+
+`Prewarm` sets how much of each scope L0 holds. At least one target is required, and the first one reached caps L0:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `Count` | | the most records L0 holds per scope |
+| `Bytes` | | the most encoded bytes L0 holds per scope |
+| `Since` | | drops records whose `last_ref` is older than now − `Since` |
+| `MinCount` | | with `Count`, makes L0's size [adaptive](#adaptive-size): the fewest highest-ranked records it keeps |
+| `MinSince` | | with `Since`, makes L0's size adaptive: the shortest age within which it keeps every record |
+| `AdaptWindow` | 5m | the period an adaptive L0 counts its misses over |
+| `Within` | 2s | how long a scope's first read may wait for its warm |
+| `Batch` | 100 | ids per L2 or `SourceMany` read |
+| `Concurrency` | 2 | source reads in flight for the background warm |
+| `Budget` | 1m | source time a scope's background warm may spend |
+
+Prewarm needs a ref and a `SourceMany` or `SourceChanged`. Those two sources, and `QuerySource`, are rejected without it. A record entering a full L0 evicts the lowest-ranked one, ordered by `(last_ref, id)`. Evicted records leave L1 and the scope's index too. `MinCount` may not exceed `Count`, `MinSince` may not exceed `Since`, and `AdaptWindow` needs one of the two minimums.
+
+### Adaptive size
+
+Without minimums, every scope's L0 is sized by the targets. With `MinCount` or `MinSince`, each scope's L0 has an effective size between the minimums and the targets, and adapts it to how deep its queries read:
+
+- **Start small.** A scope starts at its minimums. It keeps every record within its effective age, plus its effective count of highest-ranked records inside `Since`, never more than `Count` or `Bytes`. The records it leaves out stay ranked.
+- **Grow.** When 3 newest-first pages or `Since` spans in one `AdaptWindow` reach below L0, which a deeper L0 would have answered, each adaptive dimension doubles toward its target. The records the larger size admits load in the background, from L2 first, as a warm does.
+- **Shrink.** After 3 windows in a row with no such page, each adaptive dimension halves toward its minimum and the lowest-ranked records are evicted. A shrink is skipped while the deepest read of those 3 windows falls outside the halved size.
+
+Only a dimension with a minimum adapts, and it alone sizes L0: with `MinCount` alone, L0 keeps its effective count of records inside `Since`; with `MinSince` alone, every record within its effective age, up to `Count`. Only a query on a sort index that is the ref field, in a scope whose ranks are known, counts toward growing. A scope's L0 is capped by `size` while the effective size is below the targets.
+
+## Warming a scope
+
+A scope warms the first time a process reads it, or when `Prewarm(ctx, scopes...)` is called at startup:
+
+1. **Rank.** Read the scope's ids from `{ns}:ref:<scope>`, newest first: those inside `Since`, or the top 4×`Count`.
+2. **Plan.** Cut the list at `Count`, and at `Bytes` by the mean record size L0 has seen.
+3. **Read L2.** `MGET` the planned records `Batch` at a time. The warm stops reading L2 once `Count` or `Bytes` is reached. A record read from L2 may be stale, so unless it is immutable it is due for a refresh at once.
+4. **Load misses.** Ids L2 lacks come from the source: one `SourceChanged` scan of the `Since` window, or `SourceMany` batches, whichever the [cost model](#cost-model) says is cheaper. Ids `SourceMany` does not return are gone, and leave the ranked set. Source rows are written to L2 in batches of up to 80 records, each one `MGET` of the revisions and one guarded `Apply`; a batch a concurrent writer moved is rewritten record by record. A source that returns the same id twice in one read fails the warm with `source returned <scope>/<id> twice`.
+5. **Serve, then finish.** Steps whose projected cost fits `Within` run before the first read returns, and the first step always runs. The rest run in the background, `Concurrency` at a time, until `Budget` of source time is spent.
+
+With an expiry anchor, the scope's index also holds the records inside their L1 window, as it does without prewarm.
+
+## Queries L0 does not cover
+
+L0 holds every ranked record at or above its floor: the highest of the lowest rank it holds once a target or its adaptive size capped it, the `Since` cutoff, the floor the scope's seed proof proved, and any record the background warm has not loaded yet. That only says something about the source once the scope's ranks are known to be complete. A new or just-dropped scope ranks no record yet, which says nothing about what its source holds.
+
+With a `SourceChanged`, only a recorded **seed proof** makes a scope's ranks known. A seeding scan reads the prewarm window with `SourceChanged`, under a context where `collection.SeedLimit(ctx)` returns `Count`: the source should return only its `Count` highest-ranked rows inside `Since`, ordered by the ref, newest first. `SeedLimit` reports `false` on refresh scans, which return every row changed since the watermark. The scan stores the rows that fit L0, ranks every row it returned, flushes the ranks, then writes the proof into the scope's watermark, so a process that sees the proof also sees the ranks:
+
+```json
+{"at": 1765400000000, "seed": {"schema": "…", "since": 1762808000000, "limit": 500, "capped": true, "floor": 1765100000001}}
+```
+
+- `since` is the window the scan read. Every record ranked at or after it is ranked.
+- When the scan returned its full `limit`, `capped` is set and `floor` is its lowest ref plus one: the ranks are complete only at and above it. Pages that read past the floor go to the `QuerySource`.
+- A proof taken under another index schema, or a watermark without one (such as the plain integer older versions wrote), proves nothing. So does a proof that does not cover the current targets: a capped one whose `limit` is below `Count`, or an uncapped one whose window starts after `Since`'s. The scope's warm then schedules a background reseed, and its queries go to the `QuerySource` until it lands.
+- A full refresh scan moves the watermark's `at` and keeps the recorded proof: a refresh proves no window.
+
+Without a `SourceChanged`, nothing can seed a scope, so its ranks become known when a proof exists from an earlier seed, or when the ranks reach `Count` or `Count`, `Bytes` or the adaptive size cut the warm, including a warm that stopped reading L2 because L0 was full. Reaching `Count` is never proof when a `SourceChanged` exists. `SourceMany` cannot seed, because it needs ids. `DropScope` deletes the watermark, which makes a scope unknown again.
+
+`Query` and `Counts` then decide who answers:
+
+- **A scope is unknown.** The `QuerySource` answers, without `Partial`, and its rows are not stored. Without one, L0 answers with `Partial` set.
+- **L0 holds every ranked record** of the scope: no `Count` or `Bytes` capped it, no `Since` is set, and the background warm is done. L0 answers exactly.
+- **The sort index is the ref field** and the collection has no expiry anchor. A `Since` at or above the floor is answered exactly. A full newest-first page (`Desc` with a `Limit`) whose last record ranks at or above the floor is exact too: every record L0 lacks sorts after it. A page shorter than its `Limit` is not, because the records that would fill it may rank below L0. `Total` then counts only what L0 holds, so the page comes back with `Partial` set.
+- **Otherwise** the `QuerySource` answers, with `Limit` and `Offset` pushed down. Its rows are returned and not stored. Without one, L0 answers with `Page.Partial` set, and the page may miss records ranked below L0.
+
+A `QuerySource` honours every field of the query, `Match` included, and fills `Page.Counts` for `Query.Facets`. `Counts(ctx, q, index)` on a query L0 does not cover asks it for the one facet. A `QuerySource` that returns more rows than `Limit`, or no counts for a requested facet, is an error.
+
+## Refreshing L0
+
+Each L0 record is due for a refresh after its interval: `Options.RefreshAfter`, or the record's own [`Freshness`](/cache/collection-lifetimes/#per-record-freshness), where zero means immutable. Every 250ms, the scheduler takes each scope's due records:
+
+- Only the process holding `{ns}:refresh:<scope>:lease` refreshes a scope. The lease lasts 30 seconds and is renewed by each run. Another process postpones its due records by a second and reports the run as skipped. `Close` releases the leases.
+- **Selective**: `SourceMany` re-reads the due ids, `Batch` at a time. An id it does not return is deleted.
+- **Full**: one `SourceChanged` scan of what changed since `{ns}:refresh:<scope>:watermark`, the start of the last scan, or since the `Since` cutoff before the first. Every L0 record the scan did not return is proven unchanged and rescheduled.
+- A changed record is written with `Put`, so the changelog and listeners see it. An unchanged one, compared by its encoding, is only rescheduled. A failed refresh goes to `OnError`, and its records are retried a second later.
+
+In a prewarmed collection, `Get` leaves the records L0 holds to the scheduler, and refreshes only the others through `Source`.
+
+### Cost model
+
+Warm planning and the refresh scheduler share one cost model. It keeps moving averages (each new measurement weighs 0.3) of an L2 read per KB, a `SourceMany` read per id, and one `SourceChanged` scan. To re-read `n` records it compares `n × perID` against `perScan` and takes the cheaper path. Each path is tried once before the estimates decide, the full scan first. With only one of the two sources, that one is always used.
+
+## Observing it
+
+`Stats(scope)` reports a scope's L0, its last refresh and its hit counters. `Hits` is filled in every collection; the other fields need prewarm:
+
+| Field | Holds |
+| --- | --- |
+| `Warm.Reached` | what L0 holds now: `Count`, `Bytes`, and the `Oldest` rank |
+| `Warm.Projected`, `Warm.Duration` | what the plan set out to load, and its estimated time |
+| `Warm.Limit` | what capped L0: `count`, `bytes` or `since` when a target was met, `size` when an adaptive L0's effective size did, `within` while the background warm runs, `budget` when it ran out of source time, `source` when a source read failed |
+| `Warm.Synchronous`, `Warm.Paths`, `Warm.Warming`, `Warm.Took` | records loaded before the first read returned, records per path (`l2`, `selective`, `full`), and whether the background warm is still running |
+| `Refresh` | the last run: `Mode`, the `Selective` and `Full` estimates it compared, `Due`, `Changed`, `At`, and `Skipped` when another process held the lease |
+| `Size` | the L0 size: `Adaptive`, the `Min` and `Max` bounds and the `Effective` size now (each a `WarmSize` of `Count` and `Since`), the current `Window`'s hits, misses and miss rate, `QuietWindows` in a row without a miss, and the `Last` change (`grew` or `shrank`, with its reason, time and sizes) |
+| `Costs`, `Scheduled` | the current estimates, and how many L0 records wait for a refresh |
+| `Hits` | how the scope's reads were answered since the collection opened: `Get`s served by `L0`, `L1`, `L2` and `Source`, and `Miss`es. `Ratio` is the share served without the source. `QueryL0`, `QueryPartial`, `QuerySource` and `QueryIndex` count the queries answered exactly by L0, by L0 with `Partial`, by the `QuerySource`, and by the full index of a collection without prewarm |
+
+Under a request that collects timings (`rpchttp.WithTimings`), a warm, a refresh run and a `QuerySource` call add `collection.prewarm`, `collection.refresh` and `collection.querysource` metrics to its `Server-Timing` header.
+
+## Performance
+
+In process, with 10,000 records in four scopes and `Count: 1000` (see [Benchmarks](/cache/benchmarks/#ranking-and-prewarm)):
+
+| Operation | Median |
+| --- | --- |
+| Warm four scopes of 1,000 from L2 | 16 ms |
+| `Get` of a record in L0 | 557 ns |
+| `Query` one scope, newest 50, covered by L0 | 103 µs |
+| `Query` one scope, a filter, page of 50 from L0 (`Partial`) | 61 µs |
+
+An L0 `Get` costs more than an [L1 hit](/cache/benchmarks/#collections) because each read also records an access.

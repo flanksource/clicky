@@ -1,0 +1,57 @@
+---
+// A facet diagram from public/diagrams, scaled to the docs column, with its
+// caption. The landing page's Tailwind is not loaded in the docs, so the frame
+// and clipping are styled here: the iframe keeps the diagram's canvas width
+// and is scaled down, which would otherwise overflow the column.
+import { DiagramFrame } from '../landing/DiagramFrame';
+import { sitePath } from '../landing/links';
+
+interface Props {
+  // name is the diagram's file name in public/diagrams, without .html.
+  name: string;
+  // width is the canvas width the diagram template declares.
+  width: number;
+  // caption describes the figure; it is also the iframe's accessible title.
+  caption: string;
+}
+
+const { name, width, caption } = Astro.props;
+---
+
+<!-- not-content opts the figure out of Starlight's Markdown styles, whose
+     sibling spacing would put a margin between the island and its iframe. -->
+<figure class="cache-figure not-content">
+  <div class="cache-figure__frame">
+    <DiagramFrame client:visible src={sitePath(`/diagrams/${name}.html`)} width={width} title={caption} />
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  .cache-figure {
+    margin: 1.75rem 0;
+  }
+  /* The diagram is its own canvas: no border, radius or background here. The
+     frame only clips the iframe, whose layout box keeps the canvas width
+     while its transform scales it into the column. */
+  .cache-figure__frame {
+    overflow: hidden;
+  }
+  /* An inline island leaves a line-box gap under the iframe. */
+  .cache-figure__frame :global(astro-island) {
+    display: block;
+  }
+  /* DiagramFrame's Tailwind classes are not loaded in the docs, so undo the
+     browser's default iframe border here. Starlight caps content iframes at the
+     column width; the iframe must keep the canvas width for the scale to fit. */
+  .cache-figure__frame :global(iframe) {
+    display: block;
+    max-width: none;
+    border: 0;
+  }
+  .cache-figure figcaption {
+    margin-top: 0.6rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+</style>

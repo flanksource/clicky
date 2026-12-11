@@ -1,0 +1,125 @@
+---
+title: Collections
+description: collection.Collection — typed records in a per-process L1 over a shared L2, filed under secondary indexes declared by struct tags and queried by page.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+A `collection.Collection[T]` is a typed record cache that several processes share. Each process keeps an L1 [`memory.Cache`](/cache/memory/) of decoded records and an index of every record in the scopes it has read. A shared L2 `cache.ChangeStore`, [Valkey](/cache/stores/#valkeynewstoreclient) in production, holds the records, their revisions and a changelog. L2 is the source of truth, every write goes through to it, and every process follows its changelog.
+
+```go
+type Run struct {
+	ID          string    `json:"id"`
+	Environment string    `json:"environment"`
+	Status      string    `json:"status" index:"-"`
+	Labels      []string  `json:"labels" index:"-,multi"`
+	StartedAt   time.Time `json:"startedAt" index:"-,sort"`
+}
+
+runs, err := collection.New(ctx, collection.Options[Run]{
+	Namespace: "app:runs:v1",
+	ID:        func(r Run) string { return r.ID },
+	Scope:     func(r Run) string { return r.Environment },
+	Store:     valkey.NewStore(client).(cache.ChangeStore), // nil: a process-local cache.NewMemory()
+	TTL:       24 * time.Hour,
+	OnError:   func(err error) { logger.Warnf("runs cache: %v", err) },
+})
+if err != nil {
+	return err
+}
+defer runs.Close(ctx)
+
+err = runs.Put(ctx, Run{ID: "r42", Environment: "prod", Status: "failed", Labels: []string{"smoke"}, StartedAt: time.Now()})
+page, err := runs.Query(ctx, collection.Query[Run]{
+	Scopes:  []string{"prod"},
+	Filters: map[string][]string{"status": {"failed"}, "labels": {"smoke", "!flaky"}},
+	Desc:    true,
+	Limit:   50,
+})
+```
+
+## Records, scopes and keys
+
+A record is identified by a `collection.Key{Scope, ID}`. `Options.ID` names a record within its scope, and `Options.Scope` partitions records by something you authorize on, such as an environment or a tenant. A nil `Scope` puts every record in the scope `""`. Indexes are built and loaded per scope, so a process only holds the scopes it reads, and a query that names its scopes only touches those.
+
+<Figure
+  name="cache-collection-structure"
+  width={1200}
+  caption="What one process holds, and the keys L2 holds under the namespace's hash tag. Every L2 key shares {namespace}, so a guarded write never spans Redis Cluster slots."
+/>
+
+| L2 key | Type | Holds |
+| --- | --- | --- |
+| `{ns}:r:<scope>:<id>` | string | `"<revision>\n"` followed by the codec's bytes (JSON compressed with zstd by default), so one read returns both |
+| `{ns}:v:<scope>:<id>` | string | the record's revision: the guard every write checks. It outlives a delete, so a re-created record continues the count |
+| `{ns}:m:<scope>` | sorted set | the scope's ids, scored by the sort index, or by the expiry anchor in unix milliseconds |
+| `{ns}:scopes` | sorted set | every scope that holds records |
+| `{ns}:changes` | stream | one event per write: kind, `scope/id`, revision and time, trimmed to `ChangeRetention` (10,000 by default) |
+| `{ns}:idx:<scope>` | string | an index snapshot, with `…:cursor` and the `…:writer` lease, when a [snapshot policy](/cache/collection-consistency/#index-snapshots) is set |
+| `{ns}:ref:<scope>` | sorted set | each record's `last_ref` in unix milliseconds, in a [ranked collection](/cache/collection-prewarm/#ranking-by-last_ref) |
+| `{ns}:refresh:<scope>:lease`, `…:watermark` | string | the [refresh scheduler](/cache/collection-prewarm/#refreshing-l0)'s lease, and a JSON watermark: the start of its last full scan and the [seed proof](/cache/collection-prewarm/#queries-l0-does-not-cover) of the scope's ranks |
+
+Scope and id are query-escaped in keys, and the namespace may not contain braces. Payloads and revisions expire after `TTL`, which each write renews, or at the record's [expiry anchor](/cache/collection-lifetimes/#record-lifetimes).
+
+## Indexes
+
+An `index` tag on a field files records under it:
+
+| Tag | Index |
+| --- | --- |
+| `index:"-"` or `index:"name"` | equality. `-` or an empty name takes the field's JSON name. Strings, numbers, bools, `fmt.Stringer` and `encoding.TextMarshaler` values are filed under their string form. An empty value is filed under nothing |
+| `index:"-,multi"` | equality over a slice: the record is filed under each element |
+| `index:"-,sort"` | the collection's order and its L2 membership score. The field must be a `time.Time` or a number. A collection has at most one |
+
+Tags on embedded structs are followed. For a value no field holds, declare a derived index in `Options.Indexes`:
+
+```go
+collection.Options[Run]{
+	Indexes: []collection.Index[Run]{{
+		Name:    "day",
+		Version: "1", // change it whenever Values would file existing records differently
+		Values:  func(r Run) []string { return []string{r.StartedAt.UTC().Format(time.DateOnly)} },
+	}},
+}
+```
+
+Each loaded scope keeps two structures. `members` maps every resident id to its revision, the values it is filed under and its sort score. `postings` maps index name to value to the set of ids filed there. Both live outside L1, so a scope's index stays complete even when `Options.Memory` limits evict values from L1. The index set's schema is hashed: the indexes' names and versions, the sort index, the expiry anchor and the Go type. A persisted snapshot written under another schema is rebuilt rather than read.
+
+## Queries
+
+<Figure
+  name="cache-collection-read"
+  width={1320}
+  caption="Get falls through L1, L2 and the source. Query selects and orders ids from the index and reads values only for the page it returns."
+/>
+
+`Query` returns a `Page[T]` with the page's `Items`, the `Total` number of matches and `HasMore`. In a [prewarmed](/cache/collection-prewarm/) collection, `Partial` reports a page answered from L0 without every match, and `Counts` carries a `QuerySource`'s facet counts.
+
+| Field | Meaning |
+| --- | --- |
+| `Scopes` | the scopes to read. `nil` reads every scope in `{ns}:scopes`. Bind it to what the caller may read |
+| `Filters` | index name → patterns, matched with `collections.MatchItems`: a plain or `*` wildcard pattern includes, a `!` pattern excludes. Several filters intersect |
+| `Match` | a predicate for what no index covers. It runs on the indexed candidates only, but it must read each candidate's value |
+| `Since`, `Until` | bound the expiry anchor, or else the sort index, to `[Since, Until)` in milliseconds. A collection with neither rejects them |
+| `Desc` | order by the sort index high to low. Ties order by scope, then id |
+| `Offset`, `Limit` | the page. `Limit: 0` returns every match |
+| `Facets` | indexes whose counts a [`QuerySource`](/cache/collection-prewarm/#queries-l0-does-not-cover) must return in `Page.Counts` |
+
+Filtering, counting and ordering run on the in-process index alone. Only the returned page's values are read, from L1 first and then in one `MGET` for the rest. Two things change that:
+
+- **`Match`** reads the value of every candidate before it can page, so a selective `Filters` entry in front of it matters.
+- **`Since` older than the anchor's L1 window**, or a zero `Since` with an expiry anchor, reads the scope's members from L2 by score instead of from the index, and does not keep those records in L1.
+
+A filter naming an index the collection does not have is an error, never a silent scan.
+
+`Counts(ctx, q, index)` returns how many records each value of `index` files, under every other filter of `q`. It is the facet count for a filter dropdown, and reads no values. `Scopes(ctx)` lists the scopes L2 knows.
+
+`Get(ctx, key)` reads one record: from [L0](/cache/collection-prewarm/) or L1 unless it is missing or marked stale, then from L2, then from the [source](/cache/collection-lifetimes/#read-through-to-a-source) when one is set. A record that is in none of them is `collection.ErrNotFound`.
+
+## Cost model
+
+- A query's cost grows with the candidates its scopes and filters leave, not with the page size. Every candidate is collected and sorted before the page is cut. Naming one scope of four was 4× faster than all four in the [benchmarks](/cache/benchmarks/#collections), and a query with no filter, which sorts every record, cost more than a filtered one.
+- The first query of a scope in a process loads its index. That reads every record of the scope from L2, or a snapshot plus the changes after it. Later queries reuse the index, and the follower keeps it current.
+- L1 limits bound memory for values, not for the index. Each L1 entry weighs its encoded payload size, so `Options.Memory.MaxBytes` bounds L1 by bytes. Budget for one `member` per resident record per loaded scope. A prewarmed scope indexes only what L0 holds, so its index is bounded by `Prewarm.Count` or `Bytes`.
+
+Continue with [Writes and followers](/cache/collection-consistency/) for how writes stay consistent across processes.

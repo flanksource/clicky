@@ -1,0 +1,173 @@
+---
+title: Sources, write-back and expiry
+description: Read a collection through to a database, write L2 asynchronously, anchor record lifetimes on a record's own time, and serve a collection as a clicky entity or a registry resource.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+The options on this page change where a [collection](/cache/collection/) reads from, when it writes to L2, and how long records live. The last sections bind a collection to clicky's entity and registry surfaces.
+
+## Read-through to a source
+
+Set `Options.Source` when the records' truth lives elsewhere, such as rows in a database. `Get` then reads L1, then L2, then the source, and `Put`s what the source returns. Concurrent misses of one record share a single source read. A source returns `collection.ErrNotFound` for a record that no longer exists.
+
+<Figure
+  name="cache-collection-source"
+  width={1320}
+  caption="Get falls through L0 and L1, then L2, then the Source, and stores what the Source returns. A held record past RefreshAfter is served at once and re-read from the Source in the background."
+/>
+
+```go
+sessions, err := collection.New(ctx, collection.Options[SessionRow]{
+	Namespace:    "app:sessions:v1",
+	ID:           func(r SessionRow) string { return r.ID },
+	TTL:          24 * time.Hour,
+	OnError:      func(err error) { logger.Warnf("session cache: %v", err) },
+	Source: func(ctx context.Context, k collection.Key) (SessionRow, error) {
+		return db.SessionRow(ctx, k.ID) // collection.ErrNotFound when the row is gone
+	},
+	RefreshAfter: time.Minute,
+})
+```
+
+`Refresh(ctx, keys...)` re-reads records from the source when it tells you they changed, for example on a PostgreSQL `NOTIFY`. A changed record is stored, a record the source no longer has is deleted, and an unchanged one is left alone, compared by its encoding. Listeners and the changelog only see real changes.
+
+With `RefreshAfter`, a read of a record the source last served more than that long ago returns the held value at once and refreshes it in the background. A record this process never read from the source is refreshed on its first read. Only one refresh per record runs at a time. A failed background refresh goes to `OnError`, and the next read tries again.
+
+### Per-record freshness
+
+When records age differently, implement `collection.Freshness` on the record type instead of setting `RefreshAfter`. The collection asks each record when it is stored, and a zero interval marks the record immutable: it is never refreshed, only expired.
+
+```go
+// A finished build never changes; a running one is re-read every 10 seconds.
+func (b Build) RefreshAfter(now time.Time) time.Duration {
+	if b.Finished {
+		return 0
+	}
+	return 10 * time.Second
+}
+```
+
+`New` fails when a type implements `Freshness` or sets `RefreshAfter` without a `Source`, `SourceMany` or `SourceChanged` to refresh from. In a [prewarmed](/cache/collection-prewarm/) collection the refresh scheduler, not `Get`, refreshes the records L0 holds.
+
+## Write-back to L2
+
+Set `Options.WriteBack` to make L2 writes asynchronous:
+
+```go
+collection.Options[Run]{
+	WriteBack: &collection.WriteBack{QueueSize: 1024, FlushInterval: 100 * time.Millisecond},
+}
+```
+
+<Figure
+  name="cache-collection-writeback"
+  width={1320}
+  caption="A write queues its L2 operations in an in-process overlay and updates L1, the index and the listeners before it returns. A background flusher sends the coalesced queue to L2, where the changelog and other processes see it."
+/>
+
+A write updates L1, the index and the listeners before it returns. Its L2 operations wait in an in-process overlay, which every L2 read in this process checks first, until a background flusher sends them. Repeated writes to one record are coalesced, so L2 only receives its latest state.
+
+- When the queue reaches `QueueSize`, the writer flushes before it returns. Nothing is dropped.
+- When L2 fails, the error goes to `OnError` and the operation stays queued. L1 keeps serving.
+- `Flush(ctx)` sends everything now, and `Close` drains the queue.
+- Across processes, a flushed write is last-writer-wins. Its guards are re-read from L2 at flush time rather than held from when the write was made, which suits records whose truth is a `Source`. Within one process, writes stay atomic against the overlay.
+- The changelog, and so `Changes()` and the followers in other processes, see a write once it is flushed.
+
+Use write-back when write latency matters more than other processes seeing the write at once, and when another system holds the truth.
+
+## Record lifetimes
+
+Without an anchor, every record lives for `TTL` after its last write, in L1 and in L2. An **expiry anchor** instead counts both lifetimes from a time the record carries, such as when a run started:
+
+```go
+type Run struct {
+	ID        string    `json:"id"`
+	Status    string    `json:"status" index:"-"`
+	StartedAt time.Time `json:"startedAt" cache:"ttl-l1=24h,ttl-l2=720h"`
+}
+```
+
+`Options.Expiry: collection.Expiry(func(r Run) time.Time { return r.StartedAt }, collection.TTL{L1: 24 * time.Hour, L2: 30 * 24 * time.Hour})` is the builder form. A collection has at most one anchor, and with one, `TTL` must be left unset.
+
+<Figure
+  name="cache-collection-expiry"
+  width={1320}
+  caption="With an expiry anchor, a record is hot in L1 and the index until anchor + ttl-l1, then stays queryable in L2 until anchor + ttl-l2."
+/>
+
+| Tier | A record lives until |
+| --- | --- |
+| L1 and the scope index | anchor + `ttl-l1`. Every second the follower drops records past it from L1 and the index, without telling listeners |
+| L2 payload, revision and membership | anchor + `ttl-l2`, set as an absolute `PXAT` deadline on each write |
+
+`ttl-l1` may not exceed `ttl-l2`. A write whose anchor is already past `ttl-l2` fails with `collection.ErrExpired`, and a zero anchor is an error. With an anchor, the scope's membership set is scored by the anchor, so `Query.Since` and `Until` bound the anchor. A `Since` inside the L1 window is answered from the index. An older or zero one reads the matching records from L2 by score, without keeping them in L1. Recent records stay hot in every process, and the older history stays queryable in L2.
+
+### Retain records while they are read
+
+In a [ranked collection](/cache/collection-prewarm/#ranking-by-last_ref), `Options.RetainFromRef: true` counts the L2 lifetime from a record's `last_ref` instead of its last write, so a record that is read often outlives `TTL` without being rewritten:
+
+- A write expires the payload and revision at `TTL` after the later of now and the record's `last_ref`.
+- Each access flush pushes the accessed records' payload and revision out to `TTL` after the access, and the scope's membership set and `{ns}:scopes` out to `TTL` after the latest access. It takes one round trip, and a deadline never shortens a key's life.
+- L1 still keeps records for `TTL`. This is not an expiry anchor, so L0 keeps answering newest-first pages.
+
+It requires a ref, a positive `TTL`, no expiry anchor, and a store that implements `cache.ExpiryExtender`. `New` fails when any of them is missing.
+
+## Drop a scope
+
+`DropScope(ctx, scope)` deletes a scope and every record in it, such as when a tenant or an environment goes away. It reads no source.
+
+<Figure
+  name="cache-collection-drop"
+  width={1320}
+  caption="DropScope detaches the scope's own keys, deletes its records in guarded batches with a dropped event each, then appends a last event naming the scope. Followers in other processes apply each event."
+/>
+
+1. It deletes the scope's own keys: the membership and ref sets, the index snapshot with its cursor and writer lease, and the refresh lease and watermark. It also removes the scope from `{ns}:scopes`, so no reader lists the scope while its records go.
+2. It deletes the records in guarded batches of 85. Each batch reads the revisions in one `MGET`, then in one `Apply` deletes the payloads, leaves the next revision as a tombstone as `Delete` does, and appends a `dropped` event naming the ids. A batch whose records a writer moved meanwhile is read again and retried.
+3. It appends a last `dropped` event naming the scope alone, then forgets the scope locally: its L0 and background warm, its index, its L1 records, its pending accesses and its refresh schedule.
+
+Other processes re-read the ids they hold from each batch event and tell their listeners those records were removed. On the scope event they unload the scope. A snapshot written before the drop is never replayed over it: a scope event forces a rebuild.
+
+The drop is not atomic against writers in other processes. A record written after its batch was dropped survives. A record registered between the listing and the delete of the membership set stays out of the scope's queries until it is written again.
+
+## Serve a collection as an entity
+
+`collection.List` turns a list-options struct into a clicky entity list function, and `collection.Filters` supplies its filter controls:
+
+```go
+type RunListOptions struct {
+	Status entity.MultiFilter `flag:"status"`                // filters the "status" index
+	Label  entity.MultiFilter `flag:"label" index:"labels"`  // the index tag overrides the flag name
+	Limit  int                `flag:"limit"`
+	Offset int                `flag:"offset"`
+	entity.SortOptions                                        // Direction "asc" orders oldest first
+}
+
+binding := collection.Binding[Run, RunListOptions]{
+	Scopes: func(ctx context.Context, _ RunListOptions) ([]string, error) { return environmentsFor(ctx) },
+}
+list, err := collection.List(runs, binding)
+if err != nil {
+	return err
+}
+filters, err := collection.Filters(runs, binding)
+if err != nil {
+	return err
+}
+clicky.NewEntity[Run, RunListOptions, Run]("runs").ListPagedWithContext(list).Filters(filters...).Register()
+```
+
+Every `entity.MultiFilter` field filters the index its `index` tag names, or else the index named by its `flag`. A field naming no index is an error at binding time, not a silent scan. `Binding.Scopes` is where you authorize, and `Binding.Match` narrows by what no index covers, such as free text. Each filter's options are its index's values, with how many records each would select under the other filters, so a dropdown never offers an empty choice.
+
+## Serve a collection over HTTP
+
+`Collection.Resource` supplies a [registry resource](/cache/registry/) with rows, a lookup and a change feed bound to the caller:
+
+```go
+registry.NewResource[Run]("runs").
+	From(runs.Resource(collection.ResourceOptions[Run]{Scopes: environmentsFor})).
+	Register()
+```
+
+Rows are the caller's records, newest first, for the registry to filter and page. A lookup id is a record's change key: `scope/id` with each part query-escaped, as change events report it, or a bare id in the empty scope. A record outside the caller's scopes is not found. The change feed drops events in scopes the caller may not read.

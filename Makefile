@@ -64,6 +64,7 @@ $(PKGSITE): $(LOCALBIN)
 	test -s $(PKGSITE) || GOBIN=$(LOCALBIN) go install golang.org/x/pkgsite/cmd/pkgsite@$(PKGSITE_VERSION)
 
 # Astro/Starlight guide site under docs/site (entities, filters, lookups, actions).
+# Node 24 and Chrome are required to render the Facet diagrams.
 .PHONY: docs-site docs-site-build
 docs-site:
 	cd docs/site && pnpm install --frozen-lockfile && pnpm dev
@@ -71,13 +72,17 @@ docs-site:
 docs-site-build:
 	cd docs/site && pnpm install --frozen-lockfile && pnpm build
 
-# Re-render the facet diagrams embedded in the docs landing page into
-# docs/site/public/diagrams. docs/site/diagrams is its own facet consumer root,
-# so facet resolves its own Tailwind rather than the site's. --inline writes one
-# self-contained snapshot per figure (arrows baked to SVG, no runtime bundle).
 .PHONY: docs-site-diagrams
 docs-site-diagrams:
-	cd docs/site/diagrams && facet html how-clicky-works.tsx how-clicky-works-narrow.tsx --live --inline -o ../public/diagrams
+	pnpm --dir docs/site install --frozen-lockfile
+	pnpm --dir docs/site run render:diagrams
+
+# Terminal recordings embedded in the landing page. Each .exp drives a real
+# example command; asciinema records it at the size the player renders.
+.PHONY: docs-site-casts
+docs-site-casts:
+	asciinema rec --headless --overwrite --window-size 84x16 --idle-time-limit 1.5 \
+		--command "expect docs/site/casts/stack-restart-i.exp" docs/site/public/casts/stack-restart-i.cast
 
 # Clean build artifacts
 clean:

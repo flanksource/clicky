@@ -10,8 +10,8 @@
 // Render with: make docs-site-diagrams
 import { Arrow, Diagram } from '@flanksource/facet';
 import { Go, Mcp, Swagger } from '@flanksource/icons/mi';
-import { UiLayoutDashboard, UiStack, UiTerminal } from '@flanksource/clicky-ui/icons';
-import { Card, Chip, Chips, column, canvas, hubIconStyle, hubStyle, ICON, IconTile, Line, NIGHT, row, Title } from './night';
+import { UiLayoutDashboard, UiTerminal } from '@flanksource/clicky-ui/icons';
+import { Card, Chip, Chips, ClickyMark, column, canvas, hubStyle, ICON, IconTile, Line, NIGHT, row, Title } from './night';
 
 const flow = (color: string) => ({ color, strokeWidth: 2, dashness: { animation: 1 } });
 
@@ -42,9 +42,7 @@ export default function HowClickyWorks() {
               </Card>
 
               <div id={id('registry')} style={{ ...hubStyle, width: 240 }}>
-                <span style={hubIconStyle}>
-                  <UiStack style={{ width: 30, height: 30, color: NIGHT.text }} />
-                </span>
+                <ClickyMark size={56} />
                 <div style={{ fontSize: 22, fontWeight: 700, color: NIGHT.text }}>clicky registry</div>
                 <div style={{ fontSize: 14, lineHeight: 1.45, textAlign: 'center', textWrap: 'balance', color: NIGHT.muted }}>Every surface calls the same handlers</div>
               </div>

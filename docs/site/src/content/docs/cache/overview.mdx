@@ -1,0 +1,55 @@
+---
+title: Cache guide
+description: The three caches in github.com/flanksource/clicky/cache, the store contracts beneath them, how they are served over HTTP, and what each operation costs.
+sidebar:
+  label: Overview
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+The `cache` packages give a Go service three caches built on one small set of store contracts. Each cache answers a different question about where the truth lives and who else reads it.
+
+| You need | Use | Page |
+| --- | --- | --- |
+| A bounded cache inside one process, with ordered key-range scans | `memory.Cache[V]`, or `memory.EncodedCache[V]` to store encoded bytes | [In-process cache](/cache/memory/) |
+| Records your service writes, shared by every process, queried by their fields | `collection.Collection[T]` | [Collections](/cache/collection/) |
+| Snapshots of another system's data, refreshed in the background and served stale while that runs | `swr.Cache[T]` | [Stale-while-revalidate](/cache/swr/) |
+| Any of them over HTTP, with filters, a row lookup and a change feed | `registry.NewResource[T]` | [HTTP resources](/cache/registry/) |
+| A browser over a Redis or Valkey keyspace | `cache.RegisterRoutes` with `valkey.NewBrowser` | [Stores and backends](/cache/stores/) |
+
+<Figure
+  name="cache-architecture"
+  width={1200}
+  caption="The caches sit between the surfaces that serve them and the store contracts they are written against. Any backend that implements a contract can sit underneath."
+/>
+
+## How the pieces fit
+
+- **Contracts.** `cache.Store` is a Redis-shaped subset of string and sorted-set commands. `cache.ConditionalStore` adds `Apply`, which commits a batch of writes only when every guard key still holds its expected value. `cache.ChangeStore` adds an ordered changelog that `Apply` can append to in the same atomic step. Code is written once against these interfaces and runs on either backend.
+- **Backends.** `cache.NewMemory()` implements `ChangeStore` with process-local maps, so tests, CLIs and single-process servers need no server. `valkey.NewStore(client)` implements the same contracts on Redis or Valkey, using a Lua script for `Apply` and a Stream for the changelog. It lives in its own Go module, so services that never use Valkey do not import its client.
+- **Caches.** `memory.Cache` holds typed values in process memory and needs no store. `collection.Collection` keeps an L1 `memory.Cache` in each process over a shared L2 `ChangeStore`. `swr.Cache` keeps a local in-memory tier over a shared `ConditionalStore`.
+- **Surfaces.** Every cache can supply rows to a `registry` resource. A collection also supplies a lookup and a change feed through `Collection.Resource`, and a clicky entity list with filters through `collection.List` and `collection.Filters`.
+
+## Guide map
+
+1. [Stores and backends](/cache/stores/): the contracts, the in-process and Valkey backends, timeouts, Server-Timing and the keyspace browser.
+2. [In-process cache](/cache/memory/): `memory.Cache` and its key index, eviction policies, loaders and encoded values.
+3. [Collections](/cache/collection/): the record model, the L1 and L2 key layout, index tags, and queries.
+4. [Writes and followers](/cache/collection-consistency/): how a write commits, how other processes catch up, snapshots and resyncs.
+5. [Sources, write-back and expiry](/cache/collection-lifetimes/): read-through to a database, per-record freshness, asynchronous L2 writes, record lifetimes and entity bindings.
+6. [Ranking and prewarm](/cache/collection-prewarm/): rank records by `last_ref`, keep the highest-ranked in L0, answer what L0 does not cover from the source, and refresh L0 on a schedule.
+7. [Stale-while-revalidate](/cache/swr/): scopes, heads and bodies, the freshness policy, preloads and invalidation.
+8. [HTTP resources](/cache/registry/): the registry, its query syntax, lookups and server-sent change events.
+9. [Performance](/cache/benchmarks/): benchmark results for each cache and backend, and how to reproduce them.
+
+## Packages
+
+| Import path | Module | Contents |
+| --- | --- | --- |
+| `github.com/flanksource/clicky/cache` | root | `Store`, `ConditionalStore`, `ChangeStore`, `ChangeFeed`, `NewMemory`, `Browser` and its routes |
+| `github.com/flanksource/clicky/cache/memory` | root | `Cache[V]`, `EncodedCache[V]`, `Store` |
+| `github.com/flanksource/clicky/cache/collection` | root | `Collection[T]`, `Query`, `Index`, `Expiry`, `WriteBack`, entity and registry bindings |
+| `github.com/flanksource/clicky/cache/registry` | root | `NewResource`, `Registry`, `RegisterRoutes` |
+| `github.com/flanksource/clicky/cache/codec` | root | `JSON[T]` and the `Zstd` filter |
+| `github.com/flanksource/clicky/cache/swr` | own module | `Cache[T]`, `Policy`, `Preload` |
+| `github.com/flanksource/clicky/valkey` | own module | `NewStore`, `NewBrowser`, `WithOpTimeout`, `WithServerTiming` |

@@ -1,0 +1,111 @@
+---
+title: HTTP resources
+description: Serve typed caches over HTTP with the cache registry — PostgREST-style filters compiled to CEL, row lookups, and a server-sent change feed.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+`github.com/flanksource/clicky/cache/registry` exposes named resources over HTTP. Each resource is backed by functions that run in the request's context and return only what the caller may read. Register a resource the way you register a clicky entity, with a builder, then mount every registered resource once:
+
+```go
+err := registry.NewResource[Repo]("repos").
+	Rows(func(ctx context.Context) (iter.Seq2[Repo, error], error) {
+		tenant, err := tenantFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return repos.Rows(ctx, memory.RangeRequest{Prefix: tenant + ":"}), nil
+	}).
+	Lookup(getRepo).      // GET /cache-data/repos/{id}
+	Changes(repoChanges). // GET /cache-data/repos/changes
+	Register()            // adds to registry.Default
+if err != nil {
+	return err
+}
+
+registry.RegisterRoutes(router, "/cache-data")
+```
+
+`Register` returns an error for an invalid name (`[a-zA-Z_][a-zA-Z0-9_-]*`), a resource without rows, or a name already registered. `RegisterIn(&r)` registers on a `Registry` you own, such as one that only a server process mounts, and `Build` validates a resource without registering it. `registry.GetResources()` and `registry.GetResource(name)` describe what is registered.
+
+Rows can come from any typed cache:
+
+| Cache | Row source |
+| --- | --- |
+| [`memory.Cache`](/cache/memory/) | `cache.Rows(ctx, memory.RangeRequest{Prefix: tenant + ":"})` |
+| [`collection.Collection`](/cache/collection-lifetimes/#serve-a-collection-over-http) | `From(c.Resource(collection.ResourceOptions[T]{Scopes: …}))`, which also supplies the lookup and change feed |
+| [`swr.Cache`](/cache/swr/#queries-and-changes) | `snapshots.Rows(ctx, scope, ids)` over an authorized inventory, and `snapshots.Changes(scope)` |
+
+## Authorization
+
+Every function runs in the request's context. Derive the tenant and access rules from it, and call `rpc.RequestFromContext(ctx)` when you need the request itself. Mount the routes behind your application's usual authentication middleware.
+
+- **Rows** must yield only rows the caller may read. Return an error wrapping `fs.ErrPermission` to answer 403, or `fs.ErrNotExist` to answer 404.
+- **Lookup** should report a row the caller may not read as not found, so lookups reveal nothing the rows hide.
+- **Changes** returns a `cache.ChangeFeed` bound to the caller's scope. Its `Allow` function can enforce per-record permissions.
+
+## Query a resource
+
+<Figure
+  name="cache-registry"
+  width={1320}
+  caption="One GET parses the parameters, compiles them to CEL once, filters the rows the resource authorizes, then orders, pages and projects them."
+/>
+
+```http
+GET /cache-data/repos?name=ilike.web*&stars=gte.10&order=stars.desc,name.asc&select=name,stars&limit=25&offset=0
+Prefer: count=exact
+```
+
+The [PostgREST-style syntax](https://docs.postgrest.org/en/stable/references/api/tables_views.html) supports top-level JSON fields and these operators:
+
+| Parameter | Meaning |
+| --- | --- |
+| `field=eq.v`, `neq`, `gt`, `gte`, `lt`, `lte` | comparison |
+| `field=in.(a,b)` | membership |
+| `field=is.null`, `is.true`, `is.false` | null and boolean tests |
+| `field=like.a*`, `ilike.a*` | wildcard match, case-sensitive or not |
+| `field=not.eq.v` | negation of any operator |
+| `and=(…)`, `or=(…)` | nested conditions |
+| `select=alias:field,…` | projection, with optional renames |
+| `order=field.desc.nullslast,…` | ordering over several fields, with `nullsfirst` or `nullslast` |
+| `limit`, `offset` | the page. `limit` defaults to, and may not exceed, 1,000 |
+
+The response is a JSON array. `Content-Range` gives the returned interval. With `Prefer: count=exact` it also gives the exact number of matches, and a partial page answers 206.
+
+The registry also accepts the `field.filter` shorthand used by Mission Control:
+
+- For text fields, `name.filter=api*,*worker,!legacy*` matches either positive pattern case-insensitively and applies the exclusion to both. A leading or trailing `*` makes it a suffix, prefix or substring match, and `!` marks an exclusion. Use ordinary URL encoding for the query, and encode a literal comma within a pattern before encoding the query.
+- On timestamp fields such as `created_at`, `updated_at` and `last_seen`, `.filter` takes [go-datemath](https://github.com/timberio/go-datemath) expressions. `created_at.filter=%3Enow-7d` selects timestamps newer than seven days ago, and `<` and `=` select older or equal ones. A bare expression means `<`. Repeated date filters are combined with AND, and every relative bound in a request uses one request-time `now`.
+
+### How a query runs
+
+The registry compiles each filter expression to a CEL program and keeps up to 256 programs in a process-wide cache, so one filter is reused across projections, sort orders and pages. It then streams the resource's rows once. Each row is read by its JSON representation: Go struct fields by their `json` tags, string-keyed maps by key, and raw JSON as is. Rows that fail the filter are dropped. Without `order`, matches are projected as they arrive. With `order`, every match is kept and sorted before the page is cut. Projection runs after pagination, so unselected fields of rows outside the page are never encoded.
+
+Every request visits every row the resource yields, to count `Total`. Keep row sources narrow by scoping them to the caller with a key prefix, a scope list or an id inventory. See [Performance](/cache/benchmarks/#http-resources) for the cost per row.
+
+## Look up a row
+
+`GET {prefix}/{resource}/{id}` returns the row `Lookup` finds, as JSON. Resources without a lookup answer 404.
+
+## Subscribe to changes
+
+`GET {prefix}/{resource}/changes` streams the resource's change feed as server-sent events. Each event is named after its kind, `added`, `updated` or `removed`. A collection resource leaves out its `touched` access events. It turns each [`DropScope`](/cache/collection-lifetimes/#drop-a-scope) batch into one `removed` event per record, without a revision, and skips the event that names the whole scope. The removals from one batch share its cursor, so a client that reconnects partway through resumes after the whole batch. Its data includes the cursor, key, time and, when available, the revision:
+
+```js
+const events = new EventSource('/cache-data/repos/changes');
+for (const kind of ['added', 'updated', 'removed']) {
+  events.addEventListener(kind, (event) => {
+    const { key } = JSON.parse(event.data);
+    refreshRepository(key);
+  });
+}
+events.addEventListener('reset', () => {
+  events.close();
+  refetchAllAndResubscribe();
+});
+```
+
+A new connection starts at the earliest retained event. `EventSource` reconnects with `Last-Event-ID`, and a server-rendered page that already has a cursor can pass `?after=<cursor>` to resume from it. The stream polls the feed every 250ms and sends a heartbeat every 15s. If the cursor has fallen outside retention, the endpoint answers 410 on connect, or sends `reset` on an open stream. Refetch the resource and subscribe again to recover.
+
+Collections and SWR caches produce these events automatically. Other producers can call `ChangeLog.AppendChanges` with `cache.Change` values. The Valkey adapter keeps changelogs in Redis Streams, shared by every process, and `cache.NewMemory` keeps them in process.

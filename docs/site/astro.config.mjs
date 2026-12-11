@@ -18,7 +18,14 @@ export default defineConfig({
   markdown: { remarkPlugins: [[remarkBaseLinks, { base }]] },
   // Tailwind is imported only by the landing page (src/styles/landing.css); the
   // Starlight docs keep their own styles.
-  vite: { plugins: [tailwindcss()] },
+  vite: {
+    plugins: [tailwindcss()],
+    // WORKAROUND(dev-hydration): without this, every React island fails to hydrate in `astro dev`
+    // ("does not provide an export named 'createRoot'") because Vite serves react-dom/client unbundled.
+    // Correct fix: @astrojs/react should add react-dom/client to optimizeDeps itself; remove this once it does.
+    // Ref: discussed with user 2026-12-10
+    optimizeDeps: { include: ['react-dom/client'] },
+  },
   integrations: [
     // React renders the landing page's Magic UI islands (src/components/magicui).
     react(),
@@ -90,6 +97,21 @@ export default defineConfig({
         {
           label: 'Dynamic entities',
           items: ['dynamic/schema-entities', 'dynamic/families'],
+        },
+        {
+          label: 'Cache',
+          items: [
+            'cache/overview',
+            'cache/stores',
+            'cache/memory',
+            'cache/collection',
+            'cache/collection-consistency',
+            'cache/collection-lifetimes',
+            'cache/collection-prewarm',
+            'cache/swr',
+            'cache/registry',
+            'cache/benchmarks',
+          ],
         },
         {
           label: 'Reference',

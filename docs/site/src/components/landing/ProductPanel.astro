@@ -1,10 +1,14 @@
 ---
 // The hero visual: the real registration from examples/enitity next to the
-// surfaces it produces. All panels are server-rendered; the script only switches
-// tabs. Without JavaScript the CLI panel shows and the source link still works.
+// surfaces it produces. All panels are server-rendered; the script switches
+// tabs and, for a surface with a cast, replaces its transcript with an
+// asciinema player the first time the tab opens. Without JavaScript the CLI
+// panel shows, cast surfaces keep their transcript, and the source link works.
 import { Code } from 'astro:components';
+import { Image } from 'astro:assets';
 import { BorderBeam } from '../magicui/border-beam';
 import { EXAMPLE_URL, REGISTRATION, REGISTRATION_SOURCE, SURFACES } from './content';
+import { sitePath } from './links';
 import { nightCodeTheme } from './night-code-theme';
 ---
 
@@ -56,7 +60,7 @@ import { nightCodeTheme } from './night-code-theme';
               class="overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-night-purple lg:absolute lg:inset-0"
             >
               <p class="m-0 px-5 pt-4 font-mono text-eyebrow text-night-subtle uppercase">{surface.caption}</p>
-              <div class="px-5 pt-2 pb-5 font-mono text-[12px] leading-5">
+              <div class="px-5 pt-2 pb-5 font-mono text-[12px] leading-5" data-cast={surface.cast ? sitePath(surface.cast) : undefined}>
                 {surface.lines.map((line) => (
                   <span
                     class:list={[
@@ -75,6 +79,15 @@ import { nightCodeTheme } from './night-code-theme';
                   </span>
                 ))}
               </div>
+              {surface.screenshot ? (
+                <Image
+                  src={surface.screenshot.src}
+                  alt={surface.screenshot.alt}
+                  widths={[640, 1044, 2088]}
+                  sizes="(min-width: 1024px) 600px, 100vw"
+                  class="mx-5 mb-5 block h-auto w-[calc(100%-2.5rem)] rounded-md border border-night-edge"
+                />
+              ) : null}
             </div>
           ))
         }
@@ -91,6 +104,44 @@ import { nightCodeTheme } from './night-code-theme';
 </div>
 
 <script>
+  import 'asciinema-player/dist/bundle/asciinema-player.css';
+  import type { Player } from 'asciinema-player';
+
+  const players = new WeakMap<HTMLElement, Player>();
+
+  // play starts the panel's cast, creating its player on first use, and
+  // pause stops it when another tab takes over.
+  async function play(panel: HTMLElement) {
+    const host = panel.querySelector<HTMLElement>('[data-cast]');
+    if (!host) return;
+    const existing = players.get(host);
+    if (existing) {
+      await existing.play();
+      return;
+    }
+    const src = host.dataset.cast;
+    if (!src) throw new Error(`surface tabs: empty data-cast in ${panel.id}`);
+    const { create } = await import('asciinema-player');
+    host.replaceChildren();
+    players.set(
+      host,
+      create(src, host, {
+        autoPlay: true,
+        loop: true,
+        fit: 'width',
+        controls: 'auto',
+        theme: 'night',
+        terminalFontFamily: '"Fira Code", ui-monospace, monospace',
+      }),
+    );
+  }
+
+  function pause(panel: HTMLElement) {
+    const host = panel.querySelector<HTMLElement>('[data-cast]');
+    const player = host ? players.get(host) : undefined;
+    if (player) void player.pause();
+  }
+
   function wire(root: HTMLElement) {
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     if (tabs.length === 0) throw new Error('surface tabs: no tabs found');
@@ -105,7 +156,13 @@ import { nightCodeTheme } from './night-code-theme';
         const selected = tab === next;
         tab.setAttribute('aria-selected', String(selected));
         tab.tabIndex = selected ? 0 : -1;
-        panelFor(tab).hidden = !selected;
+        const panel = panelFor(tab);
+        panel.hidden = !selected;
+        if (selected) {
+          play(panel).catch((error) => console.error('surface tabs: cast failed', error));
+        } else {
+          pause(panel);
+        }
       }
       if (focus) next.focus();
     };
@@ -127,3 +184,28 @@ import { nightCodeTheme } from './night-code-theme';
   }
   document.querySelectorAll<HTMLElement>('[data-surface-tabs]').forEach(wire);
 </script>
+
+<style is:global>
+  /* asciinema-player theme on the night tokens (src/styles/landing.css). The
+     extra .ap-player raises specificity over the player's own defaults. */
+  .ap-player.asciinema-player-theme-night {
+    --term-color-foreground: #f8fafc;
+    --term-color-background: #151b33;
+    --term-color-0: #0b1023;
+    --term-color-1: #f87171;
+    --term-color-2: #4ade80;
+    --term-color-3: #fbbf24;
+    --term-color-4: #60a5fa;
+    --term-color-5: #a78bfa;
+    --term-color-6: #38bdf8;
+    --term-color-7: #cbd5e1;
+    --term-color-8: #64748b;
+    --term-color-9: #fca5a5;
+    --term-color-10: #86efac;
+    --term-color-11: #fde68a;
+    --term-color-12: #93c5fd;
+    --term-color-13: #c4b5fd;
+    --term-color-14: #7dd3fc;
+    --term-color-15: #f8fafc;
+  }
+</style>
