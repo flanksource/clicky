@@ -5,6 +5,70 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.110](https://github.com/flanksource/clicky/compare/v1.21.109...v1.21.110) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cache:** cache.RowsFunc and registry Rows callbacks now take a registry.Request argument in addition to the context; existing implementations must add the parameter.
+
+Claude-Session-Id: 09cf35ef-3d1c-4823-a412-73babf1984eb
+* **cache:** registry.RegisterRows and Registry.RegisterChanges are removed. Sources take a context.Context instead of *http.Request, and must be migrated to NewResource(...).Rows(...).Changes(...).RegisterIn or Register.
+
+Also adds Write.ExpireAt (PXAT) to conditional batches, and batch SET rejects it, pointing callers to ConditionalBatch.
+
+Claude-Session-Id: 09cf35ef-3d1c-4823-a412-73babf1984eb
+
+### ♻️ Code Refactoring
+
+* **cache:** move cache registry into registry package and export ChangeFeed.ReadPage ([c516898](https://github.com/flanksource/clicky/commit/c516898612777f270b369b415f9cf5aac01680ec))
+
+
+### ✅ Tests
+
+* **cache:** wait for the background seed before asserting L0 answers ([ab0ec3c](https://github.com/flanksource/clicky/commit/ab0ec3c22257c3f1c95abcc2904604d42bdc91ae))
+
+
+### ✨ Features
+
+* **cache:** add adaptive prewarmed L0 tier with ref-based ranking to collection ([df89a5b](https://github.com/flanksource/clicky/commit/df89a5b208ddeab4b0b08cec079c8321bb23fa94))
+* **cache:** add an indexed memory store ([b14a296](https://github.com/flanksource/clicky/commit/b14a296acdc30fb359c3d031728fefb81a54d85e))
+* **cache:** Add change cursor header, sorted-set ranking, and touched/dropped change kinds ([dc6b455](https://github.com/flanksource/clicky/commit/dc6b455b272fc370c8f167cd5e582a8e82716201))
+* **cache:** add indexed write-through collection with changelog follow and entity filters ([8edfb88](https://github.com/flanksource/clicky/commit/8edfb8811b0e4b3c7e24fb89852e728c40a9a132))
+* **cache:** add prewarm of highest-ranked records into a collection L0 ([eab72f9](https://github.com/flanksource/clicky/commit/eab72f9c29e415faebd21516fb72ffa3070bdbe7))
+* **cache:** add read-through source, write-back L2 and expiry anchors to collection ([20ffb77](https://github.com/flanksource/clicky/commit/20ffb77f12a9ac2273b8feea0064d196a44f5345))
+* **cache:** add scope drop, hit counters, and ref-based retention to collection ([486dc89](https://github.com/flanksource/clicky/commit/486dc89604ddfe9fc1aeec73aecfac1c6d2ac193))
+* **cache:** add tiered queries and change streams ([098f790](https://github.com/flanksource/clicky/commit/098f790ab24348b9b9fb17b2ba619408c2d9070f))
+* **cache:** compile and extend registry filters ([467bc4a](https://github.com/flanksource/clicky/commit/467bc4aaa1b1b4adfe948430d8bc17b9feeda95b))
+* **cache:** replace registry row sources with a resource builder and add lookup ([7aa5d49](https://github.com/flanksource/clicky/commit/7aa5d498bd0d5a2d6d89b431c96f8d141d5a5b29))
+* **exec:** expose bounded output tails with offsets independent of stream writers ([69d74d8](https://github.com/flanksource/clicky/commit/69d74d8d1b63ee1cda4c8ef164dc71db18a1bdf1))
+* **rpc:** tag list search parameters with the search role ([3fb0216](https://github.com/flanksource/clicky/commit/3fb02169314389bf618e53878636d7d3462d63a6))
+* **valkey:** add server timing metrics and absolute expiry for conditional writes ([3ce0711](https://github.com/flanksource/clicky/commit/3ce0711ba1274017bffe19f4f105e584f281c16b))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** decode match filter values once and batch cache head reads ([f7755ff](https://github.com/flanksource/clicky/commit/f7755ff9f059a360dab112c95250ace98a2df63d))
+* **cache:** fix memory cache byte accounting and expiry handling during loads and eviction ([18d3b0a](https://github.com/flanksource/clicky/commit/18d3b0a8eef4ff0bc6dbd4db4727eb4faf6f6b28))
+* **cache:** fix stale victim eviction when key expires during compute ([deb49de](https://github.com/flanksource/clicky/commit/deb49dee90a64c75c0c00ba5d78ce7ee74e20ccb))
+* **cache:** keep decoded snapshots in memory and query typed rows ([e3976b1](https://github.com/flanksource/clicky/commit/e3976b12d44e16690d2ec3a087e6517e119574bb))
+* **cache:** return an error from ResourceBuilder.Register instead of panicking ([4a01639](https://github.com/flanksource/clicky/commit/4a01639c0e9d4e394aad639b1990e4792556dd63))
+* **deps:** tidy nested modules so the release pin step passes ([ffc912d](https://github.com/flanksource/clicky/commit/ffc912da3c9ff3d45040ca06c05458a73ec393d8))
+* **rpc:** keep declared filters named like search as filters ([0169a87](https://github.com/flanksource/clicky/commit/0169a875e1b6cb62f4ed1162fe9fad7523bf4329))
+
+
+### 📚 Documentation
+
+* **docs:** Add cache guide, Node 24 docs build, and asciinema TUI cast ([913c3be](https://github.com/flanksource/clicky/commit/913c3be55327cab816598c8db1cbbe7fd41b5061))
+
+
+### 🔧 Maintenance
+
+* update generated and lock files ([53de44d](https://github.com/flanksource/clicky/commit/53de44da0d3f7d8b09e06e121ffc803e1ce5b51d))
+* **cache:** merge main and align SWR module pin ([048691d](https://github.com/flanksource/clicky/commit/048691dafa0655d8311633cb8da0ec8b17372b65))
+* **deps:** bump dompurify ([590f420](https://github.com/flanksource/clicky/commit/590f420ad65b0b5ba7aceb48cf5fc251d8456ae7))
+* **docs:** Remove stale generated how-clicky-works diagram HTML files ([8f158d4](https://github.com/flanksource/clicky/commit/8f158d444be716d866feb8aab5ed8f4e99831561))
+
 ## [1.21.109](https://github.com/flanksource/clicky/compare/v1.21.108...v1.21.109) (2026-12-09)
 
 
