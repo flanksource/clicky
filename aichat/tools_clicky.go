@@ -34,6 +34,8 @@ type CobraToolProviderOptions struct {
 	// the call's context (entity.WorkingDirFromContext) instead of the command's
 	// flag variable; see rpc.ExecutorConfig.WorkingDirFlag.
 	WorkingDirFlag string
+	// WorkingDirRoot is the trusted absolute root required for WorkingDirFlag.
+	WorkingDirRoot string
 }
 
 // CobraToolProvider projects Clicky RPC operations into Captain's provider-
@@ -68,7 +70,7 @@ func NewCobraToolProvider(options CobraToolProviderOptions) (*CobraToolProvider,
 		service: service,
 		executor: rpc.NewCommandExecutor(service, &rpc.ExecutorConfig{
 			Enabled: true, SkipPreRun: true, PathPrefix: config.PathPrefix,
-			WorkingDirFlag: options.WorkingDirFlag,
+			WorkingDirFlag: options.WorkingDirFlag, WorkingDirRoot: options.WorkingDirRoot,
 		}),
 		filter:     options.Filter,
 		policy:     options.Policy,
@@ -156,7 +158,7 @@ func (p *CobraToolProvider) addWorkingDirProperty(op *rpc.RPCOperation, schema m
 		return fmt.Errorf("operation %q declares its own %q flag, which collides with the per-call working directory", op.Name, p.workingDir)
 	}
 	properties[p.workingDir] = map[string]any{
-		"type": "string", "description": "Absolute directory this call runs in",
+		"type": "string", "description": "Absolute directory within the configured working directory root",
 	}
 	return nil
 }

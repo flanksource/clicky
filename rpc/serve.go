@@ -37,6 +37,9 @@ type ExecutorConfig struct {
 	// entity.WorkingDirFromContext, so it never reaches a shared flag variable.
 	// Empty leaves the flag to the command like any other.
 	WorkingDirFlag string
+	// WorkingDirRoot is required to accept WorkingDirFlag values. It must be
+	// an absolute directory in a tree whose paths are controlled by the host.
+	WorkingDirRoot string
 }
 
 // ServeConfig holds configuration for the OpenAPI serve command
