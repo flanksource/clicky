@@ -959,6 +959,42 @@ func TestParamRole(t *testing.T) {
 			isListOp: true,
 			want:     "limit",
 		},
+		{
+			name:     "search query on list op",
+			param:    RPCParameter{Name: "search", In: "query"},
+			isListOp: true,
+			want:     "search",
+		},
+		{
+			name:     "q query on list op",
+			param:    RPCParameter{Name: "q", In: "query"},
+			isListOp: true,
+			want:     "search",
+		},
+		{
+			name:     "query query on list op",
+			param:    RPCParameter{Name: "query", In: "query"},
+			isListOp: true,
+			want:     "search",
+		},
+		{
+			name:           "search on lookup list op stays search, not filter",
+			param:          RPCParameter{Name: "search", In: "query"},
+			supportsLookup: true,
+			isListOp:       true,
+			want:           "search",
+		},
+		{
+			name:  "search query on non-list op gets no role",
+			param: RPCParameter{Name: "search", In: "query"},
+			want:  "",
+		},
+		{
+			name:     "search path parameter gets no role",
+			param:    RPCParameter{Name: "search", In: "path"},
+			isListOp: true,
+			want:     "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

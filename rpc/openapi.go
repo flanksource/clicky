@@ -123,6 +123,8 @@ type ClickyParameterMeta struct {
 	//   - "offset"     — drives DataTable pagination's page.
 	//   - "time-from"  — left edge of a time-range picker.
 	//   - "time-to"    — right edge of a time-range picker.
+	//   - "search"     — the list's free-text search input (`search`, `q` or
+	//                    `query` on a list op), sent to the server.
 	//   - "positional" — the command's positional argument (operation input
 	//                    schemas only); the terminal form always shows it.
 	Role string `json:"role,omitempty"`
@@ -600,7 +602,8 @@ func operationFilterRefs(op RPCOperation) map[string]string {
 
 // ParamRole classifies a parameter within its operation, deriving the
 // supportsLookup/isListOp signals from the operation's Clicky metadata. Returns
-// the UI role ("limit", "offset", "time-from", "time-to", "filter") or "".
+// the UI role ("sort", "order", "limit", "offset", "time-from", "time-to",
+// "search", "filter") or "".
 func ParamRole(op RPCOperation, param RPCParameter) string {
 	if op.Clicky != nil && op.Clicky.Verb == "action" && param.In == "query" && operationFilterRefs(op)[param.Name] != "" {
 		return "filter"
@@ -617,7 +620,9 @@ func ParamRole(op RPCOperation, param RPCParameter) string {
 // Pagination roles ("limit", "offset") apply only on list operations because
 // non-list ops that happen to take a literal `limit` flag would otherwise be
 // hijacked. Time-range roles trigger on the conventional `since`/`from` and
-// `to`/`until` names used across the codebase.
+// `to`/`until` names used across the codebase, and the free-text "search"
+// role on `search`/`q`/`query`, so the UI searches the server instead of
+// matching only the page it holds.
 //
 // "filter" is assigned to any remaining query-string parameter on a list op
 // that declares SupportsLookup — that flag is the signal that the entity
@@ -643,6 +648,8 @@ func paramRole(param RPCParameter, supportsLookup, isListOp bool) string {
 			return "time-from"
 		case "to", "until":
 			return "time-to"
+		case "search", "q", "query":
+			return "search"
 		}
 	}
 	if isListOp && supportsLookup {
