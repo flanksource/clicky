@@ -45,6 +45,7 @@ func (c *CobraExecutableCommand) Name() string     { return c.cmd.Name() }
 func (c *CobraExecutableCommand) RootName() string { return rootCommand(c.cmd).Name() }
 func (c *CobraExecutableCommand) Runnable() bool   { return c.cmd.Runnable() }
 func (c *CobraExecutableCommand) Hidden() bool     { return c.cmd.Hidden }
+func (c *CobraExecutableCommand) ServedOnly() bool { return entity.IsServedOnly(c.cmd) }
 
 func (c *CobraExecutableCommand) IsBoolFlag(name string) bool {
 	f := c.cmd.Flags().Lookup(name)

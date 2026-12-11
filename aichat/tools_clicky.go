@@ -381,7 +381,9 @@ func findings(data any, response *rpc.ExecutionResponse) string {
 }
 
 func toolableOperation(op *rpc.RPCOperation) bool {
-	if op == nil || op.Command == nil || !op.Command.Runnable() || op.Command.Hidden() {
+	// A served-only command is hidden from the CLI only; like the MCP registry,
+	// offer it as a tool. Any other hidden command stays out.
+	if op == nil || op.Command == nil || !op.Command.Runnable() || (op.Command.Hidden() && !op.Command.ServedOnly()) {
 		return false
 	}
 	for _, candidate := range operationCommandNames(op) {

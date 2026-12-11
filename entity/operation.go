@@ -175,6 +175,11 @@ type Config struct {
 	AutoGeneratePaths bool
 	// DefaultTags are applied to all operations.
 	DefaultTags []string
+	// Include, when set, keeps only the operations it accepts. Everything built
+	// from the converted tree — executor routes, the OpenAPI document and the
+	// /api/entities route annotations — sees the same filtered set, so a host
+	// can serve part of a mixed tree (e.g. only entity operations) consistently.
+	Include func(*RPCOperation) bool
 }
 
 // DefaultConfig returns a sensible default configuration.
@@ -238,6 +243,10 @@ type ExecutableCommand interface {
 	Runnable() bool
 	// Hidden reports whether the command is hidden from help/listing.
 	Hidden() bool
+	// ServedOnly reports whether the command, or a command it is nested under,
+	// is marked served-only (see MarkServedOnly). Such a command is hidden from
+	// the CLI but still belongs on the served surfaces: routes, MCP and AI tools.
+	ServedOnly() bool
 
 	// IsBoolFlag reports whether the named flag is a boolean flag. Used by the
 	// CLI-string reconstruction to render "--flag" vs "--flag=value".
