@@ -3,21 +3,15 @@ title: Core concepts
 description: How entities, operations, filters and surfaces fit together.
 ---
 
+import Figure from '../../components/docs/Figure.astro';
+
 clicky keeps **one registry** of entities and operations. The CLI, the HTTP executor, the OpenAPI document, the clicky-ui explorer and the MCP server are all projections of that registry. No surface has its own copy of the handlers.
 
-```
- NewEntity(...).Register()           AddCommand / RegisterSubCommand
-            │                                     │
-            ▼                                     ▼
-     entity registry  ───── GenerateCLI ────▶  cobra command tree
-                                                  │
-                     ┌────────────────────────────┼─────────────────────────┐
-                     ▼                            ▼                         ▼
-                CLI (cobra)             rpc: OpenAPI + /api/v1         mcp: tools
-                                          │
-                                          ▼
-                                   clicky-ui explorer
-```
+<Figure
+  name="concepts-registry"
+  width={1200}
+  caption="Entities fill the registry, and GenerateCLI turns it into the cobra command tree that hand-written commands join. The CLI, the rpc executor with its OpenAPI document and the MCP tools all project that tree; the clicky-ui explorer reads the OpenAPI document. Every surface reduces a call to the same flag map."
+/>
 
 ## Vocabulary
 

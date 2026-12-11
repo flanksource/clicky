@@ -3,6 +3,9 @@
 // the registration is an excerpt of internal/entitydemo/filters.go, and the
 // outputs were captured by running that example (`go run ./enitity …` from
 // examples/). Re-capture them when the example changes; do not hand-edit values.
+// The explorer screenshot is `entity-demo serve-ui` at /stack, 1100x400 at 2x,
+// light theme, sidebar collapsed, captured as the <main> element only.
+import explorerStack from '../../assets/landing/explorer-stack.png';
 
 // Docs pages the landing page links to, as Starlight entry ids. index.astro
 // checks each one against the docs collection and fails the build on a typo.
@@ -53,7 +56,17 @@ const cmd = (text: string): TranscriptLine => ({ kind: 'cmd', text });
 const note = (text: string): TranscriptLine => ({ kind: 'note', text });
 const out = (block: string): TranscriptLine[] => block.split('\n').map((text) => ({ kind: 'out', text }));
 
-export type Surface = { id: string; tab: string; caption: string; lines: TranscriptLine[] };
+// cast is a root-relative asciicast in public/ (make docs-site-casts records
+// it). When set, the panel plays it; lines stay as the no-JavaScript fallback.
+// screenshot is a capture of the running example, shown after the lines.
+export type Surface = {
+  id: string;
+  tab: string;
+  caption: string;
+  lines: TranscriptLine[];
+  cast?: string;
+  screenshot?: { src: ImageMetadata; alt: string };
+};
 
 export const SURFACES: Surface[] = [
   {
@@ -82,6 +95,31 @@ Flags:
       --tags strings       Return only stacks containing all of these tags
       --team string        Team slug or canonical backend team id`),
       note('  …'),
+    ],
+  },
+  {
+    id: 'tui',
+    tab: 'TUI',
+    caption: 'An interactive form for any command with -i',
+    cast: '/casts/stack-restart-i.cast',
+    lines: [
+      cmd('entity-demo stack restart -i'),
+      ...out(`stack restart
+Restart a stack and record synthetic audit metadata
+
+  id      stk-001
+› ▾ Advanced  2 options · 2 set
+    drain   Yes
+    reason  manual
+
+  Submit
+
+enter collapse • tab next • shift+tab back • esc esc quit • ctrl+s submit`),
+      note('# ctrl+s runs the command with the answers'),
+      ...out(`Action: restart
+Ids: stk-001
+Reason: manual
+Drain: true`),
     ],
   },
   {
@@ -141,6 +179,43 @@ stack restart
   reason   string    optional   default: manual`),
       note('# also: stack list, get, create, update, delete, pause'),
       cmd('entity-demo mcp serve'),
+    ],
+  },
+  {
+    id: 'ui',
+    tab: 'UI',
+    caption: 'The clicky-ui explorer, embedded and served',
+    lines: [
+      cmd('entity-demo serve-ui'),
+      ...out(`🚀 Entity UI listening on http://localhost:8080`),
+      note('# /stack: the filter bar, action buttons and table below'),
+      note('# come from the same filters, actions and pretty tags'),
+    ],
+    screenshot: {
+      src: explorerStack,
+      alt: 'The clicky-ui explorer at /stack: Create, Seed, Summary and Pause action buttons, a filter bar with Filter, Include archived, Region and a date range, and a table of stacks with Id, Name, Team, Cluster, Status, Region, Tags, Version and Last deploy columns.',
+    },
+  },
+  {
+    id: 'chat',
+    tab: 'AI Chat',
+    caption: 'LLM tools for the built-in AI chat, with permissions',
+    // Method and hints from GET /api/chat/tools; the permission column is what
+    // captain resolves them to, pinned by entitydemo's chat_permissions test.
+    lines: [
+      cmd('curl -s localhost:8080/api/chat/tools'),
+      note('# 33 tools, one per operation; the stack tools resolve to:'),
+      ...out(`TOOL            METHOD  HINTS        PERMISSION
+stack           GET     read-only    allow
+stack_get       GET     read-only    allow
+stack_create    POST                 ask
+stack_update    PUT     destructive  ask
+stack_delete    DELETE  destructive  ask
+stack_restart   POST                 ask
+stack_pause     POST                 ask`),
+      note('# allow runs at once; ask pauses the chat for approval'),
+      note('# reads allow, writes ask, unless an action sets'),
+      note('#   .WithToolPermission(entity.ToolPermissionOn)'),
     ],
   },
 ];

@@ -1,0 +1,100 @@
+---
+title: In-process cache
+description: memory.Cache, memory.EncodedCache and memory.Store — typed values in process memory, ordered key ranges from a B-tree index, and entry and byte limits.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+`github.com/flanksource/clicky/cache/memory` is a cache for one process. It needs no store or server, and it is the L1 that [collections](/cache/collection/) keep in each process.
+
+```go
+type Order struct {
+	ID         string
+	TotalCents int
+}
+
+orders, err := memory.NewCache[Order](memory.Options{MaxEntries: 10_000})
+if err != nil {
+	return err
+}
+if err := orders.Set(ctx, "tenant-a:orders:001", Order{ID: "001", TotalCents: 1250}, time.Minute); err != nil {
+	return err
+}
+order, err := orders.Get(ctx, "tenant-a:orders:001") // cache.ErrKeyNotFound on a miss
+
+for entry, err := range orders.Range(ctx, memory.RangeRequest{Prefix: "tenant-a:orders:"}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(entry.Key, entry.Value.TotalCents) // ascending key order
+}
+```
+
+## Structure
+
+<Figure
+  name="cache-memory-structure"
+  width={1320}
+  caption="Values live in a concurrent in-memory map. A B-tree of live keys serves ordered ranges. With a byte limit or an explicit eviction policy, two more B-trees order the entries by size and by deadline."
+/>
+
+- **Values.** Each key maps to a record in a concurrent in-memory map: the value, the write's TTL, a generation id and the measured size. Values are stored and returned by plain Go assignment. A cached map, slice or pointer is shared with every reader, so treat cached values as immutable or synchronize their mutation yourself.
+- **Key index.** A [tidwall B-tree](https://github.com/tidwall/btree) maps every live key to its generation id. A key is added when its record is admitted and removed when the record is deleted, so the index never lists an evicted key.
+- **Capacity.** With `MaxBytes`, or an explicit `EvictionPolicy`, the cache tracks every entry in two more B-trees: one ordered by size and one by deadline. Without them, `MaxEntries` is enforced by a frequency and recency admission policy.
+
+## Reading
+
+| Method | Behaviour |
+| --- | --- |
+| `Get(ctx, key)` | The live value, or `cache.ErrKeyNotFound` |
+| `MGet(ctx, keys)` | One `Entry` per key in input order. `Found` tells a cached zero value from a miss |
+| `Range(ctx, RangeRequest)` | Live entries in ascending bytewise key order |
+| `Rows(ctx, RangeRequest)` | The values of a range, as a [registry](/cache/registry/) row source |
+| `GetOrLoad(ctx, key, loader)` | The cached value, or one loaded through `loader`. Concurrent loads of a key share one call |
+| `Stats()` | Hit, miss, eviction and load counters |
+
+`RangeRequest` intersects a literal `Prefix` with an inclusive `Start` and an exclusive `End`. Empty fields leave that side open. `Range` takes a copy-on-write snapshot of the key index when iteration starts, then reads each value as it reaches its key. You can write to the cache while you iterate. A key written after the snapshot is not visited, and a key removed after it is skipped. Range reads do not count as accesses, so a scan does not disturb the admission and eviction policy.
+
+A prefix that matches the tenant, or another authorization boundary, makes `Rows` a safe row source for a registry resource:
+
+```go
+registry.NewResource[Order]("orders").Rows(func(ctx context.Context) (iter.Seq2[Order, error], error) {
+	tenant, err := tenantFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return orders.Rows(ctx, memory.RangeRequest{Prefix: tenant + ":orders:"}), nil
+}).Register()
+```
+
+## Writing and expiry
+
+`Set(ctx, key, value, ttl)` with a positive `ttl` expires the key after it. A zero `ttl` keeps the key until it is evicted. `Expire` changes a live key's TTL, and a non-positive TTL clears it. `Del` removes a key and succeeds when it is absent.
+
+## Limits and eviction
+
+| Options | Eviction |
+| --- | --- |
+| `MaxEntries` only | a frequency and recency admission policy |
+| `MaxBytes` (with or without `MaxEntries`) | `EvictLargest` by default: the largest payload goes first |
+| `EvictionPolicy: EvictSmallest` | the smallest payload goes first. Needs `MaxBytes` or `MaxEntries` |
+
+When a write takes the cache over either limit, it first removes an entry whose deadline has passed, then evicts in size order until the cache is within both limits. Ties in size are broken by key. A single value larger than `MaxBytes` is rejected before the cache changes.
+
+Strings and byte slices are measured by their length. Any other value type needs a `SizeBytes() int64` method (`memory.Sizable`) to be stored under a byte limit. Values are measured on `Set`, so `Set` a value again after its size changes.
+
+## Encoded values
+
+`memory.NewEncodedCache[V](opts, filter)` stores each value as JSON bytes and decodes a fresh copy on every read, so callers can modify what they get back. Pass `nil` for plain JSON, or a byte filter such as `codec.NewZstd(maxDecodedBytes)` to compress. Byte limits measure the stored bytes, so compression stretches a byte budget at the cost of a decompression per read (see [Performance](/cache/benchmarks/#in-process-cache)).
+
+```go
+zstd, err := codec.NewZstd(4 << 20) // refuse to decode more than 4 MiB
+if err != nil {
+	return err
+}
+reports, err := memory.NewEncodedCache[Report](memory.Options{MaxBytes: 256 << 20}, zstd)
+```
+
+## `memory.Store`
+
+`memory.New(opts)` adapts the same cache to `cache.Store`: byte values plus sorted sets, with `Range` over string keys. Each sorted set counts as one entry, and weighs its members' bytes plus eight bytes per score. `Get` and `Range` return copies, so callers may modify the bytes they read. Use it when a domain store written against `cache.Store`, such as `prompt.Store` or `metrics.Timeseries`, needs limits or ordered scans in one process.

@@ -1,0 +1,96 @@
+---
+title: Writes and followers
+description: How a collection write commits atomically with its changelog event, how other processes follow the changelog, and how index snapshots and resyncs work.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+A [collection](/cache/collection/) keeps every process's L1 and indexes consistent with L2 through two mechanisms. Each write is one guarded batch that commits the record, its revision and a changelog event together. Each process follows the changelog and re-reads the records other processes changed.
+
+<Figure
+  name="cache-collection-write"
+  width={1320}
+  caption="Process A's Put commits the payload, revision and changelog event in one guarded call. Process B's follower reads the event and re-reads the record it holds."
+/>
+
+## Writes
+
+| Method | Does |
+| --- | --- |
+| `Put(ctx, value)` | stores `value` at its key, replacing whatever the record held |
+| `Update(ctx, key, func(*T) error)` | reads the current record from L2, applies the function and stores the result, guarded on the revision it read. A missing record is `ErrNotFound`. The function may not change the record's key |
+| `Delete(ctx, key)` | removes the record. Deleting a missing record succeeds |
+| `Warm(ctx, iter.Seq2[T, error])` | `Put`s each value in turn and stops at the first error |
+| `Evict(ctx, keys...)` | drops records from this process's L1 only. The next read loads them from L2 |
+| `MarkStale(ctx, keys...)` | keeps records in L1, but makes the next `Get` re-read them from L2 |
+
+Every L2 write follows the same path:
+
+1. Read the record's revision from `{ns}:v:<scope>:<id>`: the current one for `Update` and `Delete`, the latest for `Put`.
+2. Add the id to `{ns}:m:<scope>` and the scope to `{ns}:scopes`, and extend both sets' TTLs. This happens before the record is written, so no reader that lists the scope can miss it. A member whose payload is missing is pruned when a reader finds it.
+3. `Apply` one guarded batch: if the revision key still holds the revision read in step 1, write the next revision, write or delete the payload, and append an `added`, `updated` or `removed` event to `{ns}:changes`. On Valkey this is a single Lua call.
+4. Observe the result locally: update L1 and the scope's index, then call the `Listen` callbacks.
+
+If the guard fails, another writer committed first. The write backs off, with jitter around a ceiling that doubles from 1ms, and retries from step 1. After 12 conflicts it returns `collection.ErrConflict`. `Update` re-runs its function on the newer value, so concurrent updates in different processes never lose each other's changes.
+
+A delete keeps the revision key as a tombstone until its TTL expires. A record re-created in that time continues from the old revision, so a follower never mistakes the new record for one it already holds.
+
+On Valkey, `Put` costs six round trips: the revision read, two `ZADD`s, two `EXPIRE`s and the batch. See [Performance](/cache/benchmarks/#collections) for what that costs on a loopback server.
+
+## Listeners
+
+```go
+cancel := runs.Listen(func(change collection.Change[Run]) {
+	// change.Kind is cache.Added, cache.Updated or cache.Removed.
+	// change.Value is the zero value for a removal.
+	hub.Publish("runs", change.Key, change.Revision)
+})
+defer cancel()
+```
+
+`Listen` calls its function for every change this process observes, local writes and changes the follower delivers alike. Each call comes after L1 and the index hold the change, and the calls run one at a time, in the order this process observed the changes. A change is reported only when it alters what this process held: a follower re-reading a record at the revision it already holds reports nothing. Records that age out of the L1 window are not reported. The function must not write to the collection, because it runs while other changes wait.
+
+## Following the changelog
+
+`New` finds the end of `{ns}:changes`, and a background follower then reads every event after it:
+
+- On a store that implements `cache.ChangeWatcher`, such as Valkey, the follower blocks on the stream for up to 5s at a time and wakes as soon as an event arrives. On other stores it polls every `PollInterval`, 250ms by default.
+- For each event it re-reads the record only if this process holds it: the record's scope index is loaded or loading, or L1 has the record. Other events only move the cursor forward.
+- An event naming the revision this process already holds, as after its own write, is skipped: L2 never commits one revision of a record twice.
+- A `touched` event re-ranks the ids it names in a [ranked collection](/cache/collection-prewarm/#ranking-by-last_ref), and is skipped by one without a ref.
+- A `dropped` event from [`DropScope`](/cache/collection-lifetimes/#drop-a-scope) re-reads the ids it names that this process holds, or unloads the whole scope when it names no ids.
+- A failed read goes to `OnError`, and the follower retries after `PollInterval`. `OnError` is required, because a follower that fails silently would serve stale data.
+
+On a store that implements `cache.ChangeTailer`, such as Valkey, `New` reads the log's last cursor in one round trip (`XREVRANGE … COUNT 1`), so starting a collection costs the same whatever `ChangeRetention` is: about 56µs on a loopback Valkey with 10,000 events retained. On other stores it reads the retained log from its start, 256 events per call.
+
+### Resyncs
+
+If the changelog was trimmed past the follower's cursor, some events were lost to this process. The follower drops every loaded index and every L1 record, restarts at the log's end and reports the resync to `OnError`. The next read of each scope rebuilds it from L2. A resync is correct but expensive, so size `ChangeRetention` to cover all writes, from every process, made during the longest pause a follower can see. A single in-process writer outran the default 10,000 events within one 250ms poll in the [benchmarks](/cache/benchmarks/#collections). A blocking follower on Valkey wakes on each event and is much harder to outrun.
+
+## Index snapshots
+
+Without snapshots, the first query of a scope in each new process reads every record of the scope from L2. A `SnapshotPolicy` persists each loaded scope's index (its members, the index schema hash and the changelog cursor it reflects) to `{ns}:idx:<scope>`, compressed with zstd:
+
+```go
+collection.Options[Run]{
+	Snapshot: collection.SnapshotPolicy{
+		Every:    1000,            // after this many index changes
+		Interval: 5 * time.Minute, // or this long, if anything changed
+		Lease:    30 * time.Second,
+	},
+}
+```
+
+A process writes a snapshot after it rebuilds a scope, after `Every` changes or `Interval` with changes, and on `Close`. Only the process that holds the scope's writer lease, `{ns}:idx:<scope>:writer`, writes. The write is guarded on the stored cursor, so a snapshot never replaces a newer one.
+
+A process loading a scope reads the snapshot when its schema matches the collection's: the index schema hash and, in a [prewarmed](/cache/collection-prewarm/) collection, the `Count`, `Bytes`, `Since`, `MinCount` and `MinSince` bounds, so changing a bound invalidates the snapshot. It installs the snapshot, then re-reads only the records the changelog names after the snapshot's cursor. If that cursor has been trimmed, or the schema changed, it rebuilds from the records instead.
+
+On a loopback Valkey, loading four scopes of 10,000 records took 20ms from snapshots and 44ms from the records. In process, against `cache.NewMemory()`, the rebuild was the faster of the two, because reading records costs no round trips. Snapshots pay off when L2 is across a network.
+
+## Change feeds
+
+`Changes()` returns a `cache.ChangeFeed` over the collection's changelog, for a [registry resource](/cache/registry/#subscribe-to-changes) or another cross-process reader. `Changes()` carries every event as it is, `touched` and `dropped` included. `Collection.Resource` binds it to each caller, drops changes in scopes the caller may not read, drops `touched` events, and expands each `dropped` batch into one `removed` change per record.
+
+## Closing
+
+`Close(ctx)` stops background source refreshes, the follower, and the prewarm and refresh loops. It then writes the accesses not yet flushed, releases this process's refresh leases, writes the loaded scopes' snapshots when a policy is set, and drains any [write-back](/cache/collection-lifetimes/#write-back-to-l2) queue. It does not wait for a blocked `XREAD` on Valkey: a cancelled watch returns at once.

@@ -1,0 +1,51 @@
+# Drives `entity-demo stack restart -i` for the landing page's TUI cast.
+# Record with: make docs-site-casts
+set timeout 180
+set root [file normalize [file join [file dirname [info script]] ../../..]]
+
+proc type {text} {
+	foreach char [split $text ""] {
+		send_user -- $char
+		after 70
+	}
+}
+
+# Compile before recording, so the cast does not show a build pause.
+exec go -C $root/examples/enitity run . --help
+
+send_user -- "\033\[32m\$\033\[0m "
+after 600
+type "entity-demo stack restart -i"
+after 500
+send_user -- "\r\n"
+
+spawn -noecho go -C $root/examples/enitity run . stack restart -i
+expect "› id"
+after 1200
+send "\r"
+expect "stk-003"
+after 900
+send "\033\[B"
+after 700
+send "\r"
+expect "› ▸ Advanced"
+after 1000
+send "\r"
+expect "reason"
+after 1000
+send "\t"
+expect "› drain"
+after 900
+send "\t"
+expect "› reason"
+after 800
+send "\025"
+after 400
+foreach char [split "deploy" ""] {
+	send -- $char
+	after 110
+}
+after 1200
+send "\x13"
+expect eof
+after 2500

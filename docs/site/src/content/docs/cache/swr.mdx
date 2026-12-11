@@ -1,0 +1,125 @@
+---
+title: Stale-while-revalidate
+description: swr.Cache — revisioned snapshots of another system's data, shared across processes, served fresh then stale under an adaptive freshness policy.
+---
+
+import Figure from '../../../components/docs/Figure.astro';
+
+`github.com/flanksource/clicky/cache/swr` caches observations of data your service does not own: issues from a tracker, repositories from a forge, anything you read through someone else's API. Each observation carries the source's revision. The cache shares it across processes through a `cache.ConditionalStore` and keeps hot copies in a local in-memory tier. It serves an observation while it is fresh, and keeps serving it marked stale while you revalidate.
+
+The caller owns everything that touches the source: which ids to refresh and when, the upstream queries, the decision to serve stale data, and authorization. The cache owns the storage, the freshness bookkeeping and atomic publication.
+
+```go
+snapshots, err := swr.New[Issue](swr.Config{
+	Shared: valkey.NewStore(client).(cache.ConditionalStore), // or cache.NewMemory()
+	Policy: swr.Policy{
+		FreshFor: time.Minute, MaxFreshFor: time.Hour, StaleFor: 72 * time.Hour,
+		MaxLocalAge: 2 * time.Hour, MaxSharedAge: 7 * 24 * time.Hour,
+	},
+})
+if err != nil {
+	return err
+}
+scope := swr.Scope{Prefix: "app:issues:v1:" + tenant, Group: connectionFingerprint}
+
+err = snapshots.Revalidate(ctx, scope, swr.Refresh[Issue]{IDs: ids,
+	Load: func(ctx context.Context, known map[string]string) (map[string]swr.Loaded[Issue], error) {
+		return fetchIssues(ctx, known) // id → {Data, Revision} or {Deleted: true}
+	}})
+
+found, err := snapshots.Lookup(ctx, scope, ids) // only eligible ids; a missing id is a miss
+for id, value := range found {
+	if value.State == swr.Stale {
+		schedule(id) // serve it now, revalidate in the background
+	}
+}
+```
+
+## Scopes and keys
+
+A `swr.Scope` binds every key to an authenticated tenant (`Prefix`) and an authority-specific `Group`, such as a source connection or a credential fingerprint. Two callers whose credentials see different data never share a snapshot. Ids are hashed before they reach the store.
+
+<Figure
+  name="cache-swr"
+  width={1320}
+  caption="The shared tier holds one head per id and one body per publication. Lookup reads the heads first and touches bodies only for the ids it can serve."
+/>
+
+| Key | Holds |
+| --- | --- |
+| `<prefix>:{sha(prefix,group)}:head:sha(id)` | the head: revision, publication id, observation times, `freshUntil`, `serveUntil`, and deletion and invalidation markers |
+| `<prefix>:data:sha(group,id):sha(revision):<publication>` | the body: a versioned frame of JSON, compressed with zstd when it is large and compressible |
+| `<prefix>:{sha(prefix,group)}:changes` | the scope's changelog, when `Config.ChangeLogLimit` is set |
+
+Heads and control keys share one hash tag per scope, so a publication across many ids is one atomic batch on a Redis Cluster. Each publication writes its body under a new random publication id. A reader never sees a half-replaced body, and the local tier, keyed by body key, never serves an old revision for a new head.
+
+## Lookup
+
+`Lookup(ctx, scope, ids)` takes up to `swr.BatchSize` (100) ids:
+
+1. Read their heads: one `MGET` of up to 1,000 keys per round trip on Valkey.
+2. Skip deleted ids and ids past `serveUntil`.
+3. Serve bodies held in the local in-memory tier.
+4. Read the other bodies in one pass, decode each once, and promote it to the local tier until the earlier of `validatedAt + MaxLocalAge` and `serveUntil`.
+5. On a tier miss, run the configured [preload](#bulk-preload).
+
+Each `swr.Value` has the data, its `Revision`, a `State` of `swr.Fresh` or `swr.Stale`, the `Tier` it came from (`memory` or `shared`), and its `ValidatedAt`, `FreshUntil` and `ServeUntil`. Results are copies: exported maps, slices and pointers are cloned, so callers may modify them. A type with private mutable state can implement `Clone() T`.
+
+The local tier is bounded by `Config.LocalWeight` (64 MiB by default), weighed by each body's decoded JSON length plus its key.
+
+## Revalidate and publish
+
+`Revalidate(ctx, scope, swr.Refresh[T]{IDs, Guards, Load})` reads the current heads, then calls `Load` with each id's last known revision. `Load` returns a `swr.Loaded[T]` per changed id: new `Data` and `Revision`, or `Deleted: true`. An unchanged id still needs an entry with its unchanged revision, since that observation is what widens its freshness window. An id `Load` omits is left as it is. The new heads and bodies are published in one guarded batch. If another publication moved a head in the meantime, the call returns `swr.ErrSuperseded`, and the newer observation stands.
+
+Pass `Guards` when a background scheduler holds a distributed lease, so a worker that lost its lease cannot publish. `Config.ReadTimeout` bounds the head read before `Load` runs.
+
+`Invalidate(ctx, scope, swr.Invalidation{IDs, Delete})` marks known changes stale at once by moving `freshUntil` to now. With `Delete: true` it publishes a tombstone that suppresses the ids, and their source loads, until `MaxSharedAge`.
+
+## Freshness policy
+
+Every publication sets a head's freshness from `swr.Policy`:
+
+| Field | Sets |
+| --- | --- |
+| `FreshFor` | how long a new observation is fresh |
+| `MaxFreshFor` | the ceiling for a widened fresh window |
+| `StaleFor` | how long it is then served stale |
+| `MaxLocalAge` | how long a body may live in the local tier after validation |
+| `MaxSharedAge` | the cap on `serveUntil`, counted from validation, and the life of tombstones |
+| `Bands` | `{QuietFor, Multiplier, StaleFor}` steps that widen the windows for records that stopped changing |
+
+A revision that is still unchanged when it is revalidated after its fresh window counts as stable. After two such revalidations, every band whose `QuietFor` has passed since the last change applies in turn. The fresh window becomes `FreshFor × Multiplier`, up to `MaxFreshFor`, and the stale window becomes the band's `StaleFor`. A changed revision resets both. A record that changes often is refreshed often, and one that has been quiet for days is refreshed rarely, with no per-record configuration.
+
+```go
+swr.Policy{
+	FreshFor: time.Minute, MaxFreshFor: 6 * time.Hour, StaleFor: time.Hour,
+	MaxLocalAge: 2 * time.Hour, MaxSharedAge: 7 * 24 * time.Hour,
+	Bands: []swr.Band{
+		{QuietFor: time.Hour, Multiplier: 10, StaleFor: 6 * time.Hour},     // quiet an hour: fresh 10m
+		{QuietFor: 24 * time.Hour, Multiplier: 60, StaleFor: 24 * time.Hour}, // quiet a day: fresh 1h
+	},
+}
+```
+
+Bands need increasing `QuietFor` values and a `Multiplier` of at least 1, and `MaxSharedAge` must be at least `MaxFreshFor`.
+
+## Bulk preload
+
+Pass `swr.Preload[T]` policies to `swr.New` to warm a whole scope when one id misses:
+
+```go
+repos, err := swr.New[Repository](config,
+	swr.Preload[Repository]{On: swr.Memory, IDs: repositoryIDs},
+	swr.Preload[Repository]{On: swr.Shared, IDs: repositoryIDs, Load: loadRepositories},
+)
+```
+
+On a memory miss, `On: swr.Memory` reads the eligible shared records for every id the inventory function returns. On a shared miss, `On: swr.Shared` calls `Load` for the inventory records the shared tier lacks, in batches of `BatchSize`, and publishes them under the normal revision guards. Live tombstones suppress source loads. Concurrent preloads of one scope and tier share one in-flight call per process. `Lookup` still returns only the ids it was asked for.
+
+## Codec
+
+`Config.Codec` controls the body frames. `CompressAt` is the zstd threshold (64 KiB), `MaxStored` bounds a stored frame (1 MiB) and `MaxDecoded` bounds a decoded body (4 MiB). `DisableCompression` writes plain JSON frames. A shared read decompresses and decodes a body once, when it promotes it to the local tier.
+
+## Queries and changes
+
+`Cache.Rows(ctx, scope, ids)` is a row source for a [registry resource](/cache/registry/) over an authorized inventory. With `Config.ChangeLogLimit`, each publication appends `added` for a first publication, `updated` for a changed revision and `removed` for a deletion to the scope's changelog, in the same atomic write as the head. `Cache.Changes(scope)` returns that scope's feed.

@@ -93,9 +93,8 @@ clicky
 !docs/site/package.json
 !docs/site/pnpm-lock.yaml
 !docs/site/tsconfig.json
-# facet consumer root and the rendered diagrams the landing page embeds (make docs-site-diagrams)
+# Facet consumer root for the docs diagram templates
 !docs/site/diagrams/package.json
-!docs/site/public/diagrams/*.html
 .playwright-mcp/
 *-demo
 formatters/.playwright-mcp/
