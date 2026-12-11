@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -20,7 +22,7 @@ type cwdProbeOptions struct {
 
 // cwdTools builds a tool set over a root whose persistent --cwd is bound to a
 // package-style variable, the way gavel declares it.
-func cwdTools(globalCwd *string) map[string]api.ToolHandler {
+func cwdTools(globalCwd *string, workspace string) map[string]api.ToolHandler {
 	root := &cobra.Command{Use: "app"}
 	root.PersistentFlags().StringVar(globalCwd, "cwd", "", "Working directory")
 	clicky.AddNamedCommandWithContext("probe", root, cwdProbeOptions{}, func(ctx context.Context, opts cwdProbeOptions) (any, error) {
@@ -37,7 +39,9 @@ func cwdTools(globalCwd *string) map[string]api.ToolHandler {
 		_, err = cmd.OutOrStdout().Write(encoded)
 		return err
 	}})
-	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{Root: root, WorkingDirFlag: "cwd"})
+	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
+		Root: root, WorkingDirFlag: "cwd", WorkingDirRoot: workspace,
+	})
 	Expect(err).NotTo(HaveOccurred())
 	set, err := provider.ToolSet(context.Background())
 	Expect(err).NotTo(HaveOccurred())
@@ -52,8 +56,12 @@ func cwdTools(globalCwd *string) map[string]api.ToolHandler {
 var _ = Describe("CobraToolProvider per-call working directory", func() {
 	It("runs concurrent calls each in the directory their own arguments pin, leaving the flag variable untouched", func() {
 		var globalCwd string
-		handlers := cwdTools(&globalCwd)
-		dirs := []string{GinkgoT().TempDir(), GinkgoT().TempDir()}
+		workspace := GinkgoT().TempDir()
+		handlers := cwdTools(&globalCwd, workspace)
+		dirs := []string{filepath.Join(workspace, "first"), filepath.Join(workspace, "second")}
+		for _, dir := range dirs {
+			Expect(os.Mkdir(dir, 0o700)).To(Succeed())
+		}
 
 		const calls = 16
 		probes := make([]any, calls)
@@ -84,13 +92,20 @@ var _ = Describe("CobraToolProvider per-call working directory", func() {
 
 	It("refuses a relative working directory", func() {
 		var globalCwd string
-		_, err := cwdTools(&globalCwd)["probe"](context.Background(), map[string]any{"cwd": "relative/dir"})
+		_, err := cwdTools(&globalCwd, GinkgoT().TempDir())["probe"](context.Background(), map[string]any{"cwd": "relative/dir"})
 		Expect(err).To(MatchError(ContainSubstring("must be an absolute path")))
+	})
+
+	It("refuses a working directory outside the configured root", func() {
+		var globalCwd string
+		_, err := cwdTools(&globalCwd, GinkgoT().TempDir())["probe"](context.Background(), map[string]any{"cwd": GinkgoT().TempDir()})
+		Expect(err).To(MatchError(ContainSubstring("outside the working directory root")))
 	})
 
 	It("refuses to pin a directory on a command whose function takes no context", func() {
 		var globalCwd string
-		_, err := cwdTools(&globalCwd)["legacy"](context.Background(), map[string]any{"cwd": GinkgoT().TempDir()})
+		workspace := GinkgoT().TempDir()
+		_, err := cwdTools(&globalCwd, workspace)["legacy"](context.Background(), map[string]any{"cwd": workspace})
 		Expect(err).To(MatchError(ContainSubstring("takes no context")))
 	})
 })

@@ -91,7 +91,7 @@ func (e *CommandExecutor) bindWorkingDir(op *RPCOperation, req *ExecutionRequest
 	if op.DataFunc != nil && op.ContextDataFunc == nil {
 		return fmt.Errorf("operation %s takes no context, so it cannot run in a per-call working directory: register it with a context-aware command (AddNamedCommandWithContext)", op.Name)
 	}
-	ctx, err := entity.ContextWithWorkingDir(req.ctx(), dir)
+	ctx, err := entity.ContextWithWorkingDir(req.ctx(), dir, e.config.WorkingDirRoot)
 	if err != nil {
 		return fmt.Errorf("operation %s: %w", op.Name, err)
 	}
