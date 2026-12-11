@@ -64,7 +64,7 @@ func (s *countingStore) ZRevRange(ctx context.Context, key string, start, stop i
 
 // caughtUp waits until c's follower has read every change, so the reads it
 // makes for this process's own writes are over.
-func caughtUp(c *Collection[job]) {
+func caughtUp[T any](c *Collection[T]) {
 	tail, err := c.tail(context.Background())
 	Expect(err).NotTo(HaveOccurred())
 	Eventually(c.follower.position).Should(Equal(tail))
