@@ -30,6 +30,10 @@ type CobraToolProviderOptions struct {
 	// preset first, user last — that overrides them.
 	Policy     api.PermissionPolicy
 	Strategies []api.PermissionStrategy
+	// WorkingDirFlag adds this property to every tool and routes its value to
+	// the call's context (entity.WorkingDirFromContext) instead of the command's
+	// flag variable; see rpc.ExecutorConfig.WorkingDirFlag.
+	WorkingDirFlag string
 }
 
 // CobraToolProvider projects Clicky RPC operations into Captain's provider-
@@ -40,6 +44,7 @@ type CobraToolProvider struct {
 	filter     CobraToolFilter
 	policy     api.PermissionPolicy
 	strategies []api.PermissionStrategy
+	workingDir string
 }
 
 // ToolPolicy and Strategies are the permission model this provider was built
@@ -63,10 +68,12 @@ func NewCobraToolProvider(options CobraToolProviderOptions) (*CobraToolProvider,
 		service: service,
 		executor: rpc.NewCommandExecutor(service, &rpc.ExecutorConfig{
 			Enabled: true, SkipPreRun: true, PathPrefix: config.PathPrefix,
+			WorkingDirFlag: options.WorkingDirFlag,
 		}),
 		filter:     options.Filter,
 		policy:     options.Policy,
 		strategies: options.Strategies,
+		workingDir: options.WorkingDirFlag,
 	}, nil
 }
 
@@ -115,6 +122,9 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 		} else if op.Clicky != nil && op.Clicky.Scope == "entity" && op.Clicky.IDParam != "" {
 			schema["required"] = appendRequired(op.Schema.Required, op.Clicky.IDParam, "")
 		}
+		if err := p.addWorkingDirProperty(op, schema); err != nil {
+			return capchat.ToolSet{}, err
+		}
 		definition := api.ToolDefinition{
 			Name: name, Description: op.Description, InputSchema: schema,
 			Group: info.Group, Parent: info.Parent, Icon: info.Icon,
@@ -135,6 +145,20 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 		set.Catalog = append(set.Catalog, catalogEntry(definition, outputSchema))
 	}
 	return set, nil
+}
+
+func (p *CobraToolProvider) addWorkingDirProperty(op *rpc.RPCOperation, schema map[string]any) error {
+	if p.workingDir == "" {
+		return nil
+	}
+	properties := schema["properties"].(map[string]any)
+	if _, declared := properties[p.workingDir]; declared {
+		return fmt.Errorf("operation %q declares its own %q flag, which collides with the per-call working directory", op.Name, p.workingDir)
+	}
+	properties[p.workingDir] = map[string]any{
+		"type": "string", "description": "Absolute directory this call runs in",
+	}
+	return nil
 }
 
 func toolInfo(name string, op *rpc.RPCOperation) (captools.ToolInfo, error) {
@@ -231,7 +255,7 @@ func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Conte
 		var request *rpc.ExecutionRequest
 		var err error
 		if idOnlyBulkAction(op) {
-			ids, err := requiredBulkIDs(op, input)
+			ids, err := requiredBulkIDs(op, input, p.workingDir)
 			if err != nil {
 				return nil, err
 			}
@@ -287,9 +311,9 @@ func appendRequired(current []string, name, removed string) []string {
 	return append(required, name)
 }
 
-func requiredBulkIDs(op *rpc.RPCOperation, input map[string]any) ([]string, error) {
+func requiredBulkIDs(op *rpc.RPCOperation, input map[string]any, workingDirFlag string) ([]string, error) {
 	for key := range input {
-		if key == "ids" {
+		if key == "ids" || (workingDirFlag != "" && key == workingDirFlag) {
 			continue
 		}
 		if key == op.Clicky.IDParam || key == "args" {

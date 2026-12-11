@@ -31,6 +31,12 @@ type ExecutorConfig struct {
 	// MaxUploadBytes caps each file a multipart request uploads to a file
 	// input; a larger one is refused with 413. Zero means DefaultMaxUploadBytes.
 	MaxUploadBytes int64
+	// WorkingDirFlag names the request flag that pins one call's working
+	// directory (gavel's root --cwd, say). When set, ExecuteCommand moves that
+	// value off the flags and onto the call's context, read back with
+	// entity.WorkingDirFromContext, so it never reaches a shared flag variable.
+	// Empty leaves the flag to the command like any other.
+	WorkingDirFlag string
 }
 
 // ServeConfig holds configuration for the OpenAPI serve command

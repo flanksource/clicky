@@ -16,6 +16,10 @@ func (e *CommandExecutor) ExecuteCommand(op *RPCOperation, req *ExecutionRequest
 		resp := &ExecutionResponse{Success: false, Error: "Command execution is disabled", Input: req, CLI: buildCLICommand(op, req)}
 		return resp, resp, fmt.Errorf("command execution is disabled")
 	}
+	if err := e.bindWorkingDir(op, req); err != nil {
+		resp := &ExecutionResponse{Success: false, Error: err.Error(), ExitCode: 1, Input: req, CLI: buildCLICommand(op, req)}
+		return resp, resp, err
+	}
 	if op.PagedFunc != nil && req.Flags["format"] == "llm" {
 		data, err := executeLLMPaged(req.ctx(), op, req.Flags)
 		response := &ExecutionResponse{Success: err == nil, DataIsStructured: true}
@@ -66,6 +70,39 @@ func (e *CommandExecutor) ExecuteCommand(op *RPCOperation, req *ExecutionRequest
 		return parsed, response, nil
 	}
 	return stdout, response, nil
+}
+
+// bindWorkingDir moves the configured working-directory flag from the request's
+// flags onto its context. Removing it from the flags is the point: left there,
+// the cobra path would write it into the command's inherited flag variable,
+// which every concurrent call shares.
+func (e *CommandExecutor) bindWorkingDir(op *RPCOperation, req *ExecutionRequest) error {
+	name := e.config.WorkingDirFlag
+	if name == "" {
+		return nil
+	}
+	dir, ok := req.Flags[name]
+	if !ok {
+		return nil
+	}
+	if _, declared := op.Schema.Properties[name]; declared {
+		return fmt.Errorf("operation %s declares its own %q flag, which collides with the per-call working directory", op.Name, name)
+	}
+	if op.DataFunc != nil && op.ContextDataFunc == nil {
+		return fmt.Errorf("operation %s takes no context, so it cannot run in a per-call working directory: register it with a context-aware command (AddNamedCommandWithContext)", op.Name)
+	}
+	ctx, err := entity.ContextWithWorkingDir(req.ctx(), dir)
+	if err != nil {
+		return fmt.Errorf("operation %s: %w", op.Name, err)
+	}
+	flags := make(map[string]string, len(req.Flags)-1)
+	for key, value := range req.Flags {
+		if key != name {
+			flags[key] = value
+		}
+	}
+	req.Flags, req.Context = flags, ctx
+	return nil
 }
 
 func parseCommandOutput(stdout string) (any, error) {
