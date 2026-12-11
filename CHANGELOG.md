@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.111](https://github.com/flanksource/clicky/compare/v1.21.110...v1.21.111) (2026-12-11)
+
+
+### ✅ Tests
+
+* **cache:** make caughtUp generic and sync follower before prewarm test ([8bb377c](https://github.com/flanksource/clicky/commit/8bb377c67bd8f0342ecdda14ab0d9de51d03cff4))
+
+
+### ✨ Features
+
+* **rpc:** Carry per-call working directory on context instead of shared flag ([3c8e91c](https://github.com/flanksource/clicky/commit/3c8e91c2faf31a71424d2893a8d77a2e58ef2631))
+
+
+### 🐛 Bug Fixes
+
+* **rpc:** isolate per-call working directory flag from shared Cobra state ([9bb016c](https://github.com/flanksource/clicky/commit/9bb016c5cd7c93897ad26e33bd24e5b4d70984e5))
+* **rpc:** keep the root's persistent flags across tool calls ([5cb5af1](https://github.com/flanksource/clicky/commit/5cb5af1e9affadc74aba5538743c61b449e4d85c))
+
 ## [1.21.110](https://github.com/flanksource/clicky/compare/v1.21.109...v1.21.110) (2026-12-11)
 
 
