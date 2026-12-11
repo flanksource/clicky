@@ -92,3 +92,41 @@ func TestOpenAPIEmitsNamedFilterRefAndLookup(t *testing.T) {
 	assert.Equal(t, "/api/v1/ref-incidents", assigneeParam.Lookup.URL)
 	assert.Equal(t, "assignee", assigneeParam.Lookup.Filter)
 }
+
+// refQueryOpts has a named filter bound to "q" beside a plain "search" flag.
+type refQueryOpts struct {
+	Q      string `flag:"q"`
+	Search string `flag:"search"`
+}
+
+// TestOpenAPIDeclaredFilterNamedLikeSearchKeepsLookup asserts a named filter
+// bound to a search-like name (q) stays a filter with its lookup, while an
+// undeclared search flag on the same list gets the free-text search role.
+func TestOpenAPIDeclaredFilterNamedLikeSearchKeepsLookup(t *testing.T) {
+	entity.RegisterFilter(entity.NamedFilter{
+		Name:   "ref-query-owners",
+		Source: entity.StaticOptions(map[string]api.Textable{"u1": api.Text{Content: "Alice"}}),
+	})
+
+	clicky.NewEntity[refUser, refQueryOpts, refUser]("ref-queries").
+		Filters(entity.Use[refQueryOpts]("ref-query-owners").As("q")).
+		List(func(refQueryOpts) ([]refUser, error) { return nil, nil }).
+		Register()
+
+	root := &cobra.Command{Use: "testapp"}
+	clicky.GenerateCLI(root)
+	spec, err := NewOpenAPIGenerator(nil).GenerateFromCobra(root)
+	require.NoError(t, err)
+
+	list := spec.Paths["/api/v1/ref-queries"]["get"]
+	q := findParam(t, list, "q")
+	require.NotNil(t, q.Clicky)
+	assert.Equal(t, "filter", q.Clicky.Role)
+	require.NotNil(t, q.Lookup, "the declared q filter keeps its x-clicky-lookup")
+	assert.Equal(t, "#/components/x-clicky-filters/ref-query-owners", q.Lookup.Ref)
+
+	search := findParam(t, list, "search")
+	require.NotNil(t, search.Clicky)
+	assert.Equal(t, "search", search.Clicky.Role)
+	assert.Nil(t, search.Lookup)
+}

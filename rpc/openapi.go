@@ -600,12 +600,18 @@ func operationFilterRefs(op RPCOperation) map[string]string {
 	return nil
 }
 
+// searchParamNames are the list query parameters that carry free-text search.
+var searchParamNames = map[string]bool{"search": true, "q": true, "query": true}
+
 // ParamRole classifies a parameter within its operation, deriving the
 // supportsLookup/isListOp signals from the operation's Clicky metadata. Returns
 // the UI role ("sort", "order", "limit", "offset", "time-from", "time-to",
 // "search", "filter") or "".
 func ParamRole(op RPCOperation, param RPCParameter) string {
-	if op.Clicky != nil && op.Clicky.Verb == "action" && param.In == "query" && operationFilterRefs(op)[param.Name] != "" {
+	// A declared named filter is a filter, with its lookup: on an action always,
+	// and on a list even when its name (q, query, search) reads as free text.
+	if op.Clicky != nil && param.In == "query" && operationFilterRefs(op)[param.Name] != "" &&
+		(op.Clicky.Verb == "action" || (op.Clicky.Verb == "list" && searchParamNames[strings.ToLower(param.Name)])) {
 		return "filter"
 	}
 	supportsLookup := op.Clicky != nil && op.Clicky.SupportsLookup
@@ -648,7 +654,8 @@ func paramRole(param RPCParameter, supportsLookup, isListOp bool) string {
 			return "time-from"
 		case "to", "until":
 			return "time-to"
-		case "search", "q", "query":
+		}
+		if searchParamNames[name] {
 			return "search"
 		}
 	}
