@@ -406,6 +406,7 @@ var _ = Describe("Prewarm targets", func() {
 			seed(h, clock, rows[:3]...)
 			c := openVisits(h, clock, prewarmed(Prewarm{Count: 5}, visitDB(clock)))
 			Expect(c.Put(ctx, rows[3])).To(Succeed())
+			caughtUp(c)
 			Expect(c.Prewarm(ctx, "dev")).To(Succeed())
 			Expect(held(c, "dev")).To(Equal([]string{"v00", "v01", "v02"}), "the warm ranks only what L2 ranked")
 
