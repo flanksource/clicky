@@ -299,8 +299,25 @@ func (r *ToolRegistry) RegisterCommand(cmd *cobra.Command) error {
 	// Create MCP tool from RPC operation with config overrides
 	tool := r.NewMcpToolWithConfig(rpcOp)
 
+	if existing, taken := r.tools[tool.Name]; taken {
+		return fmt.Errorf("duplicate MCP tool name %q: command %s collides with command %s",
+			tool.Name, describeToolCommand(existing.Operation), describeToolCommand(rpcOp))
+	}
 	r.tools[tool.Name] = tool
 	return nil
+}
+
+// describeToolCommand names the command behind an operation for a collision
+// error; two colliding commands can share a path, so the summary tells them apart.
+func describeToolCommand(op *rpc.RPCOperation) string {
+	path := op.Name
+	if op.Command != nil {
+		path = op.Command.Path()
+	}
+	if op.Description == "" {
+		return fmt.Sprintf("%q", path)
+	}
+	return fmt.Sprintf("%q (%s)", path, op.Description)
 }
 
 // RegisterCommandTree recursively registers a command and its subcommands

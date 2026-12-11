@@ -17,6 +17,10 @@ import (
 // Admin entities are nested under a shared "admin" parent command.
 // Entities with a Parent set are nested under a shared parent cobra command,
 // created lazily if it does not already exist.
+//
+// It may be called for several roots in one process (a CLI plus a separately
+// served tree, say): each root gets every entity and every RegisterSubCommandFn
+// child. A RegisterSubCommand instance can live under one root only; see there.
 func GenerateCLI(parent *cobra.Command) {
 	adminCmds := make(map[string]*cobra.Command)
 	for _, entity := range GetEntities() {

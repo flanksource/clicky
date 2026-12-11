@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -8,7 +9,7 @@ import (
 )
 
 var (
-	pendingSubCommands   []pendingSubCommand
+	pendingSubCommands   []*pendingSubCommand
 	pendingSubCommandsMu sync.Mutex
 )
 
@@ -16,6 +17,8 @@ type pendingSubCommand struct {
 	parentName string
 	cmd        *cobra.Command
 	build      func(parent *cobra.Command)
+	// mountedRoots are the roots GenerateCLI already mounted this into.
+	mountedRoots map[*cobra.Command]bool
 }
 
 // RegisterSubCommand defers attaching cmd as a child of a parent cobra command
@@ -30,12 +33,16 @@ type pendingSubCommand struct {
 //
 // Use this for non-entity cobra commands that should live under an
 // entity-generated parent (or under an arbitrary grouping command).
+//
+// cmd is a single instance, so it can live under one root only: a process that
+// calls GenerateCLI on a second root panics. Use RegisterSubCommandFn there.
 func RegisterSubCommand(parentName string, cmd *cobra.Command) {
 	pendingSubCommandsMu.Lock()
 	defer pendingSubCommandsMu.Unlock()
-	pendingSubCommands = append(pendingSubCommands, pendingSubCommand{
-		parentName: parentName,
-		cmd:        cmd,
+	pendingSubCommands = append(pendingSubCommands, &pendingSubCommand{
+		parentName:   parentName,
+		cmd:          cmd,
+		mountedRoots: map[*cobra.Command]bool{},
 	})
 }
 
@@ -45,6 +52,9 @@ func RegisterSubCommand(parentName string, cmd *cobra.Command) {
 //
 // parentName accepts the same bare-name-or-slash-path form as RegisterSubCommand.
 //
+// build runs once for every root GenerateCLI generates, so each root gets its
+// own commands; it must build new commands on every call.
+//
 // Example:
 //
 //	clicky.RegisterSubCommandFn("correspondence", func(parent *cobra.Command) {
@@ -53,23 +63,41 @@ func RegisterSubCommand(parentName string, cmd *cobra.Command) {
 func RegisterSubCommandFn(parentName string, build func(parent *cobra.Command)) {
 	pendingSubCommandsMu.Lock()
 	defer pendingSubCommandsMu.Unlock()
-	pendingSubCommands = append(pendingSubCommands, pendingSubCommand{
-		parentName: parentName,
-		build:      build,
+	pendingSubCommands = append(pendingSubCommands, &pendingSubCommand{
+		parentName:   parentName,
+		build:        build,
+		mountedRoots: map[*cobra.Command]bool{},
 	})
 }
 
 // flushPendingSubCommands attaches all deferred subcommands to their target
-// parents under root. It is called by GenerateCLI.
+// parents under root. It is called by GenerateCLI, once per root: the
+// registrations are kept, so every root a process generates gets them.
+//
+// A RegisterSubCommandFn builder runs again for each root and gives it its own
+// command. A RegisterSubCommand instance is one *cobra.Command, which cobra can
+// hang under only one parent; mounting it into a second root panics, because
+// silently moving it would strip it from the first.
+//
+// Generating the same root again mounts only what was registered since.
 func flushPendingSubCommands(root *cobra.Command) {
 	pendingSubCommandsMu.Lock()
 	defer pendingSubCommandsMu.Unlock()
 
 	for _, p := range pendingSubCommands {
+		if p.mountedRoots[root] {
+			continue
+		}
+		p.mountedRoots[root] = true
 		parent := findOrCreateAtPath(root, p.parentName)
 		if p.build != nil {
 			p.build(parent)
 		} else {
+			if mounted := p.cmd.Parent(); mounted != nil {
+				panic(fmt.Sprintf("clicky.RegisterSubCommand: command %q is already mounted under %q and cannot also be mounted under %q; "+
+					"register it with RegisterSubCommandFn so each root GenerateCLI builds gets its own instance",
+					p.cmd.Name(), mounted.CommandPath(), parent.CommandPath()))
+			}
 			if GetCommandOpenAPIMeta(parent) != nil {
 				actionName := p.cmd.Name()
 				if actionName == "" {
@@ -80,7 +108,6 @@ func flushPendingSubCommands(root *cobra.Command) {
 			parent.AddCommand(p.cmd)
 		}
 	}
-	pendingSubCommands = nil
 }
 
 // findOrCreateAtPath resolves a slash-delimited path beneath root, creating

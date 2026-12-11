@@ -55,6 +55,11 @@ type ServeConfig struct {
 	StructuredErrorResponses bool            // Return traceable ErrorResponse envelopes instead of legacy error formats
 	HideErrorDetails         bool            // Hide unclassified details in structured error responses
 	Executor                 *ExecutorConfig // Optional command execution configuration
+	// Include, when set, serves only the operations it accepts: the executor's
+	// routes and the OpenAPI document both come from the filtered tree. Use it to
+	// serve one subtree of a mixed root, e.g. only entity operations with
+	// `op.Clicky != nil && op.Clicky.Entity != ""`. See Config.Include.
+	Include func(*RPCOperation) bool
 }
 
 // SwaggerServer serves API reference documentation for the OpenAPI specification.
@@ -126,8 +131,11 @@ func NewSwaggerServer(config *ServeConfig, rootCmd *cobra.Command, openAPIConfig
 	// instead of the hardcoded "/api/v1". Without this override the prefix
 	// only affected the runtime executor and the registered routes silently
 	// stayed under "/api/v1", colliding with anything else mounted there.
+	// The spec is generated from the same config even without an executor, so
+	// ServeConfig.Include filters the document either way.
+	server.converterCfg = DefaultConfig()
+	server.converterCfg.Include = config.Include
 	if config.Executor != nil && config.Executor.Enabled {
-		server.converterCfg = DefaultConfig()
 		if prefix := strings.TrimRight(config.Executor.PathPrefix, "/"); prefix != "" {
 			server.converterCfg.PathPrefix = prefix
 		}
@@ -204,8 +212,8 @@ func (s *SwaggerServer) HandleHealth(w http.ResponseWriter, r *http.Request) {
 // routes (path prefix, default method, etc.). Callers that re-run
 // GenerateFromCobraWithConfig outside this server — e.g. to merge a separate
 // OpenAPI document with the executor spec — should pass this value so the
-// regenerated paths match the actually-registered ServeMux patterns. Returns
-// nil when the server was constructed without an executor.
+// regenerated paths match the actually-registered ServeMux patterns, and the
+// regenerated operations honour ServeConfig.Include.
 func (s *SwaggerServer) ConverterConfig() *Config {
 	return s.converterCfg
 }
