@@ -640,12 +640,12 @@ func shellescape(s string) string {
 	}
 
 	// If string contains no special characters, return as-is
-	if !strings.ContainsAny(s, " \t\n\r\"'\\$`|&;()<>") {
+	if !strings.ContainsAny(s, " \t\n\r\"'\\$`|&;()<>*?[]{}#~!") {
 		return s
 	}
-
-	// Otherwise, escape with double quotes and escape internal quotes and backslashes
-	escaped := strings.ReplaceAll(s, "\\", "\\\\")      // Escape backslashes first
-	escaped = strings.ReplaceAll(escaped, "\"", "\\\"") // Escape double quotes
+	if strings.Contains(s, "!") {
+		return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`").Replace(s)
 	return `"` + escaped + `"`
 }

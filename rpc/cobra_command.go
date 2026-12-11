@@ -60,7 +60,7 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 	defer globalCaptureMu.Unlock()
 
 	cmd := c.cmd
-	resetCommandState(cmd)
+	resetCommandState(cmd, opts.WorkingDirFlag)
 
 	for name, val := range opts.Flags {
 		if flag := lookupAnyFlag(cmd, name); flag != nil {
@@ -78,8 +78,8 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 	}
 
 	// A child-less copy runs RunE directly (no subcommand dispatch, no inherited
-	// pre-run hooks) while sharing the source command's flag pointers so
-	// required-flag validation sees the values applied above.
+	// pre-run hooks). Flags share their parsed values except for the working
+	// directory, which has request-local metadata and receives no flag value.
 	execCmd := &cobra.Command{
 		Use:   cmd.Use,
 		Short: cmd.Short,
@@ -92,18 +92,32 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
-		execCmd.Flags().AddFlag(flag)
-	})
 	// The child-less copy skips the root's pre-run hook, which is where a CLI run
 	// applies clicky's format flags to the process, so the request's format
 	// travels to the command in its context instead.
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Name == opts.WorkingDirFlag {
+			localFlag := *flag
+			localFlag.Changed = entity.WorkingDirFromContext(ctx) != ""
+			localFlag.Value = contextWorkingDirValue(flag.DefValue)
+			flag = &localFlag
+		}
+		execCmd.Flags().AddFlag(flag)
+	})
 	execCmd.SetContext(clicky.ContextWithFormatFlags(ctx, lookupAnyFlag(cmd, "format")))
 
 	return captureGlobal(execCmd, opts.Args)
+}
+
+type contextWorkingDirValue string
+
+func (v contextWorkingDirValue) String() string { return string(v) }
+func (v contextWorkingDirValue) Type() string   { return "string" }
+func (v contextWorkingDirValue) Set(string) error {
+	return fmt.Errorf("working directory must be supplied as a request flag")
 }
 
 // captureGlobal swaps os.Stdout/os.Stderr to pipes, runs execCmd, and returns the
@@ -181,18 +195,21 @@ func captureGlobal(execCmd *cobra.Command, args []string) (stdout, stderr string
 
 // resetCommandState clears any flag values/args left over from a previous
 // invocation so a reused command starts each call from its declared defaults.
-func resetCommandState(cmd *cobra.Command) {
+func resetCommandState(cmd *cobra.Command, workingDirFlag string) {
 	cmd.SetArgs(nil)
-	resetFlagSet(cmd.Flags())
-	resetFlagSet(cmd.PersistentFlags())
-	resetFlagSet(cmd.InheritedFlags())
+	resetFlagSet(cmd.Flags(), workingDirFlag)
+	resetFlagSet(cmd.PersistentFlags(), workingDirFlag)
+	resetFlagSet(cmd.InheritedFlags(), workingDirFlag)
 }
 
-func resetFlagSet(flags *pflag.FlagSet) {
+func resetFlagSet(flags *pflag.FlagSet, workingDirFlag string) {
 	if flags == nil {
 		return
 	}
 	flags.VisitAll(func(flag *pflag.Flag) {
+		if flag.Name == workingDirFlag {
+			return
+		}
 		if isSliceFlag(flag) {
 			_ = setFlagValue(flag, strings.TrimSuffix(strings.TrimPrefix(flag.DefValue, "["), "]"))
 		} else {

@@ -1495,12 +1495,12 @@ func TestShellEscape(t *testing.T) {
 		{
 			name:     "string with dollar sign",
 			input:    "hello$world",
-			expected: `"hello$world"`,
+			expected: `"hello\$world"`,
 		},
 		{
 			name:     "string with backticks",
 			input:    "hello`world`",
-			expected: `"hello` + "`" + `world` + "`" + `"`,
+			expected: `"hello` + "\\`" + `world` + "\\`" + `"`,
 		},
 	}
 
