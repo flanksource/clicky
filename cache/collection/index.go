@@ -41,14 +41,18 @@ type indexSet[T any] struct {
 	equality []Index[T]
 	sort     *Index[T]
 	anchor   *Anchor[T]
-	hash     string
+	ref      *Reference[T]
+	// sortPath and refPath are the struct fields tags declared them on.
+	sortPath, refPath []int
+	hash              string
 }
 
 func buildIndexes[T any](explicit []Index[T], expiry *Anchor[T]) (indexSet[T], error) {
-	tagged, anchors, err := taggedFields[T]()
+	tags, err := taggedFields[T]()
 	if err != nil {
 		return indexSet[T]{}, err
 	}
+	tagged, anchors := tags.indexes, tags.anchors
 	if expiry != nil {
 		anchors = append(anchors, expiry)
 	}
@@ -79,8 +83,34 @@ func buildIndexes[T any](explicit []Index[T], expiry *Anchor[T]) (indexSet[T], e
 			set.equality = append(set.equality, index)
 		}
 	}
+	set.sortPath = tags.sortPath
+	if err := set.declareRefs(tags.refs...); err != nil {
+		return indexSet[T]{}, err
+	}
 	set.hash = set.schemaHash()
 	return set, nil
+}
+
+// declareRefs sets the ranking field; a collection declares at most one, by
+// tag or by Options.Ref.
+func (s *indexSet[T]) declareRefs(refs ...*Reference[T]) error {
+	for _, ref := range refs {
+		if s.ref != nil {
+			return fmt.Errorf("collection: ref %q and %q are both declared (cache tags and Options.Ref); a collection ranks by one", s.ref.name, ref.name)
+		}
+		if ref.at == nil {
+			return fmt.Errorf("collection: ref %q has no time function", ref.name)
+		}
+		s.ref, s.refPath = ref, ref.path
+	}
+	s.hash = s.schemaHash()
+	return nil
+}
+
+// sortIsRef reports that the sort index is the ref field, so records ordered
+// newest first by it are ordered by a bound on their last_ref.
+func (s indexSet[T]) sortIsRef() bool {
+	return s.sort != nil && s.ref != nil && s.sortPath != nil && slices.Equal(s.sortPath, s.refPath)
 }
 
 func (s indexSet[T]) schemaHash() string {
@@ -93,6 +123,9 @@ func (s indexSet[T]) schemaHash() string {
 	}
 	if a := s.anchor; a != nil {
 		parts = append(parts, "expiry:"+a.name+"@"+a.ttl.L1.String()+","+a.ttl.L2.String())
+	}
+	if s.ref != nil {
+		parts = append(parts, "ref:"+s.ref.name)
 	}
 	slices.Sort(parts)
 	parts = append(parts, reflect.TypeFor[T]().String())
@@ -133,41 +166,56 @@ func (s indexSet[T]) has(name string) bool {
 	return slices.ContainsFunc(s.equality, func(index Index[T]) bool { return index.Name == name })
 }
 
+// tagged is what a record type's `index:` and `cache:` tags declare.
+type tagged[T any] struct {
+	indexes  []Index[T]
+	anchors  []*Anchor[T]
+	refs     []*Reference[T]
+	sortPath []int
+}
+
 // taggedFields reads the indexes `index:` tags declare and the expiry anchors
-// `cache:` tags declare.
-func taggedFields[T any]() ([]Index[T], []*Anchor[T], error) {
+// and ref `cache:` tags declare.
+func taggedFields[T any]() (tagged[T], error) {
 	root := reflect.TypeFor[T]()
 	for root.Kind() == reflect.Pointer {
 		root = root.Elem()
 	}
+	var out tagged[T]
 	if root.Kind() != reflect.Struct {
-		return nil, nil, nil
+		return out, nil
 	}
-	var indexes []Index[T]
-	var anchors []*Anchor[T]
 	err := walkFields(root, nil, func(field reflect.StructField, path []int) (bool, error) {
 		if !field.IsExported() {
 			return false, nil
 		}
 		indexSpec, indexed := field.Tag.Lookup(indexTag)
-		cacheSpec, anchored := field.Tag.Lookup(cacheTag)
+		cacheSpec, cached := field.Tag.Lookup(cacheTag)
 		if indexed {
 			index, err := tagIndex[T](field, path, indexSpec)
 			if err != nil {
 				return true, err
 			}
-			indexes = append(indexes, index)
+			if index.Sort != nil {
+				out.sortPath = path
+			}
+			out.indexes = append(out.indexes, index)
 		}
-		if anchored {
-			anchor, err := tagAnchor[T](field, path, cacheSpec)
+		if cached {
+			anchor, ref, err := tagCache[T](field, path, cacheSpec)
 			if err != nil {
 				return true, err
 			}
-			anchors = append(anchors, anchor)
+			if anchor != nil {
+				out.anchors = append(out.anchors, anchor)
+			}
+			if ref != nil {
+				out.refs = append(out.refs, ref)
+			}
 		}
-		return indexed || anchored, nil
+		return indexed || cached, nil
 	})
-	return indexes, anchors, err
+	return out, err
 }
 
 // walkFields visits every exported field. An embedded struct is offered to

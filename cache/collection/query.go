@@ -2,8 +2,10 @@ package collection
 
 import (
 	"cmp"
+	"container/heap"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +39,9 @@ type Query[T any] struct {
 	Offset int
 	// Limit bounds the page; 0 returns every match.
 	Limit int
+	// Facets names the indexes whose counts a QuerySource must return in
+	// Page.Counts; Counts sets it.
+	Facets []string
 }
 
 // Page is one page of a query and the number of records that match it.
@@ -44,7 +49,20 @@ type Page[T any] struct {
 	Items   []T
 	Total   int
 	HasMore bool
+	// Counts is a QuerySource's facet counts, by index then value, for the
+	// query's Facets.
+	Counts map[string]map[string]int
+	// Partial reports that L0 answered without holding every match: Total
+	// counts only the held matches, and without a QuerySource Items may miss
+	// records ranked below L0.
+	Partial bool
 }
+
+// QuerySource answers a Query from the system the collection caches, with
+// its Limit and Offset pushed down, for what L0 does not hold. It honours
+// every field of q, Match included (free text a database matches its own
+// way), and fills Page.Counts for q.Facets.
+type QuerySource[T any] func(ctx context.Context, q Query[T]) (Page[T], error)
 
 // candidate is one selected record: its filed member and, when an L2 read
 // already decoded it, its value.
@@ -54,33 +72,107 @@ type candidate[T any] struct {
 	value  *T
 }
 
-// Query returns the page of records q selects.
+// Query returns the page of records q selects. In a prewarmed collection L0
+// answers when it holds every record the page could contain; otherwise the
+// QuerySource does, and without one L0 answers with Page.Partial set.
 func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) {
 	if q.Offset < 0 || q.Limit < 0 {
 		return Page[T]{}, fmt.Errorf("collection %s: offset and limit cannot be negative", c.opts.Namespace)
 	}
+	scopes, err := c.queryScopes(ctx, q)
+	if err != nil {
+		return Page[T]{}, err
+	}
+	page, by, err := c.answer(ctx, q, scopes)
+	if err == nil {
+		c.countQuery(scopes, by)
+	}
+	return page, err
+}
+
+// answer is q's page over scopes and what answered it. The QuerySource gets
+// q as the caller wrote it; the resident indexes read scopes.
+func (c *Collection[T]) answer(ctx context.Context, q Query[T], scopes []string) (Page[T], answer, error) {
+	cover, err := c.coverage(ctx, q, scopes)
+	if err != nil {
+		return Page[T]{}, answeredIndex, err
+	}
+	if cover.none && c.opts.QuerySource != nil {
+		if err := c.observeDepth(ctx, scopes, cover, c.needed(q, nil), false); err != nil {
+			return Page[T]{}, answeredSource, err
+		}
+		page, err := c.querySource(ctx, q)
+		return page, answeredSource, err
+	}
+	resident := q
+	resident.Scopes = scopes
+	page, err := c.residentQuery(ctx, resident)
+	if err != nil {
+		return page, answeredIndex, err
+	}
+	inside := cover.all || (!cover.none && c.pageInside(page, q, cover.floor))
+	if err := c.observeDepth(ctx, scopes, cover, c.needed(q, page.Items), inside); err != nil {
+		return Page[T]{}, answeredIndex, err
+	}
+	switch {
+	case cover.all && !c.opts.Prewarm.enabled():
+		return page, answeredIndex, nil
+	case cover.all:
+		return page, answeredL0, nil
+	case inside:
+		page.Partial = true
+		return page, answeredL0, nil
+	case c.opts.QuerySource != nil:
+		page, err = c.querySource(ctx, q)
+		return page, answeredSource, err
+	}
+	page.Partial = true
+	return page, answeredPartial, nil
+}
+
+// queryScopes are the scopes q reads: its own, or every scope L2 knows.
+func (c *Collection[T]) queryScopes(ctx context.Context, q Query[T]) ([]string, error) {
+	if q.Scopes != nil {
+		return q.Scopes, nil
+	}
+	return c.Scopes(ctx)
+}
+
+// residentQuery answers q from the resident indexes, or L2 for an anchored
+// span past the L1 window.
+func (c *Collection[T]) residentQuery(ctx context.Context, q Query[T]) (Page[T], error) {
 	candidates, err := c.candidates(ctx, q, "")
 	if err != nil {
 		return Page[T]{}, err
 	}
-	slices.SortFunc(candidates, func(a, b candidate[T]) int {
-		order := cmp.Compare(a.member.Sort, b.member.Sort)
+	order := func(a, b candidate[T]) int {
+		by := cmp.Compare(a.member.Sort, b.member.Sort)
 		if q.Desc {
-			order = -order
+			by = -by
 		}
-		return cmp.Or(order, cmp.Compare(a.key.Scope, b.key.Scope), cmp.Compare(a.key.ID, b.key.ID))
-	})
+		return cmp.Or(by, cmp.Compare(a.key.Scope, b.key.Scope), cmp.Compare(a.key.ID, b.key.ID))
+	}
 	if q.Match == nil {
-		page := window(candidates, q.Offset, q.Limit)
+		page := window(firstSorted(candidates, q.Offset+q.Limit, q.Limit > 0, order), q.Offset, q.Limit)
 		items, err := c.readValues(ctx, page)
 		return Page[T]{Items: items, Total: len(candidates), HasMore: q.Offset+len(page) < len(candidates)}, err
 	}
-	all, err := c.readValues(ctx, candidates)
+	values, err := c.resolveValues(ctx, candidates)
 	if err != nil {
 		return Page[T]{}, err
 	}
-	matched := slices.DeleteFunc(all, func(v T) bool { return !q.Match(v) })
-	items := window(matched, q.Offset, q.Limit)
+	matched := make([]candidate[T], 0, len(candidates))
+	for i, cand := range candidates {
+		if values[i] != nil && q.Match(*values[i]) {
+			cand.value = values[i]
+			matched = append(matched, cand)
+		}
+	}
+	page := window(firstSorted(matched, q.Offset+q.Limit, q.Limit > 0, order), q.Offset, q.Limit)
+	items := make([]T, len(page))
+	for i, cand := range page {
+		items[i] = *cand.value
+	}
 	return Page[T]{Items: items, Total: len(matched), HasMore: q.Offset+len(items) < len(matched)}, nil
 }
 
@@ -90,7 +182,20 @@ func (c *Collection[T]) Counts(ctx context.Context, q Query[T], index string) (m
 	if !c.indexes.has(index) {
 		return nil, fmt.Errorf("collection %s: no index %q", c.opts.Namespace, index)
 	}
-	candidates, err := c.candidates(ctx, q, index)
+	scopes, err := c.queryScopes(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	cover, err := c.coverage(ctx, q, scopes)
+	if err != nil {
+		return nil, err
+	}
+	if !cover.all && c.opts.QuerySource != nil {
+		return c.sourceCounts(ctx, q, index)
+	}
+	resident := q
+	resident.Scopes = scopes
+	candidates, err := c.candidates(ctx, resident, index)
 	if err != nil {
 		return nil, err
 	}
@@ -154,8 +259,9 @@ func (c *Collection[T]) residentCandidates(ctx context.Context, scope string, fi
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	var out []candidate[T]
-	for _, id := range st.selected(filters, skip) {
+	ids := st.selected(filters, skip)
+	out := make([]candidate[T], 0, len(ids))
+	for _, id := range ids {
 		if m := st.members[id]; c.residentAt(m, sp.now) && sp.includes(m) {
 			out = append(out, candidate[T]{key: Key{Scope: scope, ID: id}, member: m})
 		}
@@ -166,26 +272,26 @@ func (c *Collection[T]) residentCandidates(ctx context.Context, scope string, fi
 // selected are the scope's ids every filter but skip selects. The caller
 // holds st.mu.
 func (st *scopeState) selected(filters map[string][]string, skip string) []string {
-	ids := make(map[string]struct{}, len(st.members))
-	for id := range st.members {
-		ids[id] = struct{}{}
-	}
+	var ids map[string]struct{}
 	for index, patterns := range filters {
 		if index == skip || len(patterns) == 0 {
 			continue
 		}
 		matched := st.matching(index, patterns)
+		if ids == nil {
+			ids = matched
+			continue
+		}
 		for id := range ids {
 			if _, ok := matched[id]; !ok {
 				delete(ids, id)
 			}
 		}
 	}
-	out := make([]string, 0, len(ids))
-	for id := range ids {
-		out = append(out, id)
+	if ids == nil {
+		return slices.Collect(maps.Keys(st.members))
 	}
-	return out
+	return slices.Collect(maps.Keys(ids))
 }
 
 func (st *scopeState) matching(index string, patterns []string) map[string]struct{} {
@@ -222,6 +328,44 @@ func (st *scopeState) matching(index string, patterns []string) map[string]struc
 	return matched
 }
 
+// firstSorted is all's first n elements by order, sorted, when bounded; else
+// all of them sorted. A bounded selection keeps n in a max-heap, so a page
+// of a large scope sorts only what it shows.
+func firstSorted[E any](all []E, n int, bounded bool, order func(a, b E) int) []E {
+	if !bounded || n >= len(all) {
+		slices.SortFunc(all, order)
+		return all
+	}
+	h := &boundedHeap[E]{order: order, items: make([]E, 0, n)}
+	for _, e := range all {
+		switch {
+		case len(h.items) < n:
+			heap.Push(h, e)
+		case order(e, h.items[0]) < 0:
+			h.items[0] = e
+			heap.Fix(h, 0)
+		}
+	}
+	slices.SortFunc(h.items, order)
+	return h.items
+}
+
+// boundedHeap is a max-heap by order: its root is the last element kept.
+type boundedHeap[E any] struct {
+	order func(a, b E) int
+	items []E
+}
+
+func (h *boundedHeap[E]) Len() int           { return len(h.items) }
+func (h *boundedHeap[E]) Less(i, j int) bool { return h.order(h.items[i], h.items[j]) > 0 }
+func (h *boundedHeap[E]) Swap(i, j int)      { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *boundedHeap[E]) Push(x any)         { h.items = append(h.items, x.(E)) }
+func (h *boundedHeap[E]) Pop() any {
+	last := h.items[len(h.items)-1]
+	h.items = h.items[:len(h.items)-1]
+	return last
+}
+
 func window[E any](all []E, offset, limit int) []E {
 	if offset >= len(all) {
 		return []E{}
@@ -237,18 +381,8 @@ func window[E any](all []E, offset, limit int) []E {
 // then L1, and else in one L2 pass. A candidate L2 no longer holds is pruned
 // from the index and left out.
 func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T]) ([]T, error) {
-	values := make([]*T, len(candidates))
-	var missing []int
-	for i, cand := range candidates {
-		if cand.value != nil {
-			values[i] = cand.value
-		} else if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
-			values[i] = &cached.value
-		} else {
-			missing = append(missing, i)
-		}
-	}
-	if err := c.readMissing(ctx, candidates, missing, values); err != nil {
+	values, err := c.resolveValues(ctx, candidates)
+	if err != nil {
 		return nil, err
 	}
 	out := make([]T, 0, len(values))
@@ -258,6 +392,56 @@ func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T
 		}
 	}
 	return out, nil
+}
+
+// resolveValues is candidates' values in their order, nil for a candidate L2
+// no longer holds: decoded ones, then L0's under one lock per scope, then
+// L1's, and else one L2 pass.
+func (c *Collection[T]) resolveValues(ctx context.Context, candidates []candidate[T]) ([]*T, error) {
+	values := make([]*T, len(candidates))
+	c.l0Values(candidates, values)
+	var missing []int
+	for i, cand := range candidates {
+		switch {
+		case values[i] != nil:
+		case cand.value != nil:
+			values[i] = cand.value
+		default:
+			if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
+				values[i] = &cached.value
+			} else {
+				missing = append(missing, i)
+			}
+		}
+	}
+	return values, c.readMissing(ctx, candidates, missing, values)
+}
+
+// l0Values fills values with what L0 holds fresh for candidates, taking each
+// scope's L0 lock once.
+func (c *Collection[T]) l0Values(candidates []candidate[T], values []*T) {
+	if !c.opts.Prewarm.enabled() {
+		return
+	}
+	byScope := map[string][]int{}
+	for i, cand := range candidates {
+		if cand.value == nil {
+			byScope[cand.key.Scope] = append(byScope[cand.key.Scope], i)
+		}
+	}
+	for scope, at := range byScope {
+		w := c.warmScopeOf(scope)
+		if w == nil {
+			continue
+		}
+		w.mu.Lock()
+		for _, i := range at {
+			if e, ok := w.entries[candidates[i].key.ID]; ok && !e.stale {
+				values[i] = &e.value
+			}
+		}
+		w.mu.Unlock()
+	}
 }
 
 func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[T], missing []int, values []*T) error {
@@ -291,7 +475,11 @@ func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[
 			}
 			continue
 		}
-		if _, err := c.hold(ctx, k, record); err != nil {
+		e, resident, err := c.hold(ctx, k, record)
+		if err != nil {
+			return err
+		}
+		if _, err := c.place(ctx, k, e, resident); err != nil {
 			return err
 		}
 		values[i] = &record.value

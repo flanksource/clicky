@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
@@ -81,5 +82,27 @@ var _ = Describe("Registry resource", func() {
 			g.Expect(scopes).To(HaveLen(len(oracle(runs(), map[string][]string{"environment": {"qa"}}))))
 		}).WithTimeout(2 * time.Second).Should(Succeed())
 		Expect(scopes).To(HaveEach("qa"))
+	})
+
+	It("streams a dropped scope as one removed change per record, and nothing for the scope itself", func(ctx SpecContext) {
+		feed, err := c.Resource(ResourceOptions[run]{Scopes: func(context.Context) ([]string, error) { return []string{"dev"}, nil }}).Changes(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		before, err := feed.Read(ctx, "", 256)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(before).NotTo(BeEmpty())
+
+		Expect(c.DropScope(ctx, "dev")).To(Succeed())
+
+		after, err := feed.Read(ctx, before[len(before)-1].Cursor, 256)
+		Expect(err).NotTo(HaveOccurred())
+		var removed []string
+		for _, e := range after {
+			Expect(e.Change.Kind).To(Equal(cache.Removed))
+			k, err := parseChangeKey(e.Change.Key)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k.Scope).To(Equal("dev"))
+			removed = append(removed, k.ID)
+		}
+		Expect(removed).To(ConsistOf(oracle(runs(), map[string][]string{"environment": {"dev"}})))
 	})
 })

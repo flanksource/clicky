@@ -15,25 +15,27 @@ import (
 // caches, such as a database. It returns ErrNotFound when the record is gone.
 type Source[T any] func(ctx context.Context, k Key) (T, error)
 
-// sourcing is a collection's read-through state: deduplicated loads, when each
-// record was last read from the source, and the background refreshes that
-// RefreshAfter schedules.
+// sourcing is a collection's read-through state: its sources, deduplicated
+// loads, when each record read through Get is next due for a refresh, the
+// background refreshes those schedule, and the measured source costs.
 type sourcing[T any] struct {
 	read    Source[T]
-	after   time.Duration
+	many    SourceMany[T]
+	changed SourceChanged[T]
 	loads   singleflight.Group
-	fetched sync.Map
+	due     sync.Map
+	costs   costs
 	ctx     context.Context
 	cancel  context.CancelFunc
 	running sync.WaitGroup
 }
 
-func newSourcing[T any](read Source[T], after time.Duration) *sourcing[T] {
-	if read == nil {
+func newSourcing[T any](opts Options[T]) *sourcing[T] {
+	if opts.Source == nil && opts.SourceMany == nil && opts.SourceChanged == nil {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &sourcing[T]{read: read, after: after, ctx: ctx, cancel: cancel}
+	return &sourcing[T]{read: opts.Source, many: opts.SourceMany, changed: opts.SourceChanged, ctx: ctx, cancel: cancel}
 }
 
 func (s *sourcing[T]) stop() {
@@ -43,6 +45,9 @@ func (s *sourcing[T]) stop() {
 	s.cancel()
 	s.running.Wait()
 }
+
+// readsThrough reports whether Get loads a record L2 lacks from a Source.
+func (c *Collection[T]) readsThrough() bool { return c.source != nil && c.source.read != nil }
 
 // load reads k from the source and stores it, once however many readers miss
 // it together.
@@ -75,15 +80,26 @@ func (c *Collection[T]) storeLoaded(ctx context.Context, k Key, value T) error {
 	if err := c.Put(ctx, value); err != nil {
 		return err
 	}
-	c.source.fetched.Store(c.key("r", k), time.Now())
+	c.markFetched(k, value)
 	return nil
+}
+
+// markFetched records that the source just returned value: it is due again
+// after its interval, and never when it is immutable.
+func (c *Collection[T]) markFetched(k Key, value T) {
+	due := c.dueAfter(value, c.now())
+	if due.IsZero() {
+		c.source.due.Store(c.key("r", k), time.Time{})
+		return
+	}
+	c.source.due.Store(c.key("r", k), due)
 }
 
 // Refresh re-reads keys from the source: a changed record is stored, a gone
 // one deleted, and an unchanged one left as it is, so listeners and the
 // changelog hear only real changes. It requires Options.Source.
 func (c *Collection[T]) Refresh(ctx context.Context, keys ...Key) error {
-	if c.source == nil {
+	if !c.readsThrough() {
 		return fmt.Errorf("collection %s: Refresh requires a Source", c.opts.Namespace)
 	}
 	var errs []error
@@ -97,7 +113,7 @@ func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key) error {
 	_, err, _ := c.source.loads.Do("refresh:"+c.key("r", k), func() (any, error) {
 		value, err := c.source.read(ctx, k)
 		if errors.Is(err, ErrNotFound) {
-			c.source.fetched.Delete(c.key("r", k))
+			c.source.due.Delete(c.key("r", k))
 			return nil, c.Delete(ctx, k)
 		}
 		if err != nil {
@@ -107,17 +123,29 @@ func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key) error {
 		if err != nil || !unchanged {
 			return nil, errors.Join(err, c.storeLoaded(ctx, k, value))
 		}
-		c.source.fetched.Store(c.key("r", k), time.Now())
+		c.markFetched(k, value)
 		return nil, nil
 	})
 	return err
 }
 
-// holdsValue reports whether L1 already holds value for k, compared by its
-// encoding.
+// heldEntry is the entry this process serves for k, and the tier holding it:
+// L0's, else L1's.
+func (c *Collection[T]) heldEntry(ctx context.Context, k Key) (*entry[T], tier, bool) {
+	if e, ok := c.l0Get(k); ok {
+		return e, tierL0, true
+	}
+	if e, err := c.values.Get(ctx, c.key("r", k)); err == nil {
+		return e, tierL1, true
+	}
+	return nil, tierMiss, false
+}
+
+// holdsValue reports whether L0 or L1 already holds value for k, compared by
+// its encoding.
 func (c *Collection[T]) holdsValue(ctx context.Context, k Key, value T) (bool, error) {
-	cached, err := c.values.Get(ctx, c.key("r", k))
-	if err != nil || cached.stale {
+	cached, _, ok := c.heldEntry(ctx, k)
+	if !ok || cached.stale {
 		return false, nil
 	}
 	held, err := c.codec.Encode(cached.value)
@@ -131,25 +159,30 @@ func (c *Collection[T]) holdsValue(ctx context.Context, k Key, value T) (bool, e
 	return bytes.Equal(held, next), nil
 }
 
-// refreshAhead schedules a background Refresh of k when RefreshAfter has
-// passed since the source last served it, or the source never has in this
-// process; the caller keeps the value it already read.
-func (c *Collection[T]) refreshAhead(k Key) {
-	s := c.source
-	if s == nil || s.after <= 0 || s.ctx.Err() != nil {
+// refreshAhead schedules a background Refresh of k, served as value, once it
+// is due: past its interval since the source last returned it, or at once
+// when this process never read it from the source. An immutable record (a
+// zero interval) and a record the refresh scheduler owns are left alone; the
+// caller keeps the value it already read.
+func (c *Collection[T]) refreshAhead(k Key, value T) {
+	if !c.readsThrough() || c.source.ctx.Err() != nil || c.scheduled(k) {
 		return
 	}
-	l1Key := c.key("r", k)
-	if at, ok := s.fetched.Load(l1Key); ok && time.Since(at.(time.Time)) < s.after {
+	s, l1Key, now := c.source, c.key("r", k), c.now()
+	if due, ok := s.due.Load(l1Key); ok && (due.(time.Time).IsZero() || now.Before(due.(time.Time))) {
 		return
 	}
-	// Claim the window now so concurrent readers schedule one refresh.
-	s.fetched.Store(l1Key, time.Now())
+	interval := c.interval(value, now)
+	if interval <= 0 {
+		return
+	}
+	// Claim the interval now so concurrent readers schedule one refresh.
+	s.due.Store(l1Key, now.Add(interval))
 	s.running.Add(1)
 	go func() {
 		defer s.running.Done()
 		if err := c.refreshFromSource(s.ctx, k); err != nil && s.ctx.Err() == nil {
-			s.fetched.Delete(l1Key)
+			s.due.Delete(l1Key)
 			c.opts.OnError(err)
 		}
 	}()

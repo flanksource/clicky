@@ -13,10 +13,12 @@ import (
 	"github.com/flanksource/clicky/cache"
 )
 
-// stored is a record as L2 holds it: its revision and its value.
+// stored is a record as L2 holds it: its revision, its value and its encoded
+// size.
 type stored[T any] struct {
 	value    T
 	revision uint64
+	size     int64
 	found    bool
 }
 
@@ -41,7 +43,7 @@ func (c *Collection[T]) decode(k Key, raw []byte) (stored[T], error) {
 		return stored[T]{}, fmt.Errorf("collection %s: decode %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
 	}
 	// A record past its anchor's L2 lifetime is gone, even before L2 reaps it.
-	return stored[T]{value: value, revision: revision, found: c.liveL2(value)}, nil
+	return stored[T]{value: value, revision: revision, size: int64(len(raw)), found: c.liveL2(value)}, nil
 }
 
 // readL2 reads a record from L2; found is false when L2 holds none.
@@ -80,76 +82,60 @@ type mutation[T any] struct {
 	previous uint64
 }
 
-// writeL2 is the one path every L2 write takes: a guarded batch that commits
-// the payload, the revision and the changelog event together, or reports a
-// conflict (false) when the record's revision moved since previous. The
-// scope's membership set is added to before the batch and removed from after
-// a delete, so a reader never misses a record; a member without a payload is
-// pruned when read. With an expiry anchor the payload and revision expire at
-// anchor+ttl-l2 (PXAT), and a record already past it is ErrExpired.
-func (c *Collection[T]) writeL2(ctx context.Context, m mutation[T]) (bool, uint64, error) {
-	revision := m.previous + 1
-	revisionKey := c.key("v", m.key)
-	guard := cache.Guard{Key: revisionKey}
-	if m.previous > 0 {
-		guard.Value = []byte(strconv.FormatUint(m.previous, 10))
-	}
-	kind := cache.Removed
-	var writes []cache.Write
-	if m.value != nil {
-		expireAt, err := c.expireAt(m.key, *m.value)
-		if err != nil {
-			return false, 0, err
-		}
-		payload, err := c.encode(*m.value, revision)
-		if err != nil {
-			return false, 0, err
-		}
-		if err := c.addMember(ctx, m.key, *m.value, expireAt); err != nil {
-			return false, 0, err
-		}
-		kind = cache.Updated
-		if m.previous == 0 {
-			kind = cache.Added
-		}
-		writes = append(writes, c.recordWrite(revisionKey, []byte(strconv.FormatUint(revision, 10)), expireAt),
-			c.recordWrite(c.key("r", m.key), payload, expireAt))
-	} else {
-		writes = append(writes, c.recordWrite(revisionKey, []byte(strconv.FormatUint(revision, 10)), time.Time{}),
-			cache.Write{Key: c.key("r", m.key), Delete: true})
-	}
-	change := cache.Change{Kind: kind, Key: changeKey(m.key), Revision: strconv.FormatUint(revision, 10), At: time.Now()}
-	ok, err := c.store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{guard}, Writes: writes,
-		Changes: &cache.ChangeBatch{Key: c.changesKey(), Limit: c.opts.ChangeRetention, Events: []cache.Change{change}}})
+// written is what writeL2 committed: ok is false on a conflict.
+type written struct {
+	ok       bool
+	revision uint64
+	size     int64
+}
+
+// writeL2 is the one path every single-record L2 write takes (writeMany
+// batches the same batch for many): a guarded batch that commits the payload,
+// the revision, the scope's membership and the changelog event together, or
+// reports a conflict (false) when the record's revision moved since previous.
+// A delete removes the member after the batch, so a reader never misses a
+// record; a member without a payload is pruned when read. With an expiry
+// anchor the payload and revision expire at anchor+ttl-l2 (PXAT), and a
+// record already past it is ErrExpired.
+func (c *Collection[T]) writeL2(ctx context.Context, m mutation[T]) (written, error) {
+	batch, out, err := c.batchOf([]mutation[T]{m})
 	if err != nil {
-		return false, 0, fmt.Errorf("collection %s: write %s/%s: %w", c.opts.Namespace, m.key.Scope, m.key.ID, err)
+		return written{}, err
 	}
+	ok, err := c.store.Apply(ctx, batch)
+	if err != nil {
+		return written{}, fmt.Errorf("collection %s: write %s/%s: %w", c.opts.Namespace, m.key.Scope, m.key.ID, err)
+	}
+	out[0].ok = ok
 	if ok && m.value == nil {
 		err = c.store.ZRem(ctx, c.membersKey(m.key.Scope), m.key.ID)
 	}
-	return ok, revision, err
+	return out[0], err
 }
 
-func (c *Collection[T]) addMember(ctx context.Context, k Key, value T, expireAt time.Time) error {
-	if err := c.store.ZAdd(ctx, c.scopesKey(), 0, k.Scope); err != nil {
-		return fmt.Errorf("collection %s: register scope %q: %w", c.opts.Namespace, k.Scope, err)
-	}
-	if err := c.store.ZAdd(ctx, c.membersKey(k.Scope), c.indexes.memberScore(value), k.ID); err != nil {
-		return fmt.Errorf("collection %s: register %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
-	}
-	for _, key := range []string{c.scopesKey(), c.membersKey(k.Scope)} {
-		if err := c.store.Expire(ctx, key, c.setTTL(expireAt)); err != nil {
-			return fmt.Errorf("collection %s: extend %s: %w", c.opts.Namespace, key, err)
-		}
-	}
-	return nil
-}
-
-// Get returns a record, from L1 unless it is missing or marked stale, then
-// from L2, then from the Source when one is set.
+// Get returns a record, from L0 or L1 unless it is missing or marked stale,
+// then from L2, then from the Source when one is set. With a ref, a Get is an
+// access: it raises the record's last_ref.
 func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
-	if cached, err := c.values.Get(ctx, c.key("r", k)); err == nil && !cached.stale {
-		c.refreshAhead(k)
+	c.touch(k)
+	value, err := c.get(ctx, k)
+	if errors.Is(err, ErrNotFound) {
+		c.refs.forget(k)
+	}
+	return value, err
+}
+
+// get serves k and counts the tier that served it.
+func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
+	if cached, held, ok := c.heldEntry(ctx, k); ok && !cached.stale {
+		if held == tierL1 {
+			if err := c.promote(ctx, k, cached); err != nil {
+				var zero T
+				return zero, err
+			}
+		}
+		c.countGet(k.Scope, held)
+		c.refreshAhead(k, cached.value)
 		return cached.value, nil
 	}
 	record, err := c.readL2(ctx, k)
@@ -162,14 +148,29 @@ func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
 		return zero, err
 	}
 	if !record.found {
-		if c.source != nil {
-			return c.load(ctx, k)
-		}
+		return c.getMissing(ctx, k)
+	}
+	c.countGet(k.Scope, tierL2)
+	c.refreshAhead(k, record.value)
+	return record.value, nil
+}
+
+// getMissing serves a k L2 does not hold: from the Source when one reads
+// through, else ErrNotFound.
+func (c *Collection[T]) getMissing(ctx context.Context, k Key) (T, error) {
+	if !c.readsThrough() {
+		c.countGet(k.Scope, tierMiss)
 		var zero T
 		return zero, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
 	}
-	c.refreshAhead(k)
-	return record.value, nil
+	value, err := c.load(ctx, k)
+	switch {
+	case err == nil:
+		c.countGet(k.Scope, tierSource)
+	case errors.Is(err, ErrNotFound):
+		c.countGet(k.Scope, tierMiss)
+	}
+	return value, err
 }
 
 // Put stores value, replacing whatever the record held.
@@ -178,17 +179,43 @@ func (c *Collection[T]) Put(ctx context.Context, value T) error {
 	if err != nil {
 		return err
 	}
-	return c.retry(ctx, k, func() (bool, error) {
+	record, err := c.write(ctx, k, value)
+	if err != nil {
+		return err
+	}
+	return c.observe(ctx, k, record, true)
+}
+
+// write stores value in L2 at k, retrying on a concurrent write, and ranks it
+// by its ref field; L1, L0 and the index are the caller's to update.
+func (c *Collection[T]) write(ctx context.Context, k Key, value T) (stored[T], error) {
+	var record stored[T]
+	err := c.retry(ctx, k, func() (bool, error) {
 		previous, err := c.revisionL2(ctx, k)
 		if err != nil {
 			return false, err
 		}
-		ok, revision, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: previous})
-		if err != nil || !ok {
-			return ok, err
+		out, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: previous})
+		if err != nil || !out.ok {
+			return out.ok, err
 		}
-		return true, c.observe(ctx, k, stored[T]{value: value, revision: revision, found: true}, true)
+		record = stored[T]{value: value, revision: out.revision, size: out.size, found: true}
+		return true, nil
 	})
+	if err == nil {
+		c.rankWritten(k, value)
+	}
+	return record, err
+}
+
+// rankWritten ranks a written record by its ref field, for the next flush.
+func (c *Collection[T]) rankWritten(k Key, value T) {
+	if c.refs == nil {
+		return
+	}
+	if at := c.refAt(value); at > 0 {
+		c.refs.record(k, at)
+	}
 }
 
 // retry runs attempt until it commits (true) or fails, backing off with
@@ -229,12 +256,12 @@ func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error
 		if moved, err := c.keyOf(value); err != nil || moved != k {
 			return false, errors.Join(err, fmt.Errorf("collection %s: update of %s/%s moved it to %s/%s", c.opts.Namespace, k.Scope, k.ID, moved.Scope, moved.ID))
 		}
-		ok, revision, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: current.revision})
-		if err != nil || !ok {
-			return ok, err
+		out, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: current.revision})
+		if err != nil || !out.ok {
+			return out.ok, err
 		}
 		updated = value
-		return true, c.observe(ctx, k, stored[T]{value: value, revision: revision, found: true}, true)
+		return true, c.observe(ctx, k, stored[T]{value: value, revision: out.revision, size: out.size, found: true}, true)
 	})
 	if err != nil {
 		var zero T
@@ -253,40 +280,67 @@ func (c *Collection[T]) Delete(ctx context.Context, k Key) error {
 		if !current.found {
 			return true, c.observe(ctx, k, current, true)
 		}
-		ok, _, err := c.writeL2(ctx, mutation[T]{key: k, previous: current.revision})
-		if err != nil || !ok {
-			return ok, err
+		out, err := c.writeL2(ctx, mutation[T]{key: k, previous: current.revision})
+		if err != nil || !out.ok {
+			return out.ok, err
 		}
 		return true, c.observe(ctx, k, stored[T]{}, true)
 	})
 }
 
-// Warm stores every record values yields, as Put does, stopping at the first
-// failure.
+// Warm stores every record values yields, as Put does, a guarded batch at a
+// time, stopping at the first failure.
 func (c *Collection[T]) Warm(ctx context.Context, values iter.Seq2[T, error]) error {
+	pending := make([]T, 0, recordsPerBatch)
 	for value, err := range values {
 		if err != nil {
-			return err
+			return errors.Join(err, c.putMany(ctx, pending))
 		}
-		if err := c.Put(ctx, value); err != nil {
+		if pending = append(pending, value); len(pending) == recordsPerBatch {
+			if err := c.putMany(ctx, pending); err != nil {
+				return err
+			}
+			pending = pending[:0]
+		}
+	}
+	return c.putMany(ctx, pending)
+}
+
+// putMany stores values as Put does, in guarded batches.
+func (c *Collection[T]) putMany(ctx context.Context, values []T) error {
+	records, err := c.writeMany(ctx, values)
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		k, _ := c.keyOf(record.value)
+		if err := c.observe(ctx, k, record, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Evict drops records from L1 only; the next read loads them from L2.
+// Evict drops records from L1 only, and marks what L0 holds stale; the next
+// read loads them from L2.
 func (c *Collection[T]) Evict(ctx context.Context, keys ...Key) error {
 	var errs []error
 	for _, k := range keys {
+		if held, ok := c.l0Get(k); ok {
+			held.stale = true
+		}
 		errs = append(errs, c.values.Del(ctx, c.key("r", k)))
 	}
 	return errors.Join(errs...)
 }
 
-// MarkStale keeps records in L1 but makes the next Get re-read them from L2.
+// MarkStale keeps records in L0 and L1 but makes the next Get re-read them
+// from L2.
 func (c *Collection[T]) MarkStale(ctx context.Context, keys ...Key) {
 	for _, k := range keys {
+		if held, ok := c.l0Get(k); ok {
+			held.stale = true
+		}
 		if cached, err := c.values.Get(ctx, c.key("r", k)); err == nil {
 			cached.stale = true
 		}
@@ -315,14 +369,18 @@ func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], fo
 		if err := c.values.Del(ctx, c.key("r", k)); err != nil {
 			return err
 		}
+		c.forget(k)
 		c.unindex(k)
 		if known {
 			c.listeners.notify(Change[T]{Kind: cache.Removed, Key: k})
 		}
 		return nil
 	}
-	resident, err := c.hold(ctx, k, record)
+	e, resident, err := c.hold(ctx, k, record)
 	if err != nil {
+		return err
+	}
+	if resident, err = c.place(ctx, k, e, resident); err != nil {
 		return err
 	}
 	if !resident {
@@ -338,6 +396,36 @@ func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], fo
 		kind = cache.Updated
 	}
 	c.listeners.notify(Change[T]{Kind: kind, Key: k, Value: record.value, Revision: record.revision})
+	return nil
+}
+
+// place offers a held record to its prewarmed scope's L0 and reports whether
+// it stays resident: held in L0, or inside its expiry anchor's L1 window. A
+// scope that is not prewarmed keeps anchorResident.
+func (c *Collection[T]) place(ctx context.Context, k Key, e *entry[T], anchorResident bool) (bool, error) {
+	if c.warmScopeOf(k.Scope) == nil {
+		return anchorResident, nil
+	}
+	held, evicted := c.admit(k, e, c.rankOf(k, e.value), c.dueAfter(e.value, c.now()))
+	if err := c.dropEvicted(ctx, k.Scope, evicted, true); err != nil {
+		return false, err
+	}
+	return held || (c.indexes.anchor != nil && anchorResident), nil
+}
+
+// promote offers a record L1 serves to its prewarmed scope's L0, filing it in
+// the index when it enters. A record stored before its scope warmed is held in
+// L1 only; a read ranks it like any access, so it enters L0 when it ranks
+// inside the targets.
+func (c *Collection[T]) promote(ctx context.Context, k Key, e *entry[T]) error {
+	if c.warmScopeOf(k.Scope) == nil {
+		return nil
+	}
+	held, err := c.place(ctx, k, e, false)
+	if err != nil || !held {
+		return err
+	}
+	c.index(k, e.value, e.revision)
 	return nil
 }
 

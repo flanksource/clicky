@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -247,18 +249,65 @@ func (s *writeBackStore) Apply(ctx context.Context, batch cache.ConditionalBatch
 	if err := batch.Validate(); err != nil {
 		return false, err
 	}
+	records, err := recordBatches(batch)
+	if err != nil {
+		return false, err
+	}
 	s.mu.Lock()
-	for _, guard := range batch.Guards {
+	ok, err := s.guardsHoldLocked(ctx, batch.Guards)
+	if err != nil || !ok {
+		s.mu.Unlock()
+		return false, err
+	}
+	// The sets are joined before the records' writes queue, as they reach L2
+	// in that order.
+	full := false
+	for _, z := range batch.ZWrites {
+		full = s.queueZWriteLocked(z) || full
+	}
+	for _, record := range records {
+		full = s.queueRecordLocked(record) || full
+	}
+	s.mu.Unlock()
+	s.backpressure(ctx, full)
+	return true, nil
+}
+
+// recordBatches splits a collection's record batch into one batch per
+// record, its guard, two writes and event, each queued and coalesced on its
+// own; the batch's sorted-set writes are queued apart.
+func recordBatches(batch cache.ConditionalBatch) ([]cache.ConditionalBatch, error) {
+	n := len(batch.Guards)
+	if len(batch.Writes) != 2*n || len(batch.Changes.Events) != n {
+		return nil, fmt.Errorf("write-back: a record batch carries one guard, two writes and one change per record, not %d, %d and %d",
+			n, len(batch.Writes), len(batch.Changes.Events))
+	}
+	out := make([]cache.ConditionalBatch, n)
+	for i := range n {
+		changes := *batch.Changes
+		changes.Events = batch.Changes.Events[i : i+1]
+		out[i] = cache.ConditionalBatch{Guards: batch.Guards[i : i+1], Writes: batch.Writes[2*i : 2*i+2], Changes: &changes}
+	}
+	return out, nil
+}
+
+// guardsHoldLocked checks guards against the pending view.
+func (s *writeBackStore) guardsHoldLocked(ctx context.Context, guards []cache.Guard) (bool, error) {
+	for _, guard := range guards {
 		current, found, err := s.viewLocked(ctx, guard.Key)
 		if err != nil {
-			s.mu.Unlock()
 			return false, err
 		}
 		if found != (guard.Value != nil) || (found && !bytes.Equal(current, guard.Value)) {
-			s.mu.Unlock()
 			return false, nil
 		}
 	}
+	return true, nil
+}
+
+// queueRecordLocked queues one record's batch, coalesced with the record's
+// queued batch. It reports whether the queue is full.
+func (s *writeBackStore) queueRecordLocked(batch cache.ConditionalBatch) bool {
 	seq := s.nextSeqLocked()
 	op := &pendingOp{coalesce: "apply:" + batch.Writes[0].Key, seq: seq}
 	for _, w := range batch.Writes {
@@ -270,10 +319,23 @@ func (s *writeBackStore) Apply(ctx context.Context, batch cache.ConditionalBatch
 	}
 	op.run = s.applyRemote(batch)
 	op.payload = batch
-	full := s.enqueueLocked(op)
-	s.mu.Unlock()
-	s.backpressure(ctx, full)
-	return true, nil
+	return s.enqueueLocked(op)
+}
+
+// queueZWriteLocked queues a sorted-set write as its members' ZADDs and the
+// set's expiry. It reports whether the queue is full.
+func (s *writeBackStore) queueZWriteLocked(z cache.ZWrite) bool {
+	full := false
+	for _, member := range slices.Sorted(maps.Keys(z.Members)) {
+		score := z.Members[member]
+		full = s.queueMemberLocked(z.Key, member, pendingMember{score: score}, func(ctx context.Context) error {
+			return s.remote.ZAdd(ctx, z.Key, score, member)
+		}) || full
+	}
+	if z.TTL > 0 {
+		full = s.queueExpireLocked(z.Key, z.TTL) || full
+	}
+	return full
 }
 
 // applyRemote writes batch to L2 last-writer-wins: each guard is re-read
@@ -388,24 +450,32 @@ func (s *writeBackStore) ZRem(ctx context.Context, key, member string) error {
 
 func (s *writeBackStore) queueMember(ctx context.Context, key, member string, pending pendingMember, run func(context.Context) error) {
 	s.mu.Lock()
+	full := s.queueMemberLocked(key, member, pending, run)
+	s.mu.Unlock()
+	s.backpressure(ctx, full)
+}
+
+func (s *writeBackStore) queueMemberLocked(key, member string, pending pendingMember, run func(context.Context) error) bool {
 	pending.seq = s.nextSeqLocked()
 	if s.members[key] == nil {
 		s.members[key] = map[string]pendingMember{}
 	}
 	s.members[key][member] = pending
-	full := s.enqueueLocked(&pendingOp{coalesce: "z:" + key + "\x00" + member, seq: pending.seq, run: run, member: &[2]string{key, member}})
-	s.mu.Unlock()
-	s.backpressure(ctx, full)
+	return s.enqueueLocked(&pendingOp{coalesce: "z:" + key + "\x00" + member, seq: pending.seq, run: run, member: &[2]string{key, member}})
 }
 
 func (s *writeBackStore) Expire(ctx context.Context, key string, ttl time.Duration) error {
 	s.mu.Lock()
-	full := s.enqueueLocked(&pendingOp{coalesce: "e:" + key, seq: s.nextSeqLocked(), run: func(ctx context.Context) error {
-		return s.remote.Expire(ctx, key, ttl)
-	}})
+	full := s.queueExpireLocked(key, ttl)
 	s.mu.Unlock()
 	s.backpressure(ctx, full)
 	return nil
+}
+
+func (s *writeBackStore) queueExpireLocked(key string, ttl time.Duration) bool {
+	return s.enqueueLocked(&pendingOp{coalesce: "e:" + key, seq: s.nextSeqLocked(), run: func(ctx context.Context) error {
+		return s.remote.Expire(ctx, key, ttl)
+	}})
 }
 
 // ZRevRange merges pending members into a full-range read; any other range
