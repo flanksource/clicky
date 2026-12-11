@@ -54,10 +54,13 @@ func cwdTools(globalCwd *string, workspace string) map[string]api.ToolHandler {
 }
 
 var _ = Describe("CobraToolProvider per-call working directory", func() {
-	It("runs concurrent calls each in the directory their own arguments pin, leaving the flag variable untouched", func() {
+	It("runs concurrent calls each in the directory their own arguments pin, leaving the root's flag variable at its startup value", func() {
 		var globalCwd string
 		workspace := GinkgoT().TempDir()
 		handlers := cwdTools(&globalCwd, workspace)
+		// What `app --cwd <dir> serve` leaves in the root's flag variable.
+		startupCwd := workspace
+		globalCwd = startupCwd
 		dirs := []string{filepath.Join(workspace, "first"), filepath.Join(workspace, "second")}
 		for _, dir := range dirs {
 			Expect(os.Mkdir(dir, 0o700)).To(Succeed())
@@ -85,9 +88,9 @@ var _ = Describe("CobraToolProvider per-call working directory", func() {
 		for i := range calls {
 			dir := dirs[i%2]
 			Expect(probes[i]).To(Equal(map[string]any{"label": fmt.Sprint(i), "cwd": dir}))
-			Expect(plains[i]).To(Equal(map[string]any{"cwd": dir, "global": ""}))
+			Expect(plains[i]).To(Equal(map[string]any{"cwd": dir, "global": startupCwd}))
 		}
-		Expect(globalCwd).To(BeEmpty())
+		Expect(globalCwd).To(Equal(startupCwd))
 	})
 
 	It("refuses a relative working directory", func() {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,11 +56,15 @@ func (c *CobraExecutableCommand) IsBoolFlag(name string) bool {
 // capturing everything written to os.Stdout/os.Stderr. The whole call is
 // serialized by globalCaptureMu so concurrent callers neither corrupt each
 // other's captured streams nor race on the shared command's flag state.
-func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.ExecuteOptions) (string, string, error) {
+func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.ExecuteOptions) (stdout, stderr string, err error) {
 	globalCaptureMu.Lock()
 	defer globalCaptureMu.Unlock()
 
 	cmd := c.cmd
+	restoreInherited := snapshotInheritedFlags(cmd)
+	defer func() {
+		err = errors.Join(err, restoreInherited())
+	}()
 	resetCommandState(cmd, opts.WorkingDirFlag)
 
 	for name, val := range opts.Flags {
@@ -193,13 +198,57 @@ func captureGlobal(execCmd *cobra.Command, args []string) (stdout, stderr string
 	return stdoutBuf.String(), stderrBuf.String(), cmdErr
 }
 
-// resetCommandState clears any flag values/args left over from a previous
-// invocation so a reused command starts each call from its declared defaults.
+// resetCommandState clears the command's own flag values/args left over from a
+// previous invocation so a reused command starts each call from its declared
+// defaults. Flags inherited from ancestors are left alone: they are the host
+// process's root flags (e.g. `serve --cwd /repo`), not this call's state. The
+// working-directory flag is never reset: a call gets it as a request-local copy.
 func resetCommandState(cmd *cobra.Command, workingDirFlag string) {
 	cmd.SetArgs(nil)
-	resetFlagSet(cmd.Flags(), workingDirFlag)
-	resetFlagSet(cmd.PersistentFlags(), workingDirFlag)
-	resetFlagSet(cmd.InheritedFlags(), workingDirFlag)
+	resetFlagSet(cmd.LocalFlags(), workingDirFlag)
+}
+
+// snapshotInheritedFlags records the current value of every flag cmd inherits
+// from its ancestors and returns a func that puts them back, so a call that
+// sets one of them leaves the process's root flags exactly as it found them.
+// The caller MUST hold globalCaptureMu for the whole snapshot/restore window.
+func snapshotInheritedFlags(cmd *cobra.Command) func() error {
+	type saved struct {
+		flag    *pflag.Flag
+		value   string
+		slice   []string
+		changed bool
+	}
+	var snapshot []saved
+	cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
+		entry := saved{flag: flag, value: flag.Value.String(), changed: flag.Changed}
+		if slice, ok := flag.Value.(pflag.SliceValue); ok {
+			entry.slice = slice.GetSlice()
+		}
+		snapshot = append(snapshot, entry)
+	})
+	return func() error {
+		var errs []error
+		for _, entry := range snapshot {
+			// Writing back an untouched flag would race unlocked readers of the
+			// variable it binds for no gain, so only a flag this call changed is
+			// restored.
+			if entry.flag.Value.String() == entry.value && entry.flag.Changed == entry.changed {
+				continue
+			}
+			var err error
+			if slice, ok := entry.flag.Value.(pflag.SliceValue); ok {
+				err = slice.Replace(entry.slice)
+			} else {
+				err = entry.flag.Value.Set(entry.value)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("restoring inherited flag --%s to %q: %w", entry.flag.Name, entry.value, err))
+			}
+			entry.flag.Changed = entry.changed
+		}
+		return errors.Join(errs...)
+	}
 }
 
 func resetFlagSet(flags *pflag.FlagSet, workingDirFlag string) {
