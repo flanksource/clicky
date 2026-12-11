@@ -94,6 +94,22 @@ var _ = Describe("a cobra command executed for a request", func() {
 		Expect(printed).To(Equal(targets))
 	})
 
+	It("runs with a root flag the request sets, then puts the process's value back", func() {
+		const processRegion, requestRegion = "eu-west", "us-east"
+		var region string
+		root := &cobra.Command{Use: "app"}
+		root.PersistentFlags().StringVar(&region, "region", "", "Region")
+		// What the process's own start-up parse left: `app --region eu-west serve`.
+		Expect(root.PersistentFlags().Set("region", processRegion)).To(Succeed())
+		var seen string
+		show := &cobra.Command{Use: "show", RunE: func(*cobra.Command, []string) error { seen = region; return nil }}
+		root.AddCommand(show)
+
+		_, _, err := NewCobraExecutableCommand(show).Execute(context.Background(), entity.ExecuteOptions{Flags: map[string]string{"region": requestRegion}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{seen, region, root.PersistentFlags().Lookup("region").Changed}).To(Equal([]any{requestRegion, processRegion, true}))
+	})
+
 	It("lets an explicit option override the request's format", func() {
 		list := underFormatFlags(&cobra.Command{Use: "list", RunE: func(cmd *cobra.Command, _ []string) error {
 			output, err := clicky.FormatWithContext(cmd, targets, clicky.FormatOptions{Format: "yaml"})
