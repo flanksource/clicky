@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/flanksource/clicky/cache/internal/zset"
 )
 
 // ConditionalStore atomically applies bounded string writes when all guards match.
@@ -38,15 +40,35 @@ func (w Write) expiresAt(now time.Time) time.Time {
 	return now.Add(w.TTL)
 }
 
+// ZWrite adds Members to the sorted set at Key (ZADD, replacing a member's
+// score) with the batch's writes, and then expires the set after TTL when it
+// is positive (PEXPIRE, replacing its expiry).
+type ZWrite struct {
+	Key     string
+	Members map[string]float64
+	TTL     time.Duration
+}
+
+// MaxConditionalOps bounds a ConditionalBatch: its guards, writes and
+// sorted-set writes together.
+const MaxConditionalOps = 256
+
 type ConditionalBatch struct {
-	Guards  []Guard
-	Writes  []Write
+	Guards []Guard
+	Writes []Write
+	// ZWrites apply with Writes, only when every guard holds.
+	ZWrites []ZWrite
 	Changes *ChangeBatch
 }
 
 func (b ConditionalBatch) Validate() error {
-	if len(b.Guards) == 0 || len(b.Writes) == 0 || len(b.Guards)+len(b.Writes) > 256 {
-		return fmt.Errorf("conditional batch requires guards and writes, with at most 256 operations")
+	if len(b.Guards) == 0 || len(b.Writes) == 0 || len(b.Guards)+len(b.Writes)+len(b.ZWrites) > MaxConditionalOps {
+		return fmt.Errorf("conditional batch requires guards and writes, with at most %d operations", MaxConditionalOps)
+	}
+	for _, z := range b.ZWrites {
+		if z.Key == "" || len(z.Members) == 0 || z.TTL < 0 {
+			return fmt.Errorf("conditional sorted-set write requires a key, members and a non-negative TTL")
+		}
 	}
 	for _, guard := range b.Guards {
 		if guard.Key == "" {
@@ -115,5 +137,26 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 		m.strings[write.Key] = bytes.Clone(write.Value)
 		m.expiry[write.Key] = write.expiresAt(now)
 	}
+	for _, z := range batch.ZWrites {
+		m.applyZWrite(z, now)
+	}
 	return true, nil
+}
+
+// applyZWrite adds z's members and sets its expiry. Caller holds m.mu.
+func (m *memory) applyZWrite(z ZWrite, now time.Time) {
+	m.dropIfExpiredAt(z.Key, now)
+	delete(m.strings, z.Key)
+	delete(m.changes, z.Key)
+	set := m.zsets[z.Key]
+	if set == nil {
+		set = make(zset.Members, len(z.Members))
+		m.zsets[z.Key] = set
+	}
+	for member, score := range z.Members {
+		set[member] = score
+	}
+	if z.TTL > 0 {
+		m.expiry[z.Key] = now.Add(z.TTL)
+	}
 }

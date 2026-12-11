@@ -42,7 +42,7 @@ var _ = Describe("Cache change streams", func() {
 		appendChange("missed")
 
 		resources := &registry.Registry{}
-		Expect(registry.NewResource[map[string]string]("repos").Rows(func(context.Context) (iter.Seq2[map[string]string, error], error) {
+		Expect(registry.NewResource[map[string]string]("repos").Rows(func(_ context.Context, _ registry.Request) (iter.Seq2[map[string]string, error], error) {
 			return func(func(map[string]string, error) bool) {}, nil
 		}).Changes(func(ctx context.Context) (cache.ChangeFeed, error) {
 			if r, ok := rpc.RequestFromContext(ctx); !ok || r.Header.Get("X-Test-Tenant") != "alpha" {

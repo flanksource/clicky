@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
@@ -147,12 +148,51 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 		writeQueryError(w, err)
 		return
 	}
+	if res.changes != nil {
+		// Read before the rows, so a change made while they are read is
+		// after the cursor: a client that subscribes from it misses none.
+		cursor, err := changeCursor(requestContext(req), res.changes)
+		if err != nil {
+			writeQueryError(w, err)
+			return
+		}
+		w.Header().Set(ChangeCursorHeader, cursor)
+	}
 	result, err := res.rows(requestContext(req), parsed)
 	if err != nil {
 		writeQueryError(w, err)
 		return
 	}
 	writeQueryResult(w, req, result)
+}
+
+// ChangeCursorHeader carries, on a resource's rows, the cursor of its change
+// feed as it stood before they were read. Subscribe to prefix/{resource}/changes
+// with ?after=<cursor> to receive exactly the changes the rows may not show.
+const ChangeCursorHeader = "X-Change-Cursor"
+
+// changeCursor is the cursor of the last event in the resource's change log, ""
+// when it is empty. It reads the log's tail, not the last delivered change, so
+// a subscription resumes after whole events that the feed expands.
+func changeCursor(ctx context.Context, changes ChangesFunc) (string, error) {
+	feed, err := changes(ctx)
+	if err != nil {
+		return "", err
+	}
+	if tailer, ok := feed.Store.(cache.ChangeTailer); ok {
+		return tailer.ChangeTail(ctx, feed.Key)
+	}
+	cursor := ""
+	for {
+		entries, err := feed.Store.ReadChanges(ctx, cache.ChangeRead{Key: feed.Key, After: cursor, Limit: changePageSize})
+		if err != nil {
+			return "", err
+		}
+		if len(entries) == 0 {
+			return cursor, nil
+		}
+		cursor = entries[len(entries)-1].Cursor
+	}
 }
 
 func (r *Registry) serveLookup(w http.ResponseWriter, req *http.Request) {

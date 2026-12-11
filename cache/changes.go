@@ -16,6 +16,14 @@ const (
 	Added   ChangeKind = "added"
 	Updated ChangeKind = "updated"
 	Removed ChangeKind = "removed"
+	// Touched records an access to records without changing them: followers
+	// re-rank what they hold, and listeners of record changes skip it.
+	Touched ChangeKind = "touched"
+	// Dropped records that a group of records was deleted at once, such as a
+	// collection's scope: its key is "<scope>/<id>,<id>…" (each part
+	// query-escaped) for the ids one batch deleted, or "<scope>/" once the
+	// whole scope is gone.
+	Dropped ChangeKind = "dropped"
 )
 
 // Change describes a logical change. Consumers can refresh the record by key.
@@ -51,8 +59,8 @@ func (b ChangeBatch) Validate() error {
 }
 
 func (c Change) Validate() error {
-	if c.Key == "" || c.At.IsZero() || (c.Kind != Added && c.Kind != Updated && c.Kind != Removed) {
-		return fmt.Errorf("change requires an added, updated, or removed kind, a key, and a timestamp")
+	if c.Key == "" || c.At.IsZero() || (c.Kind != Added && c.Kind != Updated && c.Kind != Removed && c.Kind != Touched && c.Kind != Dropped) {
+		return fmt.Errorf("change requires an added, updated, removed, touched or dropped kind, a key, and a timestamp")
 	}
 	return nil
 }
@@ -106,6 +114,14 @@ type ChangeWatcher interface {
 	WatchChanges(ctx context.Context, read ChangeRead, block time.Duration) ([]ChangeEntry, error)
 }
 
+// ChangeTailer is the optional capability of a ChangeLog that reads the
+// cursor of its last retained event in one step (Redis XREVRANGE COUNT 1),
+// "" for an empty log, so a follower starts at the tail without reading the
+// whole log.
+type ChangeTailer interface {
+	ChangeTail(ctx context.Context, key string) (string, error)
+}
+
 // ChangeStore can append changes atomically with a guarded state publication.
 type ChangeStore interface {
 	ConditionalStore
@@ -118,8 +134,15 @@ type ChangeFeed struct {
 	Store ChangeLog
 	Key   string
 	Allow func(context.Context, Change) (bool, error)
+	// Expand, when set, replaces each allowed change with the changes it
+	// returns, every one at that change's cursor; none drops it. It lets a
+	// feed restate a change for its callers, such as one event naming many
+	// records as a change per record, so a page may exceed its limit.
+	Expand func(context.Context, Change) ([]Change, error)
 }
 
+// Read reads pages from after until it has limit changes or reaches the end
+// of the log; an expanded page may take it past limit.
 func (f ChangeFeed) Read(ctx context.Context, after string, limit int) ([]ChangeEntry, error) {
 	var result []ChangeEntry
 	for {
@@ -128,7 +151,7 @@ func (f ChangeFeed) Read(ctx context.Context, after string, limit int) ([]Change
 			return nil, err
 		}
 		result = append(result, entries...)
-		if next == after || len(result) == limit {
+		if next == after || len(result) >= limit {
 			return result, nil
 		}
 		after = next
@@ -136,7 +159,8 @@ func (f ChangeFeed) Read(ctx context.Context, after string, limit int) ([]Change
 }
 
 // ReadPage scans up to limit changes and returns the authorized entries and
-// the last scanned cursor. The cursor advances even if Allow rejects every entry.
+// the last scanned cursor. The cursor advances even if Allow rejects every
+// entry. Expand applies after Allow.
 func (f ChangeFeed) ReadPage(ctx context.Context, after string, limit int) ([]ChangeEntry, string, error) {
 	if f.Store == nil {
 		return nil, "", fmt.Errorf("change feed requires a store")
@@ -150,18 +174,41 @@ func (f ChangeFeed) ReadPage(ctx context.Context, after string, limit int) ([]Ch
 		return nil, after, err
 	}
 	next := entries[len(entries)-1].Cursor
-	if f.Allow == nil {
-		return entries, next, nil
+	delivered, err := f.deliver(ctx, entries)
+	if err != nil {
+		return nil, "", err
 	}
-	allowed := make([]ChangeEntry, 0, len(entries))
+	return delivered, next, nil
+}
+
+// deliver is what the caller receives of entries: those Allow admits, each
+// replaced by what Expand makes of it.
+func (f ChangeFeed) deliver(ctx context.Context, entries []ChangeEntry) ([]ChangeEntry, error) {
+	if f.Allow == nil && f.Expand == nil {
+		return entries, nil
+	}
+	out := make([]ChangeEntry, 0, len(entries))
 	for _, entry := range entries {
-		ok, err := f.Allow(ctx, entry.Change)
-		if err != nil {
-			return nil, "", err
+		if f.Allow != nil {
+			ok, err := f.Allow(ctx, entry.Change)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
-		if ok {
-			allowed = append(allowed, entry)
+		if f.Expand == nil {
+			out = append(out, entry)
+			continue
+		}
+		changes, err := f.Expand(ctx, entry.Change)
+		if err != nil {
+			return nil, err
+		}
+		for _, change := range changes {
+			out = append(out, ChangeEntry{Cursor: entry.Cursor, Change: change})
 		}
 	}
-	return allowed, next, nil
+	return out, nil
 }

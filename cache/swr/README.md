@@ -1,5 +1,7 @@
 # Clicky SWR cache
 
+See [Stale-while-revalidate](https://flanksource.github.io/clicky/cache/swr/) in the cache guide for the key layout, the Lookup path and the freshness policy.
+
 Use `github.com/flanksource/clicky/cache/swr` to share typed read snapshots across commands and servers. `swr.New[T]` keeps snapshots in Otter v2 and uses a `cache.ConditionalStore` for the shared tier. Clicky's `valkey.NewStore` implements that interface for Redis and Valkey. `cache.NewMemory` provides an in-process implementation.
 
 Bind every `swr.Scope` to an authenticated tenant and an authority-specific group such as a source connection or credential fingerprint. `Lookup` reads at most `swr.BatchSize` requested IDs and returns their freshness and validation times. Callers use current source authorization to choose which results to serve. Heads and control keys share a Redis Cluster hash tag within a scope so their updates can be atomic. Heads contain publication IDs, source revisions, and deadlines. Payload keys contain a hashed identity, a hashed revision, and a random publication ID. Values are versioned JSON frames with optional Zstandard compression for sufficiently large and compressible records.

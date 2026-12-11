@@ -5,14 +5,26 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"time"
 
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
 )
 
-// RowsFunc yields the rows the caller in ctx may read. It authorizes: return
+// RowsFunc yields the rows the caller in ctx may read, for the registry to
+// filter, order and page by the query req describes. It authorizes: return
 // an error wrapping fs.ErrPermission to answer 403.
-type RowsFunc[T any] func(ctx context.Context) (iter.Seq2[T, error], error)
+type RowsFunc[T any] func(ctx context.Context, req Request) (iter.Seq2[T, error], error)
+
+// Request is what a query requires of a resource's rows, for a source that
+// can read fewer rows than all of them. The registry still applies the whole
+// query to the rows yielded, so a source may yield more.
+type Request struct{ q query.Query }
+
+// Since is the latest lower bound the query's filters require of field on
+// every row, from a gt or gte timestamp or date math joined by and alone; zero
+// when they require none.
+func (r Request) Since(field string) time.Time { return r.q.Since(field) }
 
 // LookupFunc returns the row id names. Return an error wrapping
 // fs.ErrNotExist to answer 404, and for a row the caller may not read, so a
@@ -104,7 +116,7 @@ func (b *ResourceBuilder[T]) Build() (Resource, error) {
 	res := &resource{
 		info: ResourceInfo{Name: name, Type: reflect.TypeFor[T](), Lookup: b.lookup != nil, Changes: b.changes != nil},
 		rows: func(ctx context.Context, q query.Query) (query.Result, error) {
-			seq, err := rows(ctx)
+			seq, err := rows(ctx, Request{q: q})
 			if err != nil {
 				return query.Result{}, err
 			}
