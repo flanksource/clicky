@@ -47,6 +47,25 @@ func (m *memory) appendChanges(batch ChangeBatch, now time.Time) error {
 	return nil
 }
 
+var _ ChangeTailer = (*memory)(nil)
+
+func (m *memory) ChangeTail(ctx context.Context, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	m.dropIfExpired(key)
+	if _, ok := m.strings[key]; ok || m.zsets[key] != nil {
+		return "", fmt.Errorf("change log key %q holds a different type", key)
+	}
+	entries := m.changes[key]
+	if len(entries) == 0 {
+		return "", nil
+	}
+	return m.changePrefix + strconv.FormatUint(entries[len(entries)-1].sequence, 10), nil
+}
+
 func (m *memory) ReadChanges(ctx context.Context, req ChangeRead) ([]ChangeEntry, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err

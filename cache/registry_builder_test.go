@@ -24,7 +24,7 @@ type service struct {
 
 var _ = Describe("Cache resource builder", func() {
 	services := []service{{"a", "api"}, {"w", "web"}}
-	rows := func(context.Context) (iter.Seq2[service, error], error) {
+	rows := func(context.Context, registry.Request) (iter.Seq2[service, error], error) {
 		return func(yield func(service, error) bool) {
 			for _, s := range services {
 				if !yield(s, nil) {
@@ -89,7 +89,7 @@ var _ = Describe("Cache resource builder", func() {
 	It("answers 404 when a source reports the resource does not exist for the caller", func() {
 		resources := &registry.Registry{}
 		Expect(registry.NewResource[service]("services").
-			Rows(func(context.Context) (iter.Seq2[service, error], error) { return nil, fs.ErrNotExist }).
+			Rows(func(context.Context, registry.Request) (iter.Seq2[service, error], error) { return nil, fs.ErrNotExist }).
 			Changes(func(context.Context) (cache.ChangeFeed, error) { return cache.ChangeFeed{}, fs.ErrNotExist }).
 			RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)

@@ -247,11 +247,77 @@ func (s *kvStore) Expire(ctx context.Context, key string, ttl time.Duration) (er
 	return s.client.Do(ctx, s.client.B().Pexpire().Key(key).Milliseconds(atLeastOneMilli(ttl)).Build()).Error()
 }
 
+var _ cache.ExpiryExtender = (*kvStore)(nil)
+
+// ExtendExpiry pipelines one PEXPIREAT … GT per key, so a deadline only ever
+// moves a key's expiry out. Its budget grows with the number of keys.
+func (s *kvStore) ExtendExpiry(ctx context.Context, deadlines map[string]time.Time) (err error) {
+	defer s.track(ctx).done(&err)
+	if len(deadlines) == 0 {
+		return nil
+	}
+	commands := make([]valkey.Completed, 0, len(deadlines))
+	for key, deadline := range deadlines {
+		commands = append(commands, s.client.B().Pexpireat().Key(key).MillisecondsTimestamp(deadline.UnixMilli()).Gt().Build())
+	}
+	ctx, cancel := context.WithTimeout(ctx, min(s.opTimeout+time.Duration(len(commands))*perKeyTimeout, s.payloadTimeout))
+	defer cancel()
+	for _, result := range s.client.DoMulti(pipelineContext{ctx}, commands...) {
+		if err := result.Error(); err != nil {
+			return fmt.Errorf("extend expiry: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *kvStore) ZAdd(ctx context.Context, key string, score float64, member string) (err error) {
 	defer s.track(ctx).done(&err)
 	ctx, cancel := s.ctx(ctx)
 	defer cancel()
 	return s.client.Do(ctx, s.client.B().Zadd().Key(key).ScoreMember().ScoreMember(score, member).Build()).Error()
+}
+
+var _ cache.ScoreRaiser = (*kvStore)(nil)
+
+// ZAddGT raises members' scores in one ZADD GT.
+func (s *kvStore) ZAddGT(ctx context.Context, key string, members map[string]float64) (err error) {
+	defer s.track(ctx).done(&err)
+	if len(members) == 0 {
+		return nil
+	}
+	ctx, cancel := s.ctx(ctx)
+	defer cancel()
+	cmd := s.client.B().Zadd().Key(key).Gt().ScoreMember()
+	for member, score := range members {
+		cmd = cmd.ScoreMember(score, member)
+	}
+	return s.client.Do(ctx, cmd.Build()).Error()
+}
+
+// ZMScore reads members' scores in one ZMSCORE, leaving out absent members.
+func (s *kvStore) ZMScore(ctx context.Context, key string, members []string) (_ map[string]float64, err error) {
+	defer s.track(ctx).done(&err)
+	out := make(map[string]float64, len(members))
+	if len(members) == 0 {
+		return out, nil
+	}
+	ctx, cancel := s.ctx(ctx)
+	defer cancel()
+	replies, err := s.client.Do(ctx, s.client.B().Zmscore().Key(key).Member(members...).Build()).ToArray()
+	if err != nil {
+		return nil, err
+	}
+	for i, reply := range replies {
+		score, err := reply.AsFloat64()
+		if valkey.IsValkeyNil(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("zmscore %s %q: %w", key, members[i], err)
+		}
+		out[members[i]] = score
+	}
+	return out, nil
 }
 
 func (s *kvStore) ZRem(ctx context.Context, key, member string) (err error) {

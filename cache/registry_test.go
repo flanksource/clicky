@@ -40,7 +40,7 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(ctx, memory.RangeRequest{}), nil
 		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
@@ -61,7 +61,7 @@ var _ = Describe("Cache resource registry", func() {
 			{"name": "service,api"}, {"name": "service"}, {"name": "api"},
 		}
 		resources := &registry.Registry{}
-		Expect(registry.NewResource[map[string]string]("repos").Rows(func(ctx context.Context) (iter.Seq2[map[string]string, error], error) {
+		Expect(registry.NewResource[map[string]string]("repos").Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[map[string]string, error], error) {
 			return func(yield func(map[string]string, error) bool) {
 				for _, row := range rows {
 					if !yield(row, nil) {
@@ -102,7 +102,7 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, value.Name, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+		Expect(registry.NewResource[repo]("repos").Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(ctx, memory.RangeRequest{}), nil
 		}).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
@@ -129,7 +129,7 @@ var _ = Describe("Cache resource registry", func() {
 			Expect(repos.Set(ctx, key, value, time.Minute)).To(Succeed())
 		}
 		resources := &registry.Registry{}
-		builder := registry.NewResource[repo]("repos").Rows(func(ctx context.Context) (iter.Seq2[repo, error], error) {
+		builder := registry.NewResource[repo]("repos").Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[repo, error], error) {
 			return repos.Rows(ctx, memory.RangeRequest{Prefix: "alpha:"}), nil
 		})
 		Expect(builder.RegisterIn(resources)).To(Succeed())
