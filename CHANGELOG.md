@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.112](https://github.com/flanksource/clicky/compare/v1.21.111...v1.21.112) (2026-12-11)
+
+
+### ✅ Tests
+
+* **cache:** make caughtUp generic and sync follower before prewarm test ([327af9d](https://github.com/flanksource/clicky/commit/327af9d55bd58bb2d57c81bbd8a51b415113dc83))
+
+
+### ✨ Features
+
+* **rpc:** Carry per-call working directory on context instead of shared flag ([063bbc8](https://github.com/flanksource/clicky/commit/063bbc8014a1d4234715045dc724479e02760a2f))
+* **rpc:** serve only the operations an Include filter accepts ([47752b2](https://github.com/flanksource/clicky/commit/47752b25f331fc39b9da8758fa4f9352e195b95a))
+
+
+### 🐛 Bug Fixes
+
+* **aichat:** offer served-only operations as chat tools ([a6ebf2e](https://github.com/flanksource/clicky/commit/a6ebf2e0c38530eb139f29c268639ca367926cfc))
+* **entity:** mount deferred subcommands into every generated root ([a40b6e7](https://github.com/flanksource/clicky/commit/a40b6e7d166ece33373c34f9cb09af64921766da))
+* **mcp:** refuse two commands that resolve to the same tool name ([e8117a0](https://github.com/flanksource/clicky/commit/e8117a0ef5a711a7678265937f17a088a88b9827))
+* **rpc:** isolate per-call working directory flag from shared Cobra state ([7228807](https://github.com/flanksource/clicky/commit/72288072ded466fd57dfb50e23b7c25edc6db2f6))
+* **rpc:** keep the root's persistent flags across tool calls ([59659d1](https://github.com/flanksource/clicky/commit/59659d115bcd16ae4e20ddc2dcd9a8105e6e1221))
+
 ## [1.21.111](https://github.com/flanksource/clicky/compare/v1.21.110...v1.21.111) (2026-12-11)
 
 
