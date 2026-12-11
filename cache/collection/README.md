@@ -1,5 +1,7 @@
 # collection
 
+See [Collections](https://flanksource.github.io/clicky/cache/collection/) in the cache guide for the key layout, index structures, write path and benchmarks.
+
 `Collection[T]` is a typed, indexed object cache: an in-process L1 (`cache/memory`) over a shared L2 `cache.ChangeStore`, with secondary indexes, change listeners and a changelog. See the package documentation for the core write-through model.
 
 ## Read-through to a source
