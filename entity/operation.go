@@ -207,6 +207,8 @@ type ExecuteOptions struct {
 	// (e.g. {"format":"markdown","no-color":"true"}). A flag absent on the
 	// command is silently skipped. Used by the MCP server's format forcing.
 	FormatOverrides map[string]string
+	// WorkingDirFlag names the flag satisfied through WorkingDirFromContext.
+	WorkingDirFlag string
 }
 
 // ExecutableCommand is the transport-neutral handle an RPCOperation holds onto in
