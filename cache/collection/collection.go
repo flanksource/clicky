@@ -85,11 +85,46 @@ type Options[T any] struct {
 	// Source makes Get read through to the system the collection caches when
 	// neither L1 nor L2 holds a record; Refresh re-reads records from it.
 	Source Source[T]
-	// RefreshAfter, with a Source, serves a record read more than this long
-	// after the source last returned it and refreshes it in the background.
+	// RefreshAfter is how long a record read from a source is served before it
+	// is re-read, for a type that does not implement Freshness: past it a Get
+	// serves the held record and refreshes it in the background (Source), and
+	// the prewarm scheduler refreshes it (SourceMany/SourceChanged).
 	RefreshAfter time.Duration
 	// WriteBack, when set, writes L2 asynchronously; see WriteBack.
 	WriteBack *WriteBack
+	// Ref declares the record's updated-at time that ranks it, with its last
+	// access, as last_ref; a `cache:"ref"` tag on a time.Time field is the tag
+	// form. Declaring it requires a Store implementing cache.ScoreRaiser.
+	Ref *Reference[T]
+	// RetainFromRef keeps each record in L2 until TTL after its last_ref
+	// rather than TTL after its last write, so a record read often outlives
+	// TTL without being rewritten. A write expires its payload and revision
+	// TTL after the later of now and its last_ref; each access flush then
+	// moves the accessed records' payload and revision, and their scope's
+	// membership and scope sets, out to TTL after the access, never in. It is
+	// the ref's lifetime, not an expiry anchor: L1 keeps TTL and L0 keeps
+	// answering pages. It requires a ref, a TTL, no expiry anchor and a Store
+	// implementing cache.ExpiryExtender.
+	RetainFromRef bool
+	// Prewarm keeps each loaded scope's highest-ranked records in L0; see
+	// Prewarm. It requires Ref and SourceMany or SourceChanged.
+	Prewarm Prewarm
+	// SourceMany reads the ids' current records in one batch; ids it does not
+	// return are gone. It warms and selectively refreshes L0.
+	SourceMany SourceMany[T]
+	// SourceChanged reads every record of the scope changed since a
+	// watermark in one scan. It warms and fully refreshes L0.
+	SourceChanged SourceChanged[T]
+	// QuerySource answers a Query that L0 does not cover, with Limit and
+	// Offset pushed down; its rows are returned, not stored. It requires
+	// Prewarm.
+	QuerySource QuerySource[T]
+
+	// clock is the time source of ranking, prewarm and refresh scheduling;
+	// specs replace it. manual stops the background access flush and refresh
+	// scheduler, so specs flush and refresh themselves.
+	clock  func() time.Time
+	manual bool
 }
 
 // Collection is safe for concurrent use. Close stops its changelog follower.
@@ -101,41 +136,59 @@ type Collection[T any] struct {
 	values    *memory.Cache[*entry[T]]
 	mu        sync.Mutex
 	scopes    map[string]*scopeState
+	warm      map[string]*warmScope[T]
 	listeners listeners[T]
 	follower  *follower
 	source    *sourcing[T]
 	writeBack *writeBackStore
+	refs      *touches
+	raiser    cache.ScoreRaiser
+	// extender moves accessed records' L2 expiry out; set by RetainFromRef.
+	extender cache.ExpiryExtender
+	// hits counts how each scope's reads were answered, by scope.
+	hits  sync.Map
+	loops background
 }
 
-// entry is one record in L1. Freshness fields (validated/fresh/serve
-// deadlines) belong here when a freshness option needs them.
+// entry is one record in L1 and L0; size is its encoded payload size.
 type entry[T any] struct {
 	value    T
 	revision uint64
+	size     int64
 	stale    bool
 }
+
+// SizeBytes makes entries memory.Sizable, so Options.Memory can bound L1 by
+// bytes.
+func (e *entry[T]) SizeBytes() int64 { return e.size }
 
 // New builds a collection and starts following its changelog from its tail.
 func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	indexes, err := buildIndexes(opts.Indexes, opts.Expiry)
+	if err == nil && opts.Ref != nil {
+		err = indexes.declareRefs(opts.Ref)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := opts.validate(indexes.anchor != nil); err != nil {
+	if err := opts.validate(indexes); err != nil {
 		return nil, err
 	}
-	c := &Collection[T]{opts: opts.withDefaults(), indexes: indexes, scopes: map[string]*scopeState{}}
+	c := &Collection[T]{opts: opts.withDefaults(), indexes: indexes, scopes: map[string]*scopeState{}, warm: map[string]*warmScope[T]{}}
 	if indexes.anchor != nil {
 		// Records expire by their anchor; the keys around them (scope and
 		// membership sets, snapshots, tombstones) live for ttl-l2.
 		c.opts.TTL = indexes.anchor.ttl.L2
+	}
+	if err := c.declareRanking(); err != nil {
+		return nil, err
 	}
 	c.store = c.opts.Store
 	if c.opts.WriteBack != nil {
 		c.writeBack = newWriteBackStore(c.store, *c.opts.WriteBack, c.opts.OnError)
 		c.store = c.writeBack.store()
 	}
-	c.source = newSourcing(c.opts.Source, c.opts.RefreshAfter)
+	c.source = newSourcing(c.opts)
 	if c.codec = c.opts.Codec; c.codec == nil {
 		if c.codec, err = defaultCodec[T](); err != nil {
 			return nil, err
@@ -144,13 +197,38 @@ func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	if c.values, err = memory.NewCache[*entry[T]](c.opts.Memory); err != nil {
 		return nil, err
 	}
+	if c.loops, err = newBackground(); err != nil {
+		return nil, err
+	}
 	if c.follower, err = startFollower(ctx, c); err != nil {
 		return nil, err
 	}
+	c.startLoops()
 	return c, nil
 }
 
-func (o Options[T]) validate(anchored bool) error {
+// declareRanking checks the store can rank records when the collection
+// declares a ref.
+func (c *Collection[T]) declareRanking() error {
+	if c.indexes.ref == nil {
+		return nil
+	}
+	raiser, ok := c.opts.Store.(cache.ScoreRaiser)
+	if !ok {
+		return fmt.Errorf("collection %s: a ref needs a store that implements cache.ScoreRaiser; %T does not", c.opts.Namespace, c.opts.Store)
+	}
+	c.raiser, c.refs = raiser, newTouches()
+	if !c.opts.RetainFromRef {
+		return nil
+	}
+	if c.extender, ok = c.opts.Store.(cache.ExpiryExtender); !ok {
+		return fmt.Errorf("collection %s: RetainFromRef needs a store that implements cache.ExpiryExtender; %T does not", c.opts.Namespace, c.opts.Store)
+	}
+	return nil
+}
+
+func (o Options[T]) validate(indexes indexSet[T]) error {
+	anchored := indexes.anchor != nil
 	switch {
 	case strings.TrimSpace(o.Namespace) == "" || strings.ContainsAny(o.Namespace, "{}"):
 		return fmt.Errorf("collection: a namespace without braces is required")
@@ -162,12 +240,49 @@ func (o Options[T]) validate(anchored bool) error {
 		return fmt.Errorf("collection %s: an expiry anchor sets record lifetimes; leave TTL unset", o.Namespace)
 	case o.OnError == nil:
 		return fmt.Errorf("collection %s: an OnError handler is required", o.Namespace)
+	case o.RetainFromRef && indexes.ref == nil:
+		return fmt.Errorf("collection %s: RetainFromRef needs a ref (Options.Ref or a cache:\"ref\" tag)", o.Namespace)
+	case o.RetainFromRef && anchored:
+		return fmt.Errorf("collection %s: RetainFromRef retains records from their last_ref, which an expiry anchor would override", o.Namespace)
 	case o.ChangeRetention < 0 || o.PollInterval < 0:
 		return fmt.Errorf("collection %s: change retention and poll interval cannot be negative", o.Namespace)
-	case o.RefreshAfter < 0 || (o.RefreshAfter > 0 && o.Source == nil):
-		return fmt.Errorf("collection %s: RefreshAfter must be positive and requires a Source", o.Namespace)
+	}
+	if err := o.validateSources(); err != nil {
+		return err
+	}
+	if err := o.validatePrewarm(indexes.ref != nil); err != nil {
+		return err
 	}
 	return o.Snapshot.validate()
+}
+
+func (o Options[T]) validateSources() error {
+	sourced := o.Source != nil || o.SourceMany != nil || o.SourceChanged != nil
+	switch {
+	case o.RefreshAfter < 0 || (o.RefreshAfter > 0 && !sourced):
+		return fmt.Errorf("collection %s: RefreshAfter must be positive and requires a Source, SourceMany or SourceChanged", o.Namespace)
+	case implementsFreshness[T]() && !sourced:
+		return fmt.Errorf("collection %s: %T decides its RefreshAfter, which requires a Source, SourceMany or SourceChanged", o.Namespace, *new(T))
+	}
+	return nil
+}
+
+func (o Options[T]) validatePrewarm(ranked bool) error {
+	if err := o.Prewarm.validate(); err != nil {
+		return fmt.Errorf("collection %s: %w", o.Namespace, err)
+	}
+	enabled := o.Prewarm.enabled()
+	switch {
+	case enabled && !ranked:
+		return fmt.Errorf("collection %s: Prewarm ranks records by last_ref and needs a ref (Options.Ref or a cache:\"ref\" tag)", o.Namespace)
+	case enabled && o.SourceMany == nil && o.SourceChanged == nil:
+		return fmt.Errorf("collection %s: Prewarm needs a SourceMany or SourceChanged to warm and refresh from", o.Namespace)
+	case !enabled && (o.SourceMany != nil || o.SourceChanged != nil):
+		return fmt.Errorf("collection %s: SourceMany and SourceChanged warm and refresh L0, which needs Prewarm", o.Namespace)
+	case !enabled && o.QuerySource != nil:
+		return fmt.Errorf("collection %s: QuerySource answers what L0 does not hold, which needs Prewarm", o.Namespace)
+	}
+	return nil
 }
 
 func (o Options[T]) withDefaults() Options[T] {
@@ -183,7 +298,59 @@ func (o Options[T]) withDefaults() Options[T] {
 	if o.PollInterval == 0 {
 		o.PollInterval = defaultPollInterval
 	}
+	if o.clock == nil {
+		o.clock = time.Now
+	}
+	if o.Prewarm.enabled() {
+		o.Prewarm = o.Prewarm.withDefaults()
+	}
 	return o
+}
+
+// background runs the collection's own goroutines: the access flush, the
+// refresh scheduler and background warms. token names this process's
+// refresh leases.
+type background struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	token  string
+}
+
+func newBackground() (background, error) {
+	token, err := leaseToken()
+	if err != nil {
+		return background{}, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return background{ctx: ctx, cancel: cancel, token: token}, nil
+}
+
+func (c *Collection[T]) startLoops() {
+	if c.opts.manual {
+		return
+	}
+	if c.refs != nil {
+		c.loops.wg.Go(func() { c.touchLoop(c.loops.ctx) })
+	}
+	if c.opts.Prewarm.enabled() {
+		c.loops.wg.Go(func() { c.refreshLoop(c.loops.ctx) })
+	}
+}
+
+func (c *Collection[T]) touchLoop(ctx context.Context) {
+	ticker := time.NewTicker(touchFlushInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.flushTouches(ctx); err != nil && ctx.Err() == nil {
+				c.opts.OnError(err)
+			}
+		}
+	}
 }
 
 func defaultCodec[T any]() (Codec[T], error) {
@@ -237,12 +404,18 @@ func (c *Collection[T]) keyOf(value T) (Key, error) {
 	return k, nil
 }
 
-// Close stops following the changelog and persists the loaded scopes'
-// snapshots when a snapshot policy is set.
+// Close stops following the changelog, warming and refreshing, writes the
+// accesses not yet flushed, releases its refresh leases, and persists the
+// loaded scopes' snapshots when a snapshot policy is set.
 func (c *Collection[T]) Close(ctx context.Context) error {
 	c.source.stop()
 	c.follower.stop()
-	var errs []error
+	c.loops.cancel()
+	c.loops.wg.Wait()
+	errs := []error{c.flushTouches(ctx)}
+	if c.opts.Prewarm.enabled() {
+		errs = append(errs, c.releaseLeases(ctx, c.warmScopes()))
+	}
 	if c.opts.Snapshot.enabled() {
 		for _, scope := range c.loadedScopes() {
 			errs = append(errs, c.persistSnapshot(ctx, scope))
@@ -254,11 +427,11 @@ func (c *Collection[T]) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Flush writes every pending write-back operation to L2 now. Without
-// WriteBack every write is already in L2 and Flush does nothing.
+// Flush writes every pending write-back operation and every coalesced access
+// to L2 now. Without WriteBack every write is already in L2.
 func (c *Collection[T]) Flush(ctx context.Context) error {
 	if c.writeBack == nil {
-		return nil
+		return c.flushTouches(ctx)
 	}
-	return c.writeBack.Flush(ctx)
+	return errors.Join(c.flushTouches(ctx), c.writeBack.Flush(ctx))
 }

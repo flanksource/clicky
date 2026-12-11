@@ -70,6 +70,58 @@ var _ = Describe("Compiled cache filters", func() {
 		Expect(page.Rows).To(Equal([]any{map[string]any{"name": "Build*ID"}, map[string]any{"name": "service,api"}, map[string]any{"name": "WORKER_NAME"}}))
 	})
 
+	DescribeTable("reports the lower bound every selected row has",
+		func(ctx SpecContext, params url.Values, want time.Time) {
+			now := time.Date(2026, time.December, 9, 12, 0, 0, 0, time.UTC)
+			q, err := parseAt(ctx, params, now)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(q.Since("updatedAt")).To(BeTemporally("==", want))
+		},
+		Entry("none without a filter", url.Values{}, time.Time{}),
+		Entry("a gte timestamp", url.Values{"updatedAt": {"gte.2026-12-02T09:00:00.000Z"}},
+			time.Date(2026, time.December, 2, 9, 0, 0, 0, time.UTC)),
+		Entry("the later of two bounds", url.Values{"updatedAt": {"gt.2026-12-01", "gte.2026-12-03T00:00:00+02:00"}},
+			time.Date(2026, time.December, 2, 22, 0, 0, 0, time.UTC)),
+		Entry("none for an upper bound", url.Values{"updatedAt": {"lt.2026-12-02T09:00:00Z"}}, time.Time{}),
+		Entry("none for another field", url.Values{"createdAt": {"gte.2026-12-02T09:00:00Z"}}, time.Time{}),
+		Entry("none under or", url.Values{"or": {"(updatedAt.gte.2026-12-02T09:00:00Z,name.eq.a)"}}, time.Time{}),
+		Entry("one under and", url.Values{"and": {"(updatedAt.gte.2026-12-02T09:00:00Z,name.eq.a)"}},
+			time.Date(2026, time.December, 2, 9, 0, 0, 0, time.UTC)),
+		Entry("none under not", url.Values{"updatedAt": {"not.gte.2026-12-02T09:00:00Z"}}, time.Time{}),
+		Entry("none for text", url.Values{"updatedAt": {"gte.soon"}}, time.Time{}),
+	)
+
+	It("reports date math bounds resolved at the request's clock", func(ctx SpecContext) {
+		now := time.Date(2026, time.December, 9, 12, 0, 0, 0, time.UTC)
+		q, err := parseAt(ctx, url.Values{"updated_at.filter": {">now-7d"}}, now)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.Since("updated_at")).To(BeTemporally("==", now.Add(-7*24*time.Hour)))
+	})
+
+	It("compares timestamps as instants whatever their zone and precision", func(ctx SpecContext) {
+		type todo struct {
+			Name      string    `json:"name"`
+			UpdatedAt time.Time `json:"updatedAt"`
+		}
+		bound := time.Date(2026, time.December, 2, 9, 0, 0, 0, time.UTC)
+		q, err := Parse(ctx, url.Values{"updatedAt": {"gte." + bound.Format("2006-01-02T15:04:05.000Z07:00")}, "select": {"name"}})
+		Expect(err).NotTo(HaveOccurred())
+		rows := func(yield func(todo, error) bool) {
+			for _, row := range []todo{
+				{Name: "after, in another zone", UpdatedAt: bound.Add(time.Minute).In(time.FixedZone("east", 3*3600))},
+				{Name: "at the bound", UpdatedAt: bound},
+				{Name: "before, in another zone", UpdatedAt: bound.Add(-time.Minute).In(time.FixedZone("west", -3*3600))},
+			} {
+				if !yield(row, nil) {
+					return
+				}
+			}
+		}
+		page, err := Run(ctx, q, iter.Seq2[todo, error](rows))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Rows).To(Equal([]any{map[string]any{"name": "after, in another zone"}, map[string]any{"name": "at the bound"}}))
+	})
+
 	It("rejects an invalid relative date", func(ctx SpecContext) {
 		_, err := Parse(ctx, url.Values{"created_at.filter": {">now-7qq"}})
 		Expect(err).To(MatchError(ContainSubstring("invalid date math")))

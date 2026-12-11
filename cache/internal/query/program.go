@@ -17,6 +17,9 @@ var filterPrograms = otter.Must(&otter.Options[string, *filterProgram]{MaximumSi
 type filterProgram struct {
 	program cel.Program
 	leaves  map[string]filterLeaf
+	// lower names the gt and gte leaves every selected row satisfies: those
+	// joined to the root by and alone, without negation.
+	lower []string
 }
 
 type filterLeaf struct {
@@ -32,7 +35,7 @@ var comparisonOperators = map[string]string{
 func compileFilters(predicates []predicate) (*filterProgram, error) {
 	filters := &filterProgram{leaves: make(map[string]filterLeaf)}
 	var variables []cel.EnvOption
-	source := filters.expression(predicate{op: "and", children: predicates}, &variables)
+	source := filters.expression(predicate{op: "and", children: predicates}, &variables, true)
 	env, err := cel.NewEnv(variables...)
 	if err != nil {
 		return nil, fmt.Errorf("create cache filter environment: %w", err)
@@ -48,7 +51,9 @@ func compileFilters(predicates []predicate) (*filterProgram, error) {
 	return filters, nil
 }
 
-func (f *filterProgram) expression(p predicate, variables *[]cel.EnvOption) string {
+// expression compiles p; required reports that every selected row satisfies p.
+func (f *filterProgram) expression(p predicate, variables *[]cel.EnvOption, required bool) string {
+	required = required && !p.negate
 	var expression string
 	if p.children != nil {
 		join := " && "
@@ -57,12 +62,15 @@ func (f *filterProgram) expression(p predicate, variables *[]cel.EnvOption) stri
 		}
 		terms := make([]string, 0, len(p.children))
 		for _, child := range p.children {
-			terms = append(terms, f.expression(child, variables))
+			terms = append(terms, f.expression(child, variables, required && p.op == "and"))
 		}
 		expression = "(" + strings.Join(terms, join) + ")"
 	} else {
 		name := "p" + strconv.Itoa(len(f.leaves))
 		f.leaves[name] = filterLeaf{predicate: p, missing: types.NewUnknown(int64(len(f.leaves)), nil)}
+		if required && (p.op == "gt" || p.op == "gte") {
+			f.lower = append(f.lower, name)
+		}
 		expression = name
 		kind := cel.BoolType
 		if operator, ok := comparisonOperators[p.op]; ok {

@@ -43,8 +43,9 @@ func (p SnapshotPolicy) lease() time.Duration {
 	return 30 * time.Second
 }
 
-// snapshot is a scope's index as L2 keeps it. Schema is the index set's hash:
-// a snapshot written under other index declarations is rebuilt, not read.
+// snapshot is a scope's index as L2 keeps it. Schema is snapshotSchema: a
+// snapshot written under other index declarations or L0 bounds is rebuilt,
+// not read.
 type snapshot struct {
 	Schema  string            `json:"schema"`
 	Cursor  string            `json:"cursor"`
@@ -78,7 +79,19 @@ func (c *Collection[T]) readSnapshot(ctx context.Context, scope string) (snapsho
 	if err != nil {
 		return snapshot{}, false, fmt.Errorf("collection %s: decode snapshot of %q: %w", c.opts.Namespace, scope, err)
 	}
-	return snap, snap.Schema == c.indexes.hash, nil
+	return snap, snap.Schema == c.snapshotSchema(), nil
+}
+
+// snapshotSchema keys a snapshot on the index set's hash and, for a
+// prewarmed collection, on its L0 bounds: its index files only L0, so a
+// process without them, or under other bounds, rebuilds instead of replaying
+// it as the whole scope.
+func (c *Collection[T]) snapshotSchema() string {
+	p := c.opts.Prewarm
+	if !p.enabled() {
+		return c.indexes.hash
+	}
+	return fmt.Sprintf("%s:prewarm:%d:%d:%d:%d:%d", c.indexes.hash, p.Count, p.Bytes, p.Since, p.MinCount, p.MinSince)
 }
 
 // persistSnapshot writes a loaded scope's index under the writer lease,
@@ -91,7 +104,7 @@ func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error
 		st.mu.Unlock()
 		return nil
 	}
-	snap := snapshot{Schema: c.indexes.hash, Cursor: cursor, Members: make(map[string]member, len(st.members))}
+	snap := snapshot{Schema: c.snapshotSchema(), Cursor: cursor, Members: make(map[string]member, len(st.members))}
 	for id, m := range st.members {
 		snap.Members[id] = m
 	}

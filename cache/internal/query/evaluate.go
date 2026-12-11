@@ -50,6 +50,12 @@ func (p filterLeaf) resolve(value any) (ref.Val, error) {
 func (arg operand) compare(value any) (int, bool) {
 	switch v := value.(type) {
 	case string:
+		// Timestamps compare as instants, whatever their zone or precision.
+		if stamp, ok := parseTimestamp(v); ok {
+			if bound, ok := parseTimestamp(arg.text); ok {
+				return stamp.Compare(bound), true
+			}
+		}
 		return strings.Compare(v, arg.text), true
 	case bool:
 		if arg.text == "true" || arg.text == "false" {

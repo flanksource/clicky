@@ -57,6 +57,39 @@ func (q *Query) bindDateBounds(now time.Time) {
 	}
 }
 
+// Since is the latest lower bound q's filters require of field on every row
+// they select: a gt or gte of a timestamp or date math, not under or or not.
+// It is zero when they require none.
+func (q Query) Since(field string) time.Time {
+	var since time.Time
+	if q.filters == nil {
+		return since
+	}
+	for _, name := range q.filters.lower {
+		leaf := q.filters.leaves[name]
+		if leaf.field != field {
+			continue
+		}
+		bound, ok := q.dateBounds[name]
+		if leaf.date == nil {
+			bound, ok = parseTimestamp(leaf.args[0].text)
+		}
+		if ok && bound.After(since) {
+			since = bound
+		}
+	}
+	return since
+}
+
+func parseTimestamp(text string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, time.DateOnly} {
+		if stamp, err := time.Parse(layout, text); err == nil {
+			return stamp, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func (p filterLeaf) resolveDate(value any, bound time.Time) (ref.Val, error) {
 	switch stamp := value.(type) {
 	case time.Time:
@@ -75,10 +108,7 @@ func (p filterLeaf) resolveDate(value any, bound time.Time) (ref.Val, error) {
 		return p.missing, nil
 	}
 	if text, ok := scalar.(string); ok {
-		if stamp, err := time.Parse(time.RFC3339Nano, text); err == nil {
-			return types.Int(stamp.Compare(bound)), nil
-		}
-		if stamp, err := time.Parse(time.DateOnly, text); err == nil {
+		if stamp, ok := parseTimestamp(text); ok {
 			return types.Int(stamp.Compare(bound)), nil
 		}
 	}

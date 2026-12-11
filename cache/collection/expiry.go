@@ -58,21 +58,32 @@ func (a *Anchor[T]) validate() error {
 	return nil
 }
 
-func tagAnchor[T any](field reflect.StructField, path []int, spec string) (*Anchor[T], error) {
+// tagCache reads a `cache:` tag: "ref" declares the ranking field, and
+// ttl-l1/ttl-l2 durations the expiry anchor; one field may declare both.
+func tagCache[T any](field reflect.StructField, path []int, spec string) (*Anchor[T], *Reference[T], error) {
 	if field.Type != timeType {
-		return nil, fmt.Errorf("collection: expiry anchor on field %s must be a time.Time, not %s", field.Name, field.Type)
+		return nil, nil, fmt.Errorf("collection: an expiry anchor or ref on field %s must be a time.Time, not %s", field.Name, field.Type)
 	}
-	anchor := &Anchor[T]{name: jsonName(field), at: func(value T) time.Time {
+	at := func(value T) time.Time {
 		if v := fieldAt(reflect.ValueOf(value), path); v.IsValid() {
 			return v.Interface().(time.Time)
 		}
 		return time.Time{}
-	}}
+	}
+	var anchor *Anchor[T]
+	var ref *Reference[T]
 	for option := range strings.SplitSeq(spec, ",") {
+		if option == "ref" {
+			ref = &Reference[T]{name: jsonName(field), at: at, path: path}
+			continue
+		}
 		key, raw, _ := strings.Cut(option, "=")
 		d, err := time.ParseDuration(raw)
 		if err != nil {
-			return nil, fmt.Errorf("collection: field %s cache tag %q: %w", field.Name, option, err)
+			return nil, nil, fmt.Errorf("collection: field %s cache tag %q: %w", field.Name, option, err)
+		}
+		if anchor == nil {
+			anchor = &Anchor[T]{name: jsonName(field), at: at}
 		}
 		switch key {
 		case "ttl-l1":
@@ -80,15 +91,19 @@ func tagAnchor[T any](field reflect.StructField, path []int, spec string) (*Anch
 		case "ttl-l2":
 			anchor.ttl.L2 = d
 		default:
-			return nil, fmt.Errorf("collection: field %s has unknown cache tag option %q", field.Name, key)
+			return nil, nil, fmt.Errorf("collection: field %s has unknown cache tag option %q", field.Name, key)
 		}
 	}
-	return anchor, nil
+	return anchor, ref, nil
 }
 
-// expireAt is when L2 drops value: zero without an anchor, ErrExpired when
-// that has passed.
+// expireAt is when L2 drops value: TTL after the later of now and its last_ref
+// with RetainFromRef, zero without an anchor, and ErrExpired when an anchor's
+// deadline has passed.
 func (c *Collection[T]) expireAt(k Key, value T) (time.Time, error) {
+	if c.opts.RetainFromRef {
+		return time.UnixMilli(max(c.now().UnixMilli(), c.refAt(value), c.refs.at(k))).Add(c.opts.TTL), nil
+	}
 	a := c.indexes.anchor
 	if a == nil {
 		return time.Time{}, nil
@@ -125,24 +140,33 @@ func (c *Collection[T]) liveL2(value T) bool {
 }
 
 // hold puts a record in L1 for as long as it is resident, and drops it from
-// L1 and reports false when it is not.
-func (c *Collection[T]) hold(ctx context.Context, k Key, record stored[T]) (bool, error) {
+// L1 and reports false when it is not. It returns the entry, which L0 shares.
+func (c *Collection[T]) hold(ctx context.Context, k Key, record stored[T]) (*entry[T], bool, error) {
+	e := &entry[T]{value: record.value, revision: record.revision, size: record.size}
 	ttl := c.opts.TTL
 	if a := c.indexes.anchor; a != nil {
 		ttl = time.Until(a.at(record.value).Add(a.ttl.L1))
 	}
 	l1Key := c.key("r", k)
 	if ttl <= 0 {
-		return false, c.values.Del(ctx, l1Key)
+		return e, false, c.values.Del(ctx, l1Key)
 	}
-	if err := c.values.Set(ctx, l1Key, &entry[T]{value: record.value, revision: record.revision}, ttl); err != nil {
-		return false, fmt.Errorf("collection %s: cache %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
+	if err := c.values.Set(ctx, l1Key, e, ttl); err != nil {
+		return e, false, fmt.Errorf("collection %s: cache %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
 	}
-	return true, nil
+	return e, true, nil
 }
 
-// residentAt reports whether a filed member is still in its L1 window at now.
+// residentAt reports whether a filed member is still resident at now: in its
+// anchor's L1 window, or held in L0 (prewarmed). In a prewarmed scope only
+// those two are indexed, so an indexed member past its anchor is in L0.
 func (c *Collection[T]) residentAt(m member, now time.Time) bool {
+	return c.opts.Prewarm.enabled() || c.anchorResident(m, now)
+}
+
+// anchorResident reports whether a filed member is in its anchor's L1 window;
+// every member is without an anchor.
+func (c *Collection[T]) anchorResident(m member, now time.Time) bool {
 	a := c.indexes.anchor
 	return a == nil || m.Anchor+a.ttl.L1.Milliseconds() > now.UnixMilli()
 }
@@ -171,11 +195,12 @@ func (c *Collection[T]) ageOut(ctx context.Context) error {
 	now := time.Now()
 	var errs []error
 	for _, scope := range c.loadedScopes() {
+		w := c.warmScopeOf(scope)
 		st := c.scope(scope)
 		st.mu.Lock()
 		var aged []string
 		for id, m := range st.members {
-			if !c.residentAt(m, now) {
+			if !c.anchorResident(m, now) && (w == nil || !w.holds(id)) {
 				aged = append(aged, id)
 			}
 		}
@@ -195,7 +220,7 @@ func (c *Collection[T]) ageOut(ctx context.Context) error {
 func (c *Collection[T]) residentMembers(members map[string]member) map[string]member {
 	now := time.Now()
 	for id, m := range members {
-		if !c.residentAt(m, now) {
+		if !c.anchorResident(m, now) {
 			delete(members, id)
 		}
 	}

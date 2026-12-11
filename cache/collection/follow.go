@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -53,8 +54,16 @@ func startFollower[T any](ctx context.Context, c *Collection[T]) (*follower, err
 	return f, nil
 }
 
-// tail is the changelog's last cursor, "" when it is empty.
+// tail is the changelog's last cursor, "" when it is empty: one read on a
+// store that is a cache.ChangeTailer, else a pass over the whole log.
 func (c *Collection[T]) tail(ctx context.Context) (string, error) {
+	if tailer, ok := c.opts.Store.(cache.ChangeTailer); ok {
+		cursor, err := tailer.ChangeTail(ctx, c.changesKey())
+		if err != nil {
+			return "", fmt.Errorf("collection %s: read changelog tail: %w", c.opts.Namespace, err)
+		}
+		return cursor, nil
+	}
 	cursor := ""
 	for {
 		entries, err := c.store.ReadChanges(ctx, cache.ChangeRead{Key: c.changesKey(), After: cursor, Limit: changePage})
@@ -79,7 +88,7 @@ func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 			err = c.applyChanges(ctx, f, entries)
 		}
 		if err == nil && time.Since(lastAged) >= ageInterval {
-			err, lastAged = c.ageOut(ctx), time.Now()
+			err, lastAged = errors.Join(c.ageOut(ctx), c.ageOutWarm(ctx)), time.Now()
 		}
 		if err == nil {
 			err = c.persistDue(ctx, time.Since(lastSnapshot))
@@ -112,28 +121,74 @@ func (c *Collection[T]) nextChanges(ctx context.Context, cursor string) ([]cache
 // it for a scope being loaded, then moves the cursor past the batch.
 func (c *Collection[T]) applyChanges(ctx context.Context, f *follower, entries []cache.ChangeEntry) error {
 	for _, e := range entries {
-		k, err := parseChangeKey(e.Change.Key)
-		if err != nil {
+		if err := c.applyChange(ctx, e.Change); err != nil {
 			return err
-		}
-		if c.holds(ctx, k) {
-			if err := c.refresh(ctx, k); err != nil {
-				return err
-			}
 		}
 		f.advance(e.Cursor)
 	}
 	return nil
 }
 
+func (c *Collection[T]) applyChange(ctx context.Context, change cache.Change) error {
+	switch change.Kind {
+	case cache.Touched:
+		return c.applyTouched(ctx, change.Key)
+	case cache.Dropped:
+		return c.applyDropped(ctx, change.Key)
+	}
+	k, err := parseChangeKey(change.Key)
+	if err != nil {
+		return err
+	}
+	if c.holds(ctx, k, change.Revision) && !c.holdsRevision(ctx, k, change.Revision) {
+		return c.refresh(ctx, k)
+	}
+	return nil
+}
+
+// holdsRevision reports whether this process already holds k at revision, as
+// after its own write: L2 never commits one revision of a record twice, so
+// re-reading it would read what is held.
+func (c *Collection[T]) holdsRevision(ctx context.Context, k Key, revision string) bool {
+	held, known := c.heldRevision(ctx, k)
+	return known && revision != "" && strconv.FormatUint(held, 10) == revision
+}
+
+// applyTouched re-ranks the ids a touched event names; a collection without a
+// ref ranks nothing.
+func (c *Collection[T]) applyTouched(ctx context.Context, key string) error {
+	if c.refs == nil {
+		return nil
+	}
+	scope, ids, err := parseIDs(key)
+	if err != nil {
+		return err
+	}
+	return c.rerank(ctx, scope, ids)
+}
+
+// applyDropped applies a DropScope: a batch's ids are re-read where this
+// process holds them, and the event naming the scope alone unloads it.
+func (c *Collection[T]) applyDropped(ctx context.Context, key string) error {
+	scope, ids, err := parseIDs(key)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return c.unloadScope(ctx, scope)
+	}
+	return c.refreshHeld(ctx, scope, ids)
+}
+
 // holds reports whether this process tracks k: its scope is loaded or
-// loading, or L1 holds the record.
-func (c *Collection[T]) holds(ctx context.Context, k Key) bool {
+// loading, or L1 holds the record. A loading scope queues k with the
+// revision the change names ("" when none), so the replay can skip it.
+func (c *Collection[T]) holds(ctx context.Context, k Key, revision string) bool {
 	st := c.scope(k.Scope)
 	st.mu.Lock()
 	tracked := st.loaded
-	if st.loading {
-		st.pending[k.ID] = struct{}{}
+	if queued, ok := st.pending[k.ID]; st.loading && (!ok || queued != "") {
+		st.pending[k.ID] = revision
 	}
 	st.mu.Unlock()
 	if tracked {
