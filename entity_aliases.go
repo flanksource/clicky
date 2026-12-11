@@ -110,6 +110,8 @@ var (
 	RefuseServedOnlyCommands = entity.RefuseServedOnlyCommands
 	IsLocalOnly              = entity.IsLocalOnly
 	AcceptsPositionalArgs    = entity.AcceptsPositionalArgs
+	ContextWithWorkingDir    = entity.ContextWithWorkingDir
+	WorkingDirFromContext    = entity.WorkingDirFromContext
 )
 
 const (
