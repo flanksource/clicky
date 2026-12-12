@@ -93,7 +93,7 @@ clicky.Action("sync", func(_ string, flags map[string]string) (SyncReport, error
 }).WithFlags(SyncFlags{}).WithOptionalID()
 ```
 
-The route is flat: `POST /api/v1/stack/sync`.
+The route is flat: `POST /api/v1/stack/sync`. An optional ID travels as `?id=` over HTTP and stays out of the request body schema. MCP and AI chat tools declare it as an optional `id` input: a call that passes it reaches the action as the CLI positional does, and a call without it runs the collection form.
 
 :::caution[Verbs must be unique per entity]
 Each action's name becomes a subcommand name. Two actions with the same verb panic at `Register()`, even if their routes would differ. Give a per-ID action a different verb from any collection action, for example `execute` when `run` is taken.

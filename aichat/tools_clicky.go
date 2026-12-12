@@ -111,7 +111,7 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 		if p.filter != nil && !p.filter(info) {
 			continue
 		}
-		schema := jsonSchema(op.Schema)
+		schema := jsonSchema(rpc.ToolInputSchema(op))
 		if idOnlyBulkAction(op) {
 			properties := schema["properties"].(map[string]any)
 			delete(properties, op.Clicky.IDParam)

@@ -709,21 +709,30 @@ func formatName(opts *formatters.FormatOptions) string {
 }
 
 // splitMCPArgs splits a model-provided MCP argument map into positional args
-// (the generic "args" key, or the positional the operation names, e.g.
-// "pretty <file>") and string-valued flags (every other key), routing them as
-// the HTTP executor does.
+// and string-valued flags (every other key). Positionals are the operation's
+// path ids (`close <id>`) and named positional ("pretty <file>"), in operation
+// order, then the generic "args" key: a tool call has no URL, so an id the HTTP
+// route carries in its path arrives here as an argument like any other.
 func splitMCPArgs(op *rpc.RPCOperation, args map[string]interface{}) (map[string]string, []string, error) {
 	flags := map[string]string{}
 	var posArgs []string
-	for key, value := range args {
-		if key == "args" || (op != nil && rpc.IsPositionalArgument(op, key)) {
-			if argArray, ok := value.([]interface{}); ok {
-				for _, arg := range argArray {
-					posArgs = append(posArgs, fmt.Sprintf("%v", arg))
+	positional := map[string]bool{}
+	if op != nil {
+		for _, param := range op.Parameters {
+			if param.In == "path" || param.Positional {
+				positional[param.Name] = true
+				if value, ok := args[param.Name]; ok {
+					posArgs = appendMCPArg(posArgs, value)
 				}
-			} else {
-				posArgs = append(posArgs, fmt.Sprintf("%v", value))
 			}
+		}
+	}
+	if value, ok := args["args"]; ok && !positional["args"] {
+		positional["args"] = true
+		posArgs = appendMCPArg(posArgs, value)
+	}
+	for key, value := range args {
+		if positional[key] {
 			continue
 		}
 		text, err := rpc.FlagValue(op, key, value)
@@ -733,6 +742,18 @@ func splitMCPArgs(op *rpc.RPCOperation, args map[string]interface{}) (map[string
 		flags[key] = text
 	}
 	return flags, posArgs, nil
+}
+
+// appendMCPArg appends one positional value, expanding an array into its items.
+func appendMCPArg(posArgs []string, value interface{}) []string {
+	items, ok := value.([]interface{})
+	if !ok {
+		return append(posArgs, fmt.Sprintf("%v", value))
+	}
+	for _, item := range items {
+		posArgs = append(posArgs, fmt.Sprintf("%v", item))
+	}
+	return posArgs
 }
 
 // handlePromptsList handles the MCP prompts/list request

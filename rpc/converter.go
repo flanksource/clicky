@@ -3,6 +3,8 @@ package rpc
 import (
 	"encoding/csv"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,32 +98,55 @@ func optionalIDShadowedByFlag(cmd *cobra.Command, meta *clicky.CommandOpenAPIMet
 
 // addPositionalParameter publishes the command's positional argument: a named
 // string parameter when Use names one, otherwise a generic args array. An
-// optional id is query-only: it stays out of the body schema (which also
-// shapes tool inputs), so collection actions that never read it — and hosts
-// that decode their body strictly — are not offered a phantom body field.
+// optional id is query-only: it stays out of the body schema, so collection
+// actions that never read it — and hosts that decode their body strictly — are
+// not offered a phantom body field. Tools still offer it (ToolInputSchema).
 func addPositionalParameter(cmd *cobra.Command, schema *Schema, parameters []RPCParameter, queryOnly bool) []RPCParameter {
-	name, typ, description := extractParameterName(cmd.Use), "string", "Positional argument from command"
-	if name == "" {
-		name, typ, description = "args", "array", "Positional arguments for the command"
-	}
 	// cobra validates args itself: a command that rejects none requires one.
-	required := cmd.Args != nil && cmd.Args(cmd, nil) != nil
-	property := Property{Type: typ, Description: description}
-	if typ == "array" {
-		property.Items = &Property{Type: "string"}
-	}
-	file := flags.HasFileArgs(cmd)
-	if file {
-		property.Extensions = withFileExtension(nil)
+	// In is updated to "path" later if the parameter appears in the URL.
+	param := RPCParameter{Name: extractParameterName(cmd.Use), Type: "string", Description: "Positional argument from command",
+		Required: cmd.Args != nil && cmd.Args(cmd, nil) != nil, In: "query", Positional: true, File: flags.HasFileArgs(cmd)}
+	if param.Name == "" {
+		param.Name, param.Type, param.Description = "args", "array", "Positional arguments for the command"
+		param.Items = &Property{Type: "string"}
 	}
 	if !queryOnly {
-		schema.Properties[name] = property
-		if required {
-			schema.Required = append(schema.Required, name)
+		schema.Properties[param.Name] = positionalProperty(param)
+		if param.Required {
+			schema.Required = append(schema.Required, param.Name)
 		}
 	}
-	// In is updated to "path" later if the parameter appears in the URL.
-	return append(parameters, RPCParameter{Name: name, Type: typ, Description: description, Required: required, In: "query", Positional: true, Items: property.Items, File: file})
+	return append(parameters, param)
+}
+
+// positionalProperty is the input-schema property of a positional parameter.
+func positionalProperty(param RPCParameter) Property {
+	property := Property{Type: param.Type, Description: param.Description, Items: param.Items}
+	if param.File {
+		property.Extensions = withFileExtension(nil)
+	}
+	return property
+}
+
+// ToolInputSchema is the input schema an operation publishes as a tool (MCP,
+// chat): its body schema plus every query-only positional — an optional entity
+// id — as an optional property. A tool call is one flat argument object with no
+// query string, so without it `pr status [id]` could not be given its id.
+func ToolInputSchema(op *RPCOperation) Schema {
+	schema := Schema{Type: op.Schema.Type, Properties: maps.Clone(op.Schema.Properties), Required: slices.Clone(op.Schema.Required)}
+	if schema.Properties == nil {
+		schema.Properties = map[string]Property{}
+	}
+	for _, param := range op.Parameters {
+		if _, declared := schema.Properties[param.Name]; declared || !param.Positional || param.In != "query" {
+			continue
+		}
+		schema.Properties[param.Name] = positionalProperty(param)
+		if param.Required {
+			schema.Required = append(schema.Required, param.Name)
+		}
+	}
+	return schema
 }
 
 // withFileExtension adds the file-input marker to a property's schema metadata.
