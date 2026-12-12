@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	captools "github.com/flanksource/captain/pkg/ai/tools"
@@ -248,7 +247,6 @@ func (c scopedContext) Value(key any) any {
 }
 
 func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Context) api.ToolHandler {
-	positional := positionalParams(op)
 	// Detached from the scope's cancellation: an agent turn outlives the HTTP
 	// request that built the tool set, so its values must survive that request
 	// ending without its deadline cutting the tool call short.
@@ -261,7 +259,7 @@ func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Conte
 			if err != nil {
 				return nil, err
 			}
-			if request, err = toExecutionRequest(op, input, nil); err != nil {
+			if request, err = rpc.ToolExecutionRequest(op, input); err != nil {
 				return nil, err
 			}
 			delete(request.Flags, "ids")
@@ -273,7 +271,7 @@ func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Conte
 					return nil, fmt.Errorf("operation %s requires %s", op.Name, op.Clicky.IDParam)
 				}
 			}
-			if request, err = toExecutionRequest(op, input, positional); err != nil {
+			if request, err = rpc.ToolExecutionRequest(op, input); err != nil {
 				return nil, err
 			}
 		}
@@ -428,87 +426,6 @@ func toolName(raw string) string {
 		value = value[:64]
 	}
 	return value
-}
-
-func positionalParams(op *rpc.RPCOperation) []string {
-	var names []string
-	for _, parameter := range op.Parameters {
-		// The generic "args" array is expanded by toExecutionRequest itself.
-		if parameter.In == "path" || (parameter.Positional && parameter.Name != "args") {
-			names = append(names, parameter.Name)
-		}
-	}
-	return names
-}
-
-func toExecutionRequest(op *rpc.RPCOperation, input map[string]any, positional []string) (*rpc.ExecutionRequest, error) {
-	request := &rpc.ExecutionRequest{Flags: map[string]string{}}
-	positionalSet := make(map[string]bool, len(positional))
-	for _, name := range positional {
-		positionalSet[name] = true
-		if value, ok := input[name]; ok {
-			request.Args = append(request.Args, stringify(value))
-		}
-	}
-	// A command whose Use string names no positional parameter is projected with
-	// the converter's generic "args" array instead, and for such a tool that is
-	// the model's only argument slot. It has to land in Args: as a flag the
-	// command runs with no positional arguments and reports its own required
-	// argument as missing. The HTTP body path and the MCP server already split
-	// it out this way; this is the third caller.
-	if !positionalSet["args"] {
-		request.Args = append(request.Args, stringifyArgs(input["args"])...)
-	}
-	positionalSet["args"] = true
-	keys := make([]string, 0, len(input))
-	for key := range input {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		if positionalSet[key] {
-			continue
-		}
-		text, err := rpc.FlagValue(op, key, input[key])
-		if err != nil {
-			return nil, fmt.Errorf("argument %q: %w", key, err)
-		}
-		request.Flags[key] = text
-	}
-	return request, nil
-}
-
-// stringifyArgs renders the generic "args" slot as positional arguments. A
-// model sends the array the schema declares, but routinely sends a bare scalar
-// when there is one argument, so both are accepted.
-func stringifyArgs(value any) []string {
-	switch typed := value.(type) {
-	case nil:
-		return nil
-	case []any:
-		args := make([]string, 0, len(typed))
-		for _, item := range typed {
-			args = append(args, stringify(item))
-		}
-		return args
-	case []string:
-		return append([]string(nil), typed...)
-	default:
-		if text := stringify(value); text != "" {
-			return []string{text}
-		}
-		return nil
-	}
-}
-
-func stringify(value any) string {
-	if value == nil {
-		return ""
-	}
-	if text, ok := value.(string); ok {
-		return text
-	}
-	return fmt.Sprintf("%v", value)
 }
 
 // jsonSchema projects command properties into a tool schema, preserving opaque

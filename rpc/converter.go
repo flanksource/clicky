@@ -3,8 +3,6 @@ package rpc
 import (
 	"encoding/csv"
 	"fmt"
-	"maps"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -126,27 +124,6 @@ func positionalProperty(param RPCParameter) Property {
 		property.Extensions = withFileExtension(nil)
 	}
 	return property
-}
-
-// ToolInputSchema is the input schema an operation publishes as a tool (MCP,
-// chat): its body schema plus every query-only positional — an optional entity
-// id — as an optional property. A tool call is one flat argument object with no
-// query string, so without it `pr status [id]` could not be given its id.
-func ToolInputSchema(op *RPCOperation) Schema {
-	schema := Schema{Type: op.Schema.Type, Properties: maps.Clone(op.Schema.Properties), Required: slices.Clone(op.Schema.Required)}
-	if schema.Properties == nil {
-		schema.Properties = map[string]Property{}
-	}
-	for _, param := range op.Parameters {
-		if _, declared := schema.Properties[param.Name]; declared || !param.Positional || param.In != "query" {
-			continue
-		}
-		schema.Properties[param.Name] = positionalProperty(param)
-		if param.Required {
-			schema.Required = append(schema.Required, param.Name)
-		}
-	}
-	return schema
 }
 
 // withFileExtension adds the file-input marker to a property's schema metadata.
