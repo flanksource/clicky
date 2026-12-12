@@ -13,8 +13,20 @@ var (
 	pendingSubCommandsMu sync.Mutex
 )
 
+// SubCommandOptions tunes how RegisterSubCommand / RegisterSubCommandFn mount
+// a deferred command.
+type SubCommandOptions struct {
+	// Plain mounts the command(s) as plain CLI commands even under an entity
+	// command: they do not inherit the entity's operation annotations, so they
+	// are not served over HTTP, documented in OpenAPI, or counted as entity
+	// operations. By default a command mounted under an entity becomes one of
+	// its actions.
+	Plain bool
+}
+
 type pendingSubCommand struct {
 	parentName string
+	plain      bool
 	cmd        *cobra.Command
 	build      func(parent *cobra.Command)
 	// mountedRoots are the roots GenerateCLI already mounted this into.
@@ -36,14 +48,50 @@ type pendingSubCommand struct {
 //
 // cmd is a single instance, so it can live under one root only: a process that
 // calls GenerateCLI on a second root panics. Use RegisterSubCommandFn there.
-func RegisterSubCommand(parentName string, cmd *cobra.Command) {
+//
+// Under an entity command cmd becomes one of the entity's actions unless
+// SubCommandOptions.Plain is set.
+func RegisterSubCommand(parentName string, cmd *cobra.Command, opts ...SubCommandOptions) {
 	pendingSubCommandsMu.Lock()
 	defer pendingSubCommandsMu.Unlock()
 	pendingSubCommands = append(pendingSubCommands, &pendingSubCommand{
 		parentName:   parentName,
+		plain:        subCommandOptionsOf(opts).Plain,
 		cmd:          cmd,
 		mountedRoots: map[*cobra.Command]bool{},
 	})
+}
+
+func subCommandOptionsOf(opts []SubCommandOptions) SubCommandOptions {
+	if len(opts) > 1 {
+		panic(fmt.Sprintf("clicky: at most one SubCommandOptions may be passed, got %d", len(opts)))
+	}
+	if len(opts) == 0 {
+		return SubCommandOptions{}
+	}
+	return opts[0]
+}
+
+// plainMounts holds the parents a Plain RegisterSubCommandFn builder is
+// currently building under; AddNamedCommand does not make their new children
+// entity operations.
+var plainMounts sync.Map
+
+// isPlainMount reports whether cmd is, or sits beneath, a parent a Plain
+// builder is building under.
+func isPlainMount(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if _, ok := plainMounts.Load(c); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func buildPlain(parent *cobra.Command, build func(parent *cobra.Command)) {
+	plainMounts.Store(parent, struct{}{})
+	defer plainMounts.Delete(parent)
+	build(parent)
 }
 
 // RegisterSubCommandFn defers running build against a parent cobra command
@@ -60,11 +108,20 @@ func RegisterSubCommand(parentName string, cmd *cobra.Command) {
 //	clicky.RegisterSubCommandFn("correspondence", func(parent *cobra.Command) {
 //	    clicky.AddNamedCommand("validate", parent, ValidateOptions{}, runValidate)
 //	})
-func RegisterSubCommandFn(parentName string, build func(parent *cobra.Command)) {
+//
+// Under an entity command, AddNamedCommand children become entity actions
+// (served over HTTP) unless SubCommandOptions.Plain is set, which keeps every
+// command the builder adds a plain CLI command:
+//
+//	clicky.RegisterSubCommandFn("correspondence", func(parent *cobra.Command) {
+//	    clicky.AddNamedCommand("export", parent, ExportOptions{}, runExport)
+//	}, clicky.SubCommandOptions{Plain: true})
+func RegisterSubCommandFn(parentName string, build func(parent *cobra.Command), opts ...SubCommandOptions) {
 	pendingSubCommandsMu.Lock()
 	defer pendingSubCommandsMu.Unlock()
 	pendingSubCommands = append(pendingSubCommands, &pendingSubCommand{
 		parentName:   parentName,
+		plain:        subCommandOptionsOf(opts).Plain,
 		build:        build,
 		mountedRoots: map[*cobra.Command]bool{},
 	})
@@ -90,15 +147,18 @@ func flushPendingSubCommands(root *cobra.Command) {
 		}
 		p.mountedRoots[root] = true
 		parent := findOrCreateAtPath(root, p.parentName)
-		if p.build != nil {
+		switch {
+		case p.build != nil && p.plain:
+			buildPlain(parent, p.build)
+		case p.build != nil:
 			p.build(parent)
-		} else {
+		default:
 			if mounted := p.cmd.Parent(); mounted != nil {
 				panic(fmt.Sprintf("clicky.RegisterSubCommand: command %q is already mounted under %q and cannot also be mounted under %q; "+
 					"register it with RegisterSubCommandFn so each root GenerateCLI builds gets its own instance",
 					p.cmd.Name(), mounted.CommandPath(), parent.CommandPath()))
 			}
-			if GetCommandOpenAPIMeta(parent) != nil {
+			if !p.plain && GetCommandOpenAPIMeta(parent) != nil {
 				actionName := p.cmd.Name()
 				if actionName == "" {
 					actionName = p.cmd.Use
