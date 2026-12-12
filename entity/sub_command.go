@@ -89,9 +89,27 @@ func isPlainMount(cmd *cobra.Command) bool {
 }
 
 func buildPlain(parent *cobra.Command, build func(parent *cobra.Command)) {
+	existing := make(map[*cobra.Command]struct{})
+	visitSubCommands(parent, func(cmd *cobra.Command) {
+		existing[cmd] = struct{}{}
+	})
+
 	plainMounts.Store(parent, struct{}{})
 	defer plainMounts.Delete(parent)
 	build(parent)
+
+	visitSubCommands(parent, func(cmd *cobra.Command) {
+		if _, ok := existing[cmd]; !ok {
+			MarkLocalOnly(cmd)
+		}
+	})
+}
+
+func visitSubCommands(parent *cobra.Command, visit func(*cobra.Command)) {
+	for _, cmd := range parent.Commands() {
+		visit(cmd)
+		visitSubCommands(cmd, visit)
+	}
 }
 
 // RegisterSubCommandFn defers running build against a parent cobra command
@@ -158,7 +176,9 @@ func flushPendingSubCommands(root *cobra.Command) {
 					"register it with RegisterSubCommandFn so each root GenerateCLI builds gets its own instance",
 					p.cmd.Name(), mounted.CommandPath(), parent.CommandPath()))
 			}
-			if !p.plain && GetCommandOpenAPIMeta(parent) != nil {
+			if p.plain {
+				MarkLocalOnly(p.cmd)
+			} else if GetCommandOpenAPIMeta(parent) != nil {
 				actionName := p.cmd.Name()
 				if actionName == "" {
 					actionName = p.cmd.Use

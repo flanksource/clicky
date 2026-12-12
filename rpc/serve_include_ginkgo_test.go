@@ -81,7 +81,6 @@ var _ = Describe("a plain sub command mounted under an entity", func() {
 		server := NewSwaggerServer(&ServeConfig{
 			Host: "localhost", Port: 8080,
 			Executor: &ExecutorConfig{Enabled: true, SkipPreRun: true, PathPrefix: "/api/v1"},
-			Include:  func(op *RPCOperation) bool { return op.Clicky != nil && op.Clicky.Entity != "" },
 		}, root, &OpenAPIConfig{})
 		mux = http.NewServeMux()
 		server.RegisterRoutes(route.NewRouter(mux))
@@ -93,7 +92,7 @@ var _ = Describe("a plain sub command mounted under an entity", func() {
 		return recorder
 	}
 
-	It("stays a CLI command but is neither documented, routed nor listed as an entity action", func() {
+	It("stays CLI-only even when the server has no operation filter", func() {
 		plain, _, err := root.Find([]string{entityName, plainAction})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plain.Name()).To(Equal(plainAction))
@@ -103,8 +102,10 @@ var _ = Describe("a plain sub command mounted under an entity", func() {
 			Paths map[string]any `json:"paths"`
 		}
 		Expect(json.Unmarshal(serve(http.MethodGet, "/api/openapi.json").Body.Bytes(), &spec)).To(Succeed())
+		Expect(spec.Paths).To(HaveKey("/api/v1/" + entityName))
 		Expect(spec.Paths).To(HaveKey("/api/v1/" + entityName + "/" + entityAction))
 		Expect(spec.Paths).NotTo(HaveKey("/api/v1/" + entityName + "/" + plainAction))
+		Expect(serve(http.MethodGet, "/api/v1/"+entityName).Code).To(Equal(http.StatusOK))
 		Expect(serve(http.MethodPost, "/api/v1/"+entityName+"/"+plainAction).Code).To(Equal(http.StatusNotFound))
 
 		var entities []EntityDTO

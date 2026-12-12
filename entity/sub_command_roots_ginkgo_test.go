@@ -42,8 +42,12 @@ var _ = Describe("deferred subcommands across several roots", func() {
 			Name: "plain-spec",
 			List: func(nestedTestOpts) ([]nestedTestEntity, error) { return nil, nil },
 		})
-		RegisterSubCommand("plain-spec", &cobra.Command{Use: "plain"}, SubCommandOptions{Plain: true})
-		RegisterSubCommand("plain-spec", &cobra.Command{Use: "action"})
+		plain := &cobra.Command{Use: "plain"}
+		nested := &cobra.Command{Use: "nested"}
+		plain.AddCommand(nested)
+		action := &cobra.Command{Use: "action"}
+		RegisterSubCommand("plain-spec", plain, SubCommandOptions{Plain: true})
+		RegisterSubCommand("plain-spec", action)
 		root := &cobra.Command{Use: "root"}
 		GenerateCLI(root)
 
@@ -58,6 +62,28 @@ var _ = Describe("deferred subcommands across several roots", func() {
 		}
 		Expect(entityOf("plain")).To(BeEmpty())
 		Expect(entityOf("action")).To(Equal("plain-spec"))
+		Expect([]bool{IsLocalOnly(plain), IsLocalOnly(nested), IsLocalOnly(action)}).To(Equal([]bool{true, true, false}))
+	})
+
+	It("keeps only newly added subtrees local when a Plain builder extends an existing group", func() {
+		root := &cobra.Command{Use: "root"}
+		parent := &cobra.Command{Use: "tools"}
+		group := &cobra.Command{Use: "group"}
+		existing := &cobra.Command{Use: "existing"}
+		plain := &cobra.Command{Use: "plain"}
+		nested := &cobra.Command{Use: "nested"}
+		plain.AddCommand(nested)
+		group.AddCommand(existing)
+		parent.AddCommand(group)
+		root.AddCommand(parent)
+
+		RegisterSubCommandFn("tools", func(*cobra.Command) {
+			group.AddCommand(plain)
+		}, SubCommandOptions{Plain: true})
+		GenerateCLI(root)
+
+		Expect([]bool{IsLocalOnly(parent), IsLocalOnly(group), IsLocalOnly(existing), IsLocalOnly(plain), IsLocalOnly(nested)}).
+			To(Equal([]bool{false, false, false, true, true}))
 	})
 
 	It("refuses to mount one RegisterSubCommand instance under a second root, naming it", func() {

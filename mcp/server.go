@@ -708,18 +708,15 @@ func formatName(opts *formatters.FormatOptions) string {
 	return strings.TrimSpace(strings.ToLower(opts.Format))
 }
 
-// splitMCPArgs splits a model-provided MCP argument map into positional args
-// and string-valued flags (every other key). Positionals are the operation's
-// path ids (`close <id>`) and named positional ("pretty <file>"), in operation
-// order, then the generic "args" key: a tool call has no URL, so an id the HTTP
-// route carries in its path arrives here as an argument like any other.
+// splitMCPArgs collects CLI positionals in operation order, then generic
+// "args". The remaining inputs are flags, even when HTTP puts them in the path.
 func splitMCPArgs(op *rpc.RPCOperation, args map[string]interface{}) (map[string]string, []string, error) {
 	flags := map[string]string{}
 	var posArgs []string
 	positional := map[string]bool{}
 	if op != nil {
 		for _, param := range op.Parameters {
-			if param.In == "path" || param.Positional {
+			if param.Positional {
 				positional[param.Name] = true
 				if value, ok := args[param.Name]; ok {
 					posArgs = appendMCPArg(posArgs, value)
