@@ -100,7 +100,7 @@ func buildPlain(parent *cobra.Command, build func(parent *cobra.Command)) {
 
 	visitSubCommands(parent, func(cmd *cobra.Command) {
 		if _, ok := existing[cmd]; !ok {
-			MarkLocalOnly(cmd)
+			markPlain(cmd)
 		}
 	})
 }
@@ -177,7 +177,7 @@ func flushPendingSubCommands(root *cobra.Command) {
 					p.cmd.Name(), mounted.CommandPath(), parent.CommandPath()))
 			}
 			if p.plain {
-				MarkLocalOnly(p.cmd)
+				markPlain(p.cmd)
 			} else if GetCommandOpenAPIMeta(parent) != nil {
 				actionName := p.cmd.Name()
 				if actionName == "" {

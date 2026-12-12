@@ -110,6 +110,7 @@ var (
 	IsServedOnly             = entity.IsServedOnly
 	RefuseServedOnlyCommands = entity.RefuseServedOnlyCommands
 	IsLocalOnly              = entity.IsLocalOnly
+	IsPlain                  = entity.IsPlain
 	AcceptsPositionalArgs    = entity.AcceptsPositionalArgs
 	ContextWithWorkingDir    = entity.ContextWithWorkingDir
 	WorkingDirFromContext    = entity.WorkingDirFromContext

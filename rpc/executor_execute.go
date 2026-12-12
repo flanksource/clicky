@@ -77,6 +77,13 @@ func (e *CommandExecutor) ExecuteCommand(op *RPCOperation, req *ExecutionRequest
 	return stdout, response, nil
 }
 
+// TakesWorkingDir reports whether an operation accepts the per-call working
+// directory (ExecutorConfig.WorkingDirFlag). An entity operation addresses its
+// resource, not a checkout, so it does not; plain commands do.
+func TakesWorkingDir(op *RPCOperation) bool {
+	return op.Clicky == nil || op.Clicky.Entity == ""
+}
+
 // bindWorkingDir moves the configured working-directory flag from the request's
 // flags onto its context. Removing it from the flags is the point: left there,
 // the cobra path would write it into the command's inherited flag variable,
@@ -95,6 +102,9 @@ func (e *CommandExecutor) bindWorkingDir(op *RPCOperation, req *ExecutionRequest
 	}
 	if !ok {
 		return name, nil
+	}
+	if !TakesWorkingDir(op) {
+		return "", fmt.Errorf("operation %s is an entity operation, which runs against its resource rather than a working directory: drop %q", op.Name, name)
 	}
 	if op.DataFunc != nil && op.ContextDataFunc == nil {
 		return "", fmt.Errorf("operation %s takes no context, so it cannot run in a per-call working directory: register it with a context-aware command (AddNamedCommandWithContext)", op.Name)

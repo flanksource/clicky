@@ -176,6 +176,11 @@ Practical notes from building entity surfaces on clicky:
   required-`<id>` action routes to `/api/v1/<entity>/{id}/<verb>`; a `.WithOptionalID()` action routes
   to the flat `/api/v1/<entity>/<verb>`. Give a per-id action a verb distinct from any bulk/optional-id
   action (e.g. `execute` when `run` is already taken); pass route selectors as string flags, not bool.
+- **Plain is not local-only.** `SubCommandOptions{Plain: true}` marks the added subtree `clicky/plain`
+  (`IsPlain`): off HTTP/OpenAPI and remote contexts, still a CLI command and an MCP/chat tool (the chat
+  provider converts with `Config.Tools`). `MarkLocalOnly` is the safety marker for `serve`/`migrate`/
+  credentials and keeps a command out of HTTP and the chat catalog. Entity operations take no per-call
+  working directory: `rpc.TakesWorkingDir` gates the chat `cwd` input and `bindWorkingDir`.
 - **From/To filters auto-pair into one range picker** only when both fields are `time.Time` (not
   `string`/`*time.Time`) AND the flag names are `from`/`to` or end with `-from`/`-to`
   (`entity.go` `describeLookupField`/`isRangeStartFlag`/`isRangeEndFlag`). Do NOT also register them as

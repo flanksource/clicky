@@ -62,10 +62,10 @@ var _ = Describe("deferred subcommands across several roots", func() {
 		}
 		Expect(entityOf("plain")).To(BeEmpty())
 		Expect(entityOf("action")).To(Equal("plain-spec"))
-		Expect([]bool{IsLocalOnly(plain), IsLocalOnly(nested), IsLocalOnly(action)}).To(Equal([]bool{true, true, false}))
+		Expect([]bool{IsPlain(plain), IsPlain(nested), IsPlain(action)}).To(Equal([]bool{true, true, false}))
 	})
 
-	It("keeps only newly added subtrees local when a Plain builder extends an existing group", func() {
+	It("marks only newly added subtrees plain when a Plain builder extends an existing group", func() {
 		root := &cobra.Command{Use: "root"}
 		parent := &cobra.Command{Use: "tools"}
 		group := &cobra.Command{Use: "group"}
@@ -82,7 +82,7 @@ var _ = Describe("deferred subcommands across several roots", func() {
 		}, SubCommandOptions{Plain: true})
 		GenerateCLI(root)
 
-		Expect([]bool{IsLocalOnly(parent), IsLocalOnly(group), IsLocalOnly(existing), IsLocalOnly(plain), IsLocalOnly(nested)}).
+		Expect([]bool{IsPlain(parent), IsPlain(group), IsPlain(existing), IsPlain(plain), IsPlain(nested)}).
 			To(Equal([]bool{false, false, false, true, true}))
 	})
 

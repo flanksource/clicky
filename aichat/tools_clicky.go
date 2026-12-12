@@ -61,6 +61,7 @@ func NewCobraToolProvider(options CobraToolProviderOptions) (*CobraToolProvider,
 		return nil, fmt.Errorf("cobra tool provider root command is required")
 	}
 	config := rpc.DefaultConfig()
+	config.Tools = true
 	service, err := rpc.NewConverter(config).ConvertCommandTree(options.Root)
 	if err != nil {
 		return nil, fmt.Errorf("convert command tree: %w", err)
@@ -149,7 +150,7 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 }
 
 func (p *CobraToolProvider) addWorkingDirProperty(op *rpc.RPCOperation, schema map[string]any) error {
-	if p.workingDir == "" {
+	if p.workingDir == "" || !rpc.TakesWorkingDir(op) {
 		return nil
 	}
 	properties := schema["properties"].(map[string]any)

@@ -374,6 +374,10 @@ func (c *Converter) shouldConvertCommand(cmd *cobra.Command) bool {
 	if clicky.IsLocalOnly(cmd) {
 		return false
 	}
+	// A Plain sub command is a CLI command and a tool, not a route.
+	if clicky.IsPlain(cmd) && !c.config.Tools {
+		return false
+	}
 	// Skip an entity's `list` subcommand when its parent entity-root is itself
 	// runnable as a list shortcut (parent has RunE, an entity annotation, and
 	// no operation verb). Both produce the same GET /api/v1/<entity>, and the
