@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.113](https://github.com/flanksource/clicky/compare/v1.21.112...v1.21.113) (2026-12-12)
+
+
+### ✨ Features
+
+* **entity:** add plain sub commands ([#271](https://github.com/flanksource/clicky/issues/271)) ([3b1bd46](https://github.com/flanksource/clicky/commit/3b1bd4684eacd9da693c7bafc68c021e18dee466))
+
 ## [1.21.112](https://github.com/flanksource/clicky/compare/v1.21.111...v1.21.112) (2026-12-11)
 
 
