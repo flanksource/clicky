@@ -38,6 +38,7 @@ const (
 	annotationClickyToolPermission     = "clicky/tool-default-permission"
 	annotationClickyToolStrict         = "clicky/tool-strict"
 	annotationClickyLocalOnly          = "clicky/local-only"
+	annotationClickyPlain              = "clicky/plain"
 	annotationClickyServedOnly         = "clicky/served-only"
 	annotationClickyPositionalArgs     = "clicky/positional-args"
 )
@@ -90,8 +91,29 @@ func MarkLocalOnly(cmd *cobra.Command) {
 // IsLocalOnly reports whether a command, or any command it is nested under, is
 // marked local-only.
 func IsLocalOnly(cmd *cobra.Command) bool {
+	return hasInheritedAnnotation(cmd, annotationClickyLocalOnly)
+}
+
+// markPlain records that a command was mounted as a Plain sub command
+// (SubCommandOptions.Plain). Unlike local-only it is not about safety: the
+// command is not an HTTP route, but it is still a CLI command and a tool.
+func markPlain(cmd *cobra.Command) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = map[string]string{}
+	}
+	cmd.Annotations[annotationClickyPlain] = "true"
+}
+
+// IsPlain reports whether a command, or any command it is nested under, was
+// mounted as a Plain sub command: off HTTP and OpenAPI, still a CLI command and
+// an MCP/chat tool.
+func IsPlain(cmd *cobra.Command) bool {
+	return hasInheritedAnnotation(cmd, annotationClickyPlain)
+}
+
+func hasInheritedAnnotation(cmd *cobra.Command, key string) bool {
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Annotations != nil && parseAnnotationBool(c.Annotations[annotationClickyLocalOnly]) {
+		if c.Annotations != nil && parseAnnotationBool(c.Annotations[key]) {
 			return true
 		}
 	}

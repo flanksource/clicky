@@ -105,6 +105,39 @@ var _ = Describe("CobraToolProvider per-call working directory", func() {
 		Expect(err).To(MatchError(ContainSubstring("outside the working directory root")))
 	})
 
+	// An entity operation addresses a resource, not a checkout: its answer must
+	// not depend on a directory the model picks. Plain commands keep the input.
+	It("offers no working directory to entity operations and refuses one sent anyway", func(ctx SpecContext) {
+		const entityName = "cwd-entity-spec"
+		clicky.NewEntity[toolTodo, struct{}, any](entityName).
+			List(func(struct{}) ([]toolTodo, error) { return nil, nil }).
+			WithAction(clicky.ActionWithContext("sync", func(context.Context, string, map[string]string) (any, error) {
+				return "synced", nil
+			}).WithOptionalID()).
+			Register()
+		root := &cobra.Command{Use: "app"}
+		root.PersistentFlags().String("cwd", "", "Working directory")
+		root.AddCommand(&cobra.Command{Use: "plain", RunE: func(*cobra.Command, []string) error { return nil }})
+		clicky.GenerateCLI(root)
+		workspace := GinkgoT().TempDir()
+		provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
+			Root: root, WorkingDirFlag: "cwd", WorkingDirRoot: workspace,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		set, err := provider.ToolSet(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		tools := map[string]api.ToolDefinition{}
+		for _, definition := range set.Definitions {
+			tools[definition.Name] = definition
+		}
+
+		Expect(tools[entityName+"_sync"].InputSchema["properties"]).NotTo(HaveKey("cwd"))
+		Expect(tools["plain"].InputSchema["properties"]).To(HaveKey("cwd"))
+		_, err = tools[entityName+"_sync"].Handler(ctx, map[string]any{"cwd": workspace})
+		Expect(err).To(MatchError(ContainSubstring("entity operation")))
+		Expect(tools[entityName+"_sync"].Handler(ctx, map[string]any{})).To(Equal("synced"))
+	})
+
 	It("refuses to pin a directory on a command whose function takes no context", func() {
 		var globalCwd string
 		workspace := GinkgoT().TempDir()

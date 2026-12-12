@@ -53,17 +53,8 @@ type Property = rpc.Property
 
 // NewMcpTool creates an MCP ToolDefinition from a generic RPC operation
 func NewMcpTool(rpcOp *rpc.RPCOperation) *ToolDefinition {
-	// Convert RPC schema to MCP schema
-	inputSchema := Schema{
-		Type:       rpcOp.Schema.Type,
-		Properties: make(map[string]Property),
-		Required:   rpcOp.Schema.Required,
-	}
-
-	// Convert RPC properties to MCP properties
-	for name, rpcProp := range rpcOp.Schema.Properties {
-		inputSchema.Properties[name] = rpcProp
-	}
+	toolSchema := rpc.ToolInputSchema(rpcOp)
+	inputSchema := Schema{Type: toolSchema.Type, Properties: toolSchema.Properties, Required: toolSchema.Required}
 
 	// Get application name for title
 	appName := "app"

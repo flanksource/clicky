@@ -19,7 +19,7 @@ type nestedTestOpts struct{}
 
 // resetEntityRegistry clears the global entity registry. Tests that register
 // entities must call this before and after to avoid leaking state.
-func resetEntityRegistry(t *testing.T) {
+func resetEntityRegistry(t interface{ Helper() }) {
 	t.Helper()
 	entityRegistryMu.Lock()
 	entityRegistry = nil

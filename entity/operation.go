@@ -180,6 +180,10 @@ type Config struct {
 	// /api/entities route annotations — sees the same filtered set, so a host
 	// can serve part of a mixed tree (e.g. only entity operations) consistently.
 	Include func(*RPCOperation) bool
+	// Tools converts for a tool surface (in-process chat) rather than for HTTP:
+	// Plain sub commands (IsPlain) become operations, though no route or OpenAPI
+	// path is built for them. Local-only commands stay out either way.
+	Tools bool
 }
 
 // DefaultConfig returns a sensible default configuration.

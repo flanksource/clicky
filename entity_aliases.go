@@ -31,6 +31,7 @@ func init() {
 // --- non-generic type aliases ---
 type (
 	EntityItem            = entity.EntityItem
+	SubCommandOptions     = entity.SubCommandOptions
 	EntityInfo            = entity.EntityInfo
 	EntityOperation       = entity.EntityOperation
 	ActionInfo            = entity.ActionInfo
@@ -109,6 +110,7 @@ var (
 	IsServedOnly             = entity.IsServedOnly
 	RefuseServedOnlyCommands = entity.RefuseServedOnlyCommands
 	IsLocalOnly              = entity.IsLocalOnly
+	IsPlain                  = entity.IsPlain
 	AcceptsPositionalArgs    = entity.AcceptsPositionalArgs
 	ContextWithWorkingDir    = entity.ContextWithWorkingDir
 	WorkingDirFromContext    = entity.WorkingDirFromContext

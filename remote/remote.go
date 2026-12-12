@@ -164,7 +164,8 @@ func wrap(cmd *cobra.Command, opts Options) {
 		if target == nil {
 			return local()
 		}
-		if entity.IsLocalOnly(c) {
+		// A Plain sub command has no route either, so a remote context cannot run it.
+		if entity.IsLocalOnly(c) || entity.IsPlain(c) {
 			return fmt.Errorf("%s runs only in this process and cannot run against the remote context %q; select a local context to use it", c.CommandPath(), target.Name)
 		}
 		return Run(c.Context(), target, c, args, CallOptions{NoWait: opts.NoWait != nil && opts.NoWait(c)})

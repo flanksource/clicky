@@ -555,10 +555,11 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 			// Run through the transport-neutral handle, which serializes the
 			// global stdout/stderr capture, resets state, and applies the
 			// arguments + server-wide format overrides.
-			flags, posArgs, err := splitMCPArgs(tool.Operation, args)
+			request, err := rpc.ToolExecutionRequest(tool.Operation, args)
 			if err != nil {
 				return nil, err
 			}
+			flags, posArgs := request.Flags, request.Args
 			overrides := formatOverrides(s.config.Tools.Format)
 			if rpc.IsListOperation(tool.Operation) && overrides["format"] == "" {
 				if overrides == nil {
@@ -706,33 +707,6 @@ func formatName(opts *formatters.FormatOptions) string {
 		return "pretty"
 	}
 	return strings.TrimSpace(strings.ToLower(opts.Format))
-}
-
-// splitMCPArgs splits a model-provided MCP argument map into positional args
-// (the generic "args" key, or the positional the operation names, e.g.
-// "pretty <file>") and string-valued flags (every other key), routing them as
-// the HTTP executor does.
-func splitMCPArgs(op *rpc.RPCOperation, args map[string]interface{}) (map[string]string, []string, error) {
-	flags := map[string]string{}
-	var posArgs []string
-	for key, value := range args {
-		if key == "args" || (op != nil && rpc.IsPositionalArgument(op, key)) {
-			if argArray, ok := value.([]interface{}); ok {
-				for _, arg := range argArray {
-					posArgs = append(posArgs, fmt.Sprintf("%v", arg))
-				}
-			} else {
-				posArgs = append(posArgs, fmt.Sprintf("%v", value))
-			}
-			continue
-		}
-		text, err := rpc.FlagValue(op, key, value)
-		if err != nil {
-			return nil, nil, fmt.Errorf("argument %q: %w", key, err)
-		}
-		flags[key] = text
-	}
-	return flags, posArgs, nil
 }
 
 // handlePromptsList handles the MCP prompts/list request

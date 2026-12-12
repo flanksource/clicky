@@ -128,7 +128,7 @@ The terminal counterpart of clicky-ui's `JsonSchemaForm`, built on charmbracelet
 - **Advanced split** (`schemaform/inline_split.go`). Always shown, in this order: the discriminator, the positional argument (`x-clicky` role `positional`, which `-i` sets) and required fields. Fields with a value (`false` and `0` count) come next, then empty ones, for as long as they fit the terminal height. The rest fold under `▸ Advanced  N options`.
   - A field that a branch or listener makes required later is promoted to the row after the field before it.
   - Accessible mode asks the same up-front fields in document order, then asks `Configure N advanced options?`.
-- Choices come from the command's shell completion: the positional's `ValidArgsFunction`/`ValidArgs` and each flag's registered completion become dropdowns, re-queried with the answers so far. File and directory completions stay free text. An optional-id action (`prompt run [id]`) publishes its id as an optional, query-only positional (`?id=` over HTTP; it stays out of the body schema), so it is the first field. An action that declares its own `id` flag keeps the name for the flag.
+- Choices come from the command's shell completion: the positional's `ValidArgsFunction`/`ValidArgs` and each flag's registered completion become dropdowns, re-queried with the answers so far. File and directory completions stay free text. An optional-id action (`prompt run [id]`) publishes its id as an optional, query-only positional (`?id=` over HTTP; it stays out of the body schema), so it is the first field. MCP and aichat tools add it back as an optional `id` input through `rpc.ToolInputSchema`, the one tool-schema seam; `rpc.ToolExecutionRequest` is the one tool-call seam that turns a call's arguments into args (positional parameters, then generic `args`) and flags (everything else, including a flag-backed path id such as `resource scan --id`). An action that declares its own `id` flag keeps the name for the flag.
 - Entities complete ids by default: `RegisterEntity` sets `ValidArgsFunction` to the entity's own `List` (`id<TAB>name`, prefix match on either) when the command declares none.
   - The form reads the same list through `entity.GetIDOptions(cmd)`, with each item's description when it implements `EntityDescriber` (`GetDescription()`).
   - To give a map-based action the lookups of a flags struct's filters, wrap it with `clicky.WithActionFilters(action, filters)`.
@@ -176,6 +176,11 @@ Practical notes from building entity surfaces on clicky:
   required-`<id>` action routes to `/api/v1/<entity>/{id}/<verb>`; a `.WithOptionalID()` action routes
   to the flat `/api/v1/<entity>/<verb>`. Give a per-id action a verb distinct from any bulk/optional-id
   action (e.g. `execute` when `run` is already taken); pass route selectors as string flags, not bool.
+- **Plain is not local-only.** `SubCommandOptions{Plain: true}` marks the added subtree `clicky/plain`
+  (`IsPlain`): off HTTP/OpenAPI and remote contexts, still a CLI command and an MCP/chat tool (the chat
+  provider converts with `Config.Tools`). `MarkLocalOnly` is the safety marker for `serve`/`migrate`/
+  credentials and keeps a command out of HTTP and the chat catalog. Entity operations take no per-call
+  working directory: `rpc.TakesWorkingDir` gates the chat `cwd` input and `bindWorkingDir`.
 - **From/To filters auto-pair into one range picker** only when both fields are `time.Time` (not
   `string`/`*time.Time`) AND the flag names are `from`/`to` or end with `-from`/`-to`
   (`entity.go` `describeLookupField`/`isRangeStartFlag`/`isRangeEndFlag`). Do NOT also register them as

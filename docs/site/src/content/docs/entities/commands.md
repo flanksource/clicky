@@ -50,6 +50,14 @@ clicky.RegisterSubCommandFn("billing/policy", func(parent *cobra.Command) { /* .
 
 A command attached under an entity is annotated as a collection-scoped action of that entity. clicky-ui then lists it on the entity's page, and the route is `/api/v1/stack/summary`.
 
+To keep a command off the API under an entity, pass `clicky.SubCommandOptions{Plain: true}`. Plain commands, including every `AddNamedCommand` a plain builder adds, do not inherit the entity's operation annotations. They are not served over HTTP, documented in OpenAPI, or matched by an `Include` filter that keeps entity operations. They are still CLI commands and still tools: MCP and the in-process chat catalog offer them like any other command. A remote context cannot run them, because they have no route. Use `clicky.MarkLocalOnly` instead for a command that must stay off HTTP and out of the in-process chat catalog (`serve`, `migrate`, credentials):
+
+```go
+clicky.RegisterSubCommandFn("stack", func(parent *cobra.Command) {
+	clicky.AddNamedCommand("export", parent, StackExportOpts{}, exportStacks)
+}, clicky.SubCommandOptions{Plain: true})
+```
+
 Registrations are kept after `GenerateCLI` runs, so a process that generates several roots (a CLI plus a separately served tree, say) gets them in every root. A `RegisterSubCommandFn` builder runs once per root and must build new commands each time. A `RegisterSubCommand` instance is a single `*cobra.Command` and can live under one root only: generating a second root panics and names the command. Register such a command with `RegisterSubCommandFn` instead.
 
 :::caution
