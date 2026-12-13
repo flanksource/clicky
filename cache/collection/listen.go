@@ -24,7 +24,8 @@ type listeners[T any] struct {
 
 // Listen calls fn for every change after L1 and the index hold it, one at a
 // time in the order this process observed them. fn must not call back into
-// the collection's writes. The returned func stops the calls.
+// the collection's writes or wait for replication through Access or Resource.
+// The returned func stops the calls.
 func (c *Collection[T]) Listen(fn func(Change[T])) (cancel func()) {
 	l := &c.listeners
 	l.mu.Lock()

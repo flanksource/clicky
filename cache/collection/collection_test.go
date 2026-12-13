@@ -123,6 +123,23 @@ func put(c *Collection[run], rs ...run) {
 var _ = Describe("Collection", func() {
 	ctx := context.Background()
 
+	It("cannot replace another writer's record with a late seed and allows creation after removal", func() {
+		h := newHarness()
+		reader, seeder := h.open(), h.open()
+		full := runs()[0]
+		key := Key{Scope: full.Environment, ID: full.ID}
+		stub := run{Environment: key.Scope, ID: key.ID}
+		Expect(reader.Create(ctx, full)).To(BeTrue())
+		revision, err := reader.revisionL2(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(seeder.Create(ctx, stub)).To(BeFalse())
+		Expect(seeder.Get(ctx, key)).To(Equal(full))
+		Expect(seeder.revisionL2(ctx, key)).To(Equal(revision))
+		Expect(reader.Delete(ctx, key)).To(Succeed())
+		Expect(seeder.Create(ctx, stub)).To(BeTrue())
+		Expect(seeder.Get(ctx, key)).To(Equal(stub))
+	})
+
 	It("writes through to L2 and reads a record back in a fresh process", func() {
 		h := newHarness()
 		put(h.open(), runs()[0])

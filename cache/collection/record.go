@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 // stored is a record as L2 holds it: its revision, its value and its encoded
@@ -79,9 +80,11 @@ func (c *Collection[T]) revisionL2(ctx context.Context, k Key) (uint64, error) {
 
 // mutation is one record change for writeL2: a value to store, or a delete.
 type mutation[T any] struct {
-	key      Key
-	value    *T
-	previous uint64
+	key           Key
+	value         *T
+	previous      uint64
+	requireAbsent bool
+	movedIn       bool
 }
 
 // written is what writeL2 committed: ok is false on a conflict.
@@ -110,19 +113,28 @@ func (c *Collection[T]) writeL2(ctx context.Context, m mutation[T]) (written, er
 		return written{}, fmt.Errorf("collection %s: write %s/%s: %w", c.opts.Namespace, m.key.Scope, m.key.ID, err)
 	}
 	out[0].ok = ok
-	if ok && m.value == nil {
+	if ok && m.value == nil && !c.opts.Partitioned {
 		err = c.store.ZRem(ctx, c.membersKey(m.key.Scope), m.key.ID)
+	}
+	if !ok && c.opts.Partitioned {
+		moved, checkErr := c.wasMoved(ctx, m.key)
+		if checkErr != nil {
+			return written{}, checkErr
+		}
+		if moved {
+			return written{}, fmt.Errorf("%w: %s/%s", ErrMoved, m.key.Scope, m.key.ID)
+		}
 	}
 	return out[0], err
 }
 
 // Get returns a record, from L0 or L1 unless it is missing or marked stale,
-// then from L2, then from the Source when one is set. With a ref, a Get is an
-// access: it raises the record's last_ref.
+// then from L2, then from the Source when one is set. With a ref, Get raises
+// last_ref unless Prewarm.ExplicitTouches reserves access ranking for Touch.
 func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
-	c.touch(k)
+	c.touchRead(k)
 	value, err := c.get(ctx, k)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) && !c.opts.Prewarm.ExplicitTouches {
 		c.refs.forget(k)
 	}
 	return value, err
@@ -130,6 +142,7 @@ func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
 
 // get serves k and counts the tier that served it.
 func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
+	defer rpchttp.TrackUnmeasured(ctx, "cache.record")()
 	start := time.Now()
 	if cached, held, ok := c.heldEntry(ctx, k); ok && !cached.stale {
 		if held == tierL1 {
@@ -154,6 +167,12 @@ func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
 	if !record.found {
 		return c.getMissing(ctx, k, start)
 	}
+	if c.warmScopeOf(k.Scope) == nil {
+		if err := c.loadViews(ctx, k.Scope, []string{k.ID}); err != nil {
+			var zero T
+			return zero, err
+		}
+	}
 	c.countGet(k.Scope, tierL2, start)
 	c.refreshAhead(k, record.value)
 	return record.value, nil
@@ -167,7 +186,22 @@ func (c *Collection[T]) getMissing(ctx context.Context, k Key, start time.Time) 
 		var zero T
 		return zero, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
 	}
+	if c.opts.Partitioned {
+		moved, err := c.wasMoved(ctx, k)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		if moved {
+			c.countGet(k.Scope, tierMiss, start)
+			var zero T
+			return zero, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
+		}
+	}
 	value, err := c.load(ctx, k)
+	if errors.Is(err, ErrMoved) {
+		err = fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
+	}
 	switch {
 	case err == nil:
 		c.countGet(k.Scope, tierSource, start)
@@ -175,6 +209,38 @@ func (c *Collection[T]) getMissing(ctx context.Context, k Key, start time.Time) 
 		c.countGet(k.Scope, tierMiss, start)
 	}
 	return value, err
+}
+
+// Create stores value only when L2 has no record for its key.
+func (c *Collection[T]) Create(ctx context.Context, value T) (bool, error) {
+	k, err := c.keyOf(value)
+	if err != nil {
+		return false, err
+	}
+	m := mutation[T]{key: k, value: &value, requireAbsent: true}
+	created := false
+	err = c.retry(ctx, k, func() (bool, error) {
+		out, err := c.writeL2(ctx, m)
+		if err != nil {
+			return false, err
+		}
+		if out.ok {
+			created = true
+			c.rankWritten(k, value)
+			return true, c.observe(ctx, k, stored[T]{value: value, found: true, revision: out.revision, size: out.size}, true)
+		}
+		current, err := c.readL2(ctx, k)
+		if err != nil {
+			return false, err
+		}
+		if current.found {
+			return true, c.observe(ctx, k, current, false)
+		}
+		// A tombstone still guards the key even when its payload is gone.
+		m.previous, err = c.revisionL2(ctx, k)
+		return false, err
+	})
+	return created, err
 }
 
 // Put stores value, replacing whatever the record held.
@@ -276,15 +342,40 @@ func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error
 
 // Delete removes a record; deleting a missing record is not an error.
 func (c *Collection[T]) Delete(ctx context.Context, k Key) error {
+	return c.delete(ctx, k, nil)
+}
+
+func (c *Collection[T]) delete(ctx context.Context, k Key, visible func(T) bool) error {
 	return c.retry(ctx, k, func() (bool, error) {
 		current, err := c.readL2(ctx, k)
 		if err != nil {
 			return false, err
 		}
-		if !current.found {
+		if !current.found && !c.opts.Prewarm.All {
 			return true, c.observe(ctx, k, current, true)
 		}
-		out, err := c.writeL2(ctx, mutation[T]{key: k, previous: current.revision})
+		if visible != nil {
+			if current.found && !visible(current.value) {
+				return false, ErrNotFound
+			}
+			if !current.found {
+				e, ok := c.l0Get(k)
+				if !ok || !visible(e.value) {
+					return false, ErrNotFound
+				}
+			}
+		}
+		previous := current.revision
+		if !current.found {
+			previous, err = c.revisionL2(ctx, k)
+			if err != nil {
+				return false, err
+			}
+		}
+		out, err := c.writeL2(ctx, mutation[T]{key: k, previous: previous, requireAbsent: !current.found && visible != nil})
+		if !current.found && errors.Is(err, ErrMoved) {
+			return true, c.observe(ctx, k, current, true)
+		}
 		if err != nil || !out.ok {
 			return out.ok, err
 		}
@@ -298,31 +389,38 @@ func (c *Collection[T]) Warm(ctx context.Context, values iter.Seq2[T, error]) er
 	pending := make([]T, 0, recordsPerBatch)
 	for value, err := range values {
 		if err != nil {
-			return errors.Join(err, c.putMany(ctx, pending))
+			_, writeErr := c.putMany(ctx, pending, batchOptions{})
+			return errors.Join(err, writeErr)
 		}
 		if pending = append(pending, value); len(pending) == recordsPerBatch {
-			if err := c.putMany(ctx, pending); err != nil {
+			if _, err := c.putMany(ctx, pending, batchOptions{}); err != nil {
 				return err
 			}
 			pending = pending[:0]
 		}
 	}
-	return c.putMany(ctx, pending)
+	_, err := c.putMany(ctx, pending, batchOptions{})
+	return err
 }
 
 // putMany stores values as Put does, in guarded batches.
-func (c *Collection[T]) putMany(ctx context.Context, values []T) error {
-	records, err := c.writeMany(ctx, values)
+func (c *Collection[T]) putMany(ctx context.Context, values []T, opts batchOptions) (int, error) {
+	records, err := c.writeMany(ctx, values, opts)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	written := 0
 	for _, record := range records {
+		if !record.found {
+			continue
+		}
 		k, _ := c.keyOf(record.value)
 		if err := c.observe(ctx, k, record, true); err != nil {
-			return err
+			return written, err
 		}
+		written++
 	}
-	return nil
+	return written, nil
 }
 
 // Evict drops records from L1 only, and marks what L0 holds stale; the next
@@ -368,39 +466,71 @@ func (c *Collection[T]) refresh(ctx context.Context, k Key) error {
 // already held (a local write). A record past its L1 window is left out of
 // L1 and the index, and is not a change this process holds.
 func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], force bool) error {
+	change, err := c.observeRecord(ctx, k, record, force)
+	if err == nil && change.Kind != "" {
+		c.listeners.notify(change)
+	}
+	return err
+}
+
+func (c *Collection[T]) observeRecord(ctx context.Context, k Key, record stored[T], force bool) (Change[T], error) {
+	if c.opts.Partitioned {
+		state := c.scope(k.Scope)
+		state.publish.Lock()
+		defer state.publish.Unlock()
+		if record.found {
+			revision, err := c.revisionL2(ctx, k)
+			if err != nil || revision != record.revision {
+				return Change[T]{}, err
+			}
+		}
+	}
 	held, known := c.heldRevision(ctx, k)
 	if !record.found {
 		if err := c.values.Del(ctx, c.key("r", k)); err != nil {
-			return err
+			return Change[T]{}, err
+		}
+		if c.opts.Partitioned {
+			c.refs.forget(k)
+			if c.tracksViews() {
+				c.source.views.forget(k)
+			}
 		}
 		c.forget(k)
 		c.unindex(k)
 		if known {
-			c.listeners.notify(Change[T]{Kind: cache.Removed, Key: k})
+			return Change[T]{Kind: cache.Removed, Key: k}, nil
 		}
-		return nil
+		return Change[T]{}, nil
+	}
+	unchanged := known && held == record.revision && !force
+	if unchanged && c.opts.Prewarm.All {
+		var err error
+		unchanged, err = c.holdsValue(ctx, k, record.value, compareValue{residentOnly: true})
+		if err != nil {
+			return Change[T]{}, err
+		}
 	}
 	e, resident, err := c.hold(ctx, k, record)
 	if err != nil {
-		return err
+		return Change[T]{}, err
 	}
 	if resident, err = c.place(ctx, k, e, resident); err != nil {
-		return err
+		return Change[T]{}, err
 	}
 	if !resident {
 		c.unindex(k)
-		return nil
+		return Change[T]{}, nil
 	}
-	if known && held == record.revision && !force {
-		return nil
+	if unchanged {
+		return Change[T]{}, nil
 	}
 	c.index(k, record.value, record.revision)
 	kind := cache.Added
 	if known {
 		kind = cache.Updated
 	}
-	c.listeners.notify(Change[T]{Kind: kind, Key: k, Value: record.value, Revision: record.revision})
-	return nil
+	return Change[T]{Kind: kind, Key: k, Value: record.value, Revision: record.revision}, nil
 }
 
 // place offers a held record to its prewarmed scope's L0 and reports whether
@@ -410,7 +540,12 @@ func (c *Collection[T]) place(ctx context.Context, k Key, e *entry[T], anchorRes
 	if c.warmScopeOf(k.Scope) == nil {
 		return anchorResident, nil
 	}
-	held, evicted := c.admit(k, e, c.rankOf(k, e.value), c.dueAfter(e.value, c.now()))
+	if !c.inL0(k) {
+		if err := c.loadViews(ctx, k.Scope, []string{k.ID}); err != nil {
+			return false, err
+		}
+	}
+	held, evicted := c.admit(k, e, c.rankOf(k, e.value), false)
 	if err := c.dropEvicted(ctx, k.Scope, evicted, true); err != nil {
 		return false, err
 	}

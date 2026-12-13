@@ -34,6 +34,7 @@ func (c *Collection[T]) span(q Query[T]) (span, error) {
 	if a := c.indexes.anchor; a != nil {
 		sp.l2 = !sp.hasLo || !q.Since.After(sp.now.Add(-a.ttl.L1))
 	}
+	sp.l2 = sp.l2 || q.stored
 	return sp, nil
 }
 
@@ -46,7 +47,7 @@ func (sp span) includes(m member) bool {
 	return (!sp.hasLo || at >= sp.lo) && (!sp.hasHi || at < sp.hi)
 }
 
-// bounds is the span as membership-set scores, which are anchors.
+// bounds is the span as membership-set scores, which are anchors or sort scores.
 func (sp span) bounds() (cache.Bound, cache.Bound) {
 	lower, upper := cache.NegInf, cache.PosInf
 	if sp.hasLo {
@@ -59,11 +60,13 @@ func (sp span) bounds() (cache.Bound, cache.Bound) {
 }
 
 // l2Candidates reads a scope's records in the span from L2 (the membership
-// set by anchor score, then one MGET pass) and selects them with the same
+// set by score, then one MGET pass) and selects them with the same
 // filter semantics as the resident indexes, holding nothing in L1.
 func (c *Collection[T]) l2Candidates(ctx context.Context, scope string, filters map[string][]string, skip string, sp span) ([]candidate[T], error) {
-	if err := c.pruneExpired(ctx, scope, sp.now); err != nil {
-		return nil, err
+	if sp.byAnchor {
+		if err := c.pruneExpired(ctx, scope, sp.now); err != nil {
+			return nil, err
+		}
 	}
 	lower, upper := sp.bounds()
 	ids, err := c.store.ZRangeByScore(ctx, c.membersKey(scope), lower, upper)

@@ -4,22 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 const changePage = 256
+const replicationWait = 5 * time.Second
 
 // follower tails the collection's changelog from where it was at New, so
 // this process sees every write other processes make after that.
 type follower struct {
-	mu     sync.Mutex
-	cursor string
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu       sync.Mutex
+	cursor   string
+	advanced chan struct{}
+	failure  error
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 func (f *follower) position() string {
@@ -31,7 +37,81 @@ func (f *follower) position() string {
 func (f *follower) advance(cursor string) {
 	f.mu.Lock()
 	f.cursor = cursor
+	f.failure = nil
+	if f.advanced != nil {
+		close(f.advanced)
+		f.advanced = nil
+	}
 	f.mu.Unlock()
+}
+
+func (f *follower) watchPosition() (string, <-chan struct{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.advanced == nil {
+		f.advanced = make(chan struct{})
+	}
+	return f.cursor, f.advanced, f.failure
+}
+
+func (f *follower) fail(err error) {
+	f.mu.Lock()
+	if f.advanced != nil {
+		close(f.advanced)
+		f.advanced = nil
+	}
+	f.failure = err
+	f.mu.Unlock()
+}
+
+// awaitReplication brings this process through the changes already committed
+// before a caller reads its authorized partitions.
+func (c *Collection[T]) awaitReplication(ctx context.Context, scopes []string) error {
+	if !c.opts.Partitioned || len(scopes) == 0 {
+		return nil
+	}
+	defer rpchttp.TrackUnmeasured(ctx, "cache.replication")()
+	ctx, cancel := context.WithTimeout(ctx, replicationWait)
+	defer cancel()
+	tail, err := c.tail(ctx)
+	if err != nil || tail == "" {
+		return err
+	}
+	for {
+		position, advanced, failure := c.follower.watchPosition()
+		if atOrAfter(position, tail) {
+			return nil
+		}
+		if failure != nil {
+			return fmt.Errorf("collection %s: replication failed", c.opts.Namespace)
+		}
+		select {
+		case <-advanced:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.follower.done:
+			return fmt.Errorf("collection %s: replication stopped", c.opts.Namespace)
+		}
+	}
+}
+
+func atOrAfter(position, tail string) bool {
+	if position == tail {
+		return true
+	}
+	pm, ps, _ := strings.Cut(position, "-")
+	tm, ts, _ := strings.Cut(tail, "-")
+	// The storage cursor's decimal components are canonical, without leading zeroes.
+	switch {
+	case len(pm) != len(tm):
+		return len(pm) > len(tm)
+	case pm != tm:
+		return pm > tm
+	case len(ps) != len(ts):
+		return len(ps) > len(ts)
+	default:
+		return ps >= ts
+	}
 }
 
 func (f *follower) stop() {
@@ -97,6 +177,9 @@ func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 			}
 		}
 		if err != nil && ctx.Err() == nil {
+			if c.opts.Partitioned {
+				f.fail(err)
+			}
 			c.opts.OnError(fmt.Errorf("collection %s: follow changelog: %w", c.opts.Namespace, err))
 			sleep(ctx, c.opts.PollInterval)
 		}
@@ -132,6 +215,20 @@ func (c *Collection[T]) applyChanges(ctx context.Context, f *follower, entries [
 func (c *Collection[T]) applyChange(ctx context.Context, change cache.Change) error {
 	switch change.Kind {
 	case cache.Touched:
+		if change.Viewed {
+			if !c.tracksViews() {
+				return nil
+			}
+			scope, ids, err := parseIDs(change.Key)
+			if err != nil {
+				return err
+			}
+			ids = slices.DeleteFunc(ids, func(id string) bool {
+				_, held := c.source.states.Load(Key{Scope: scope, ID: id})
+				return !held
+			})
+			return c.loadViews(ctx, scope, ids)
+		}
 		return c.applyTouched(ctx, change.Key)
 	case cache.Dropped:
 		return c.applyDropped(ctx, change.Key)
@@ -140,7 +237,8 @@ func (c *Collection[T]) applyChange(ctx context.Context, change cache.Change) er
 	if err != nil {
 		return err
 	}
-	if c.holds(ctx, k, change.Revision) && !c.holdsRevision(ctx, k, change.Revision) {
+	reusedRevision := c.opts.Prewarm.All && (change.Kind == cache.Added || change.Kind == cache.Removed)
+	if c.holds(ctx, k, change.Revision) && (reusedRevision || !c.holdsRevision(ctx, k, change.Revision)) {
 		return c.refresh(ctx, k)
 	}
 	return nil

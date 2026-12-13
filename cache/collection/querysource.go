@@ -75,7 +75,7 @@ func (c *Collection[T]) pageInside(page Page[T], q Query[T], floor int64) bool {
 
 // querySource answers q from the QuerySource without storing its rows.
 func (c *Collection[T]) querySource(ctx context.Context, q Query[T]) (Page[T], error) {
-	started := c.now()
+	finish := measureWithCounters(ctx, "collection.querysource")
 	page, err := c.opts.QuerySource(ctx, q)
 	if err != nil {
 		return Page[T]{}, fmt.Errorf("collection %s: query source: %w", c.opts.Namespace, err)
@@ -88,7 +88,7 @@ func (c *Collection[T]) querySource(ctx context.Context, q Query[T]) (Page[T], e
 			return Page[T]{}, fmt.Errorf("collection %s: query source returned no counts for facet %q", c.opts.Namespace, facet)
 		}
 	}
-	c.addTiming(ctx, "querysource", c.now().Sub(started), map[string]int64{"rows": int64(len(page.Items))})
+	finish(map[string]int64{"rows": int64(len(page.Items))})
 	return page, nil
 }
 

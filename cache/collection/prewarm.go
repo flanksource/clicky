@@ -20,9 +20,9 @@ const (
 	defaultWarmBudget      = time.Minute
 )
 
-// Prewarm keeps each loaded scope's highest-ranked records, by last_ref, in
-// L0: held outside L1's eviction policy, indexed, and served without an L2
-// read. The first target reached caps L0; at least one is required.
+// Prewarm keeps records in L0, outside L1's eviction policy. All keeps
+// complete finite catalogs. Ranked prewarm keeps a scope's highest-ranked
+// records by last_ref and stops at the first configured target.
 //
 // A scope warms when it is first read (or by Collection.Prewarm): its ranked
 // ids are read from L2 in rank order and loaded from the cheapest path for
@@ -41,6 +41,10 @@ const (
 // lowest-ranked. A dimension without a minimum does not adapt: with MinCount
 // alone L0 keeps its effective count, with MinSince alone its effective age.
 type Prewarm struct {
+	// All loads a scope's retained records from L2 synchronously and keeps
+	// them in L0 until explicitly removed. Use for finite catalogs populated
+	// by writes. L2 TTL limits what can be recovered after a restart.
+	All bool
 	// Count bounds how many records L0 holds; with MinCount, the most its
 	// effective count grows to.
 	Count int
@@ -49,6 +53,8 @@ type Prewarm struct {
 	// Since drops records whose last_ref is older than now-Since; with
 	// MinSince, the most its effective age grows to.
 	Since time.Duration
+	// ExplicitTouches updates access rank only for explicit Touch calls.
+	ExplicitTouches bool
 	// MinCount is the fewest highest-ranked records inside Since an adaptive
 	// L0 keeps; it needs Count and is at most Count.
 	MinCount int
@@ -70,7 +76,7 @@ type Prewarm struct {
 	Budget time.Duration
 }
 
-func (p Prewarm) enabled() bool { return p.Count > 0 || p.Bytes > 0 || p.Since > 0 }
+func (p Prewarm) enabled() bool { return p.All || p.Count > 0 || p.Bytes > 0 || p.Since > 0 }
 
 // adaptive reports whether L0's size adapts between minimums and targets.
 func (p Prewarm) adaptive() bool { return p.MinCount > 0 || p.MinSince > 0 }
@@ -81,6 +87,8 @@ func (p Prewarm) validate() error {
 		return fmt.Errorf("collection: prewarm targets and limits cannot be negative")
 	}
 	switch {
+	case p.All && (p.Count > 0 || p.Bytes > 0 || p.Since > 0 || p.adaptive() || p.AdaptWindow > 0 || p.Within > 0 || p.Concurrency > 0 || p.Budget > 0):
+		return fmt.Errorf("collection: prewarm All cannot be combined with ranked targets or warm time limits")
 	case !p.enabled() && (p.Within > 0 || p.Batch > 0 || p.Concurrency > 0 || p.Budget > 0):
 		return fmt.Errorf("collection: prewarm needs a Count, Bytes or Since target")
 	case p.MinCount > 0 && p.MinCount > p.Count:
@@ -94,8 +102,11 @@ func (p Prewarm) validate() error {
 }
 
 func (p Prewarm) withDefaults() Prewarm {
-	p.Within = cmp.Or(p.Within, defaultWarmWithin)
 	p.Batch = cmp.Or(p.Batch, defaultWarmBatch)
+	if p.All {
+		return p
+	}
+	p.Within = cmp.Or(p.Within, defaultWarmWithin)
 	p.Concurrency = cmp.Or(p.Concurrency, defaultWarmConcurrency)
 	p.Budget = cmp.Or(p.Budget, defaultWarmBudget)
 	if p.adaptive() {
@@ -371,15 +382,23 @@ func (w *warmScope[T]) full(p Prewarm) bool {
 // admit holds e in k's scope's L0 when it ranks inside the targets, and
 // reports whether it is held and which records it evicted. It does nothing
 // for a scope that is not prewarmed.
-func (c *Collection[T]) admit(k Key, e *entry[T], at int64, due time.Time) (bool, []string) {
+func (c *Collection[T]) admit(k Key, e *entry[T], at int64, dueNow bool) (bool, []string) {
 	w := c.warmScopeOf(k.Scope)
 	if w == nil {
 		return false, nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := c.now()
+	var due time.Time
+	if c.schedulesL0() {
+		due = c.admitRefresh(w, k, e, dueNow, now)
+	}
 	w.put(k.ID, e, at, due)
-	evicted := w.evict(c.opts.Prewarm, c.now())
+	if c.opts.Prewarm.All {
+		return true, nil
+	}
+	evicted := w.evict(c.opts.Prewarm, now)
 	_, held := w.entries[k.ID]
 	return held, evicted
 }
@@ -391,6 +410,9 @@ func (c *Collection[T]) dropEvicted(ctx context.Context, scope string, ids []str
 		k := Key{Scope: scope, ID: id}
 		if err := c.values.Del(ctx, c.key("r", k)); err != nil {
 			return err
+		}
+		if c.source != nil {
+			c.source.states.Delete(k)
 		}
 		if indexed {
 			c.unindex(k)
@@ -405,6 +427,9 @@ func (c *Collection[T]) forget(k Key) {
 		w.mu.Lock()
 		w.remove(k.ID)
 		w.mu.Unlock()
+	}
+	if c.source != nil {
+		c.source.states.Delete(k)
 	}
 }
 

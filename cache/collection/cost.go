@@ -143,6 +143,9 @@ func (q *dueQueue) set(id string, due time.Time) {
 		delete(q.at, id)
 		return
 	}
+	if q.at[id].Equal(due) {
+		return
+	}
 	q.at[id] = due
 	heap.Push(&q.items, dueItem{due: due, id: id})
 }
