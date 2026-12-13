@@ -6,6 +6,29 @@ The `github.com/flanksource/clicky/devtools` package exposes a developer-only HT
 gavel test --no-remote --framework ginkgo ./devtools
 ```
 
+## Trying the entity explorer
+
+Run the entity explorer from the Clicky checkout with Clicky UI checked out alongside it. Until a package containing EntityConsole is released, link the built package locally.
+
+```sh
+pnpm --dir examples/enitity/webapp install --frozen-lockfile
+pnpm --dir ../clicky-ui --filter @flanksource/clicky-ui build
+ln -sfn "$(realpath ../clicky-ui/packages/ui)" examples/enitity/webapp/node_modules/@flanksource/clicky-ui
+pnpm --dir examples/enitity/webapp build
+go run ./examples/enitity serve-ui --host 127.0.0.1 --port 8080
+```
+
+Open [the explorer](http://127.0.0.1:8080/), click **Debug console** in the header and select **Team**. Open a team twice. Alternatively, run this request twice while the server is running.
+
+```sh
+curl -H 'X-Debug-Level: debug' http://127.0.0.1:8080/api/v1/team/core
+```
+
+- **Operations** streams completed entity calls. Expand a request for individual operation timings, row counts and failures. The server retains the last 200 captures in memory. Clearing captures affects all connected developers and leaves the cache intact.
+- **Inspection** reads the entity catalog at `/api/entities`. Expand an entity to see its registered actions, parameter schemas and route metadata.
+- **Cache** reads the registry when opened or refreshed. The first team lookup loads the source. A repeat lookup normally hits L1. This demo uses in-process L2 and leaves L0 prewarming off.
+- **Events** follows the selected resource's retained and live changes. Search the last 500 entries by kind, key, revision or cursor. Pause freezes the display while events continue arriving. Clear events affects only this viewer.
+
 ## Mounting the server
 
 Register the console on the same mux as the Clicky router. Keep authentication and developer authorization outside this handler so they also cover the debug endpoints. Everyone with access can read and clear the shared captures. The console stores operation metadata without request parameters, raw URLs, bodies or error text.
