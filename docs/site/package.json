@@ -4,7 +4,7 @@
   "type": "module",
   "version": "0.0.0",
   "scripts": {
-    "render:diagrams": "facet html diagrams/how-clicky-works*.tsx diagrams/concepts-registry.tsx diagrams/cache-architecture.tsx diagrams/cache-memory-structure.tsx diagrams/cache-collection-*.tsx diagrams/cache-swr.tsx diagrams/cache-registry.tsx --live --inline -o public/diagrams",
+    "render:diagrams": "facet html diagrams/how-clicky-works*.tsx diagrams/concepts-registry.tsx diagrams/cache-architecture.tsx diagrams/cache-layers.tsx diagrams/cache-memory-structure.tsx diagrams/cache-collection-*.tsx diagrams/cache-swr.tsx diagrams/cache-registry.tsx --live --inline -o public/diagrams",
     "predev": "pnpm run render:diagrams",
     "dev": "astro dev",
     "prestart": "pnpm run render:diagrams",
