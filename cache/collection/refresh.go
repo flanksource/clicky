@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"time"
 
@@ -24,22 +23,34 @@ const (
 	refreshRetry = time.Second
 )
 
-// Freshness is implemented by a record type whose records decide how long
-// each may be served before it is re-read from its source: RefreshAfter is
-// asked when the record is stored, and 0 marks it immutable (never
-// refreshed, only expired). Options.RefreshAfter is the interval of a type
-// that does not implement it.
+// Freshness sets a record's automatic source refresh interval. An interval
+// of zero disables automatic refresh until the policy is evaluated again.
+// Options.RefreshAfter applies to types without a Freshness policy.
 type Freshness interface {
-	RefreshAfter(now time.Time) time.Duration
+	RefreshAfter(RefreshContext) time.Duration
 }
 
-// interval is how long value may be served from when it is stored at now.
-func (c *Collection[T]) interval(value T, now time.Time) time.Duration {
+// RefreshContext describes the time of evaluation, the last explicit Touch,
+// and the last successful source refresh in this process. The latter two
+// timestamps are zero until a view or source refresh is known, respectively.
+type RefreshContext struct {
+	Now             time.Time
+	LastAccessedAt  time.Time
+	LastRefreshedAt time.Time
+}
+
+// RefreshDeferred asks the scheduler to retry after After without treating
+// the skipped attempt as a source read or failure.
+type RefreshDeferred struct{ After time.Duration }
+
+func (d *RefreshDeferred) Error() string { return fmt.Sprintf("refresh deferred for %s", d.After) }
+
+func (c *Collection[T]) interval(value T, state RefreshContext) time.Duration {
 	if f, ok := any(value).(Freshness); ok {
-		return f.RefreshAfter(now)
+		return f.RefreshAfter(state)
 	}
 	if f, ok := any(&value).(Freshness); ok {
-		return f.RefreshAfter(now)
+		return f.RefreshAfter(state)
 	}
 	return c.opts.RefreshAfter
 }
@@ -51,24 +62,60 @@ func implementsFreshness[T any]() bool {
 	return value || pointer
 }
 
-// dueAfter is when value, stored at now, is due for a refresh; zero when it
-// is immutable or the collection has no source to refresh it from.
-func (c *Collection[T]) dueAfter(value T, now time.Time) time.Time {
-	if c.source == nil {
+func (c *Collection[T]) dueAfter(value T, state refreshState, now time.Time) time.Time {
+	interval := c.interval(value, state.at(now))
+	if interval <= 0 {
 		return time.Time{}
 	}
-	if d := c.interval(value, now); d > 0 {
-		return now.Add(d)
+	if !state.refreshed.IsZero() {
+		return state.refreshed.Add(interval)
 	}
-	return time.Time{}
+	if !state.admitted.IsZero() {
+		return state.admitted.Add(interval)
+	}
+	return now
 }
 
-// reschedule moves an unchanged L0 record's refresh to its next interval.
-func (c *Collection[T]) reschedule(k Key, value T) {
+func (c *Collection[T]) schedulesL0() bool {
+	return c.source != nil && (c.source.many != nil || c.source.changed != nil) && (c.source.adaptive || c.opts.RefreshAfter > 0)
+}
+
+func (c *Collection[T]) admitRefresh(w *warmScope[T], k Key, e *entry[T], dueNow bool, now time.Time) time.Time {
+	state := c.source.state(k)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if !dueNow && state.admitted.IsZero() {
+		state.admitted = now
+	}
+	due := c.dueAfter(e.value, state.refreshState, now)
+	if dueNow && !due.IsZero() {
+		return now
+	}
+	if held, ok := w.entries[k.ID]; ok && held.revision == e.revision {
+		return w.due.at[k.ID]
+	}
+	return due
+}
+
+// reschedule records a successful source read and schedules its next refresh.
+func (c *Collection[T]) reschedule(k Key) {
+	if !c.source.adaptive && c.opts.RefreshAfter <= 0 {
+		return
+	}
+	now := c.now()
+	state := c.source.state(k)
+	state.mu.Lock()
+	if now.After(state.refreshed) {
+		state.refreshed = now
+		state.retryAt = time.Time{}
+	}
+	state.mu.Unlock()
 	if w := c.warmScopeOf(k.Scope); w != nil {
 		w.mu.Lock()
-		if _, held := w.entries[k.ID]; held {
-			w.due.set(k.ID, c.dueAfter(value, c.now()))
+		if e, held := w.entries[k.ID]; held {
+			state.mu.Lock()
+			w.due.set(k.ID, c.dueAfter(e.value, state.refreshState, now))
+			state.mu.Unlock()
 		}
 		w.mu.Unlock()
 	}
@@ -80,11 +127,11 @@ func (c *Collection[T]) scheduled(k Key) bool {
 }
 
 func (c *Collection[T]) refreshLeaseKey(scope string) string {
-	return "{" + c.opts.Namespace + "}:refresh:" + url.QueryEscape(scope) + ":lease"
+	return c.scopeKey("refresh", scope) + ":lease"
 }
 
 func (c *Collection[T]) watermarkKey(scope string) string {
-	return "{" + c.opts.Namespace + "}:refresh:" + url.QueryEscape(scope) + ":watermark"
+	return c.scopeKey("refresh", scope) + ":watermark"
 }
 
 // refreshLoop runs the scopes' due refreshes until the collection closes.
@@ -110,19 +157,27 @@ func (c *Collection[T]) refreshLoop(ctx context.Context) {
 // ids and a full scan of what changed since the last one.
 func (c *Collection[T]) refreshDue(ctx context.Context, scope string) error {
 	w := c.warmScopeOf(scope)
-	if w == nil {
+	if w == nil || !c.schedulesL0() {
 		return nil
 	}
 	now := c.now()
 	w.mu.Lock()
 	ids := w.due.popDue(now)
+	if c.source.adaptive {
+		ids = slices.DeleteFunc(ids, func(id string) bool {
+			state := c.source.state(Key{Scope: scope, ID: id})
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			return c.interval(w.entries[id].value, state.at(now)) <= 0
+		})
+	}
 	w.mu.Unlock()
 	if len(ids) == 0 {
 		return nil
 	}
 	held, err := c.holdLease(ctx, c.refreshLeaseKey(scope))
 	if err != nil || !held {
-		c.postpone(w, ids, now)
+		c.postpone(w, scope, ids, now, refreshRetry)
 		w.mu.Lock()
 		w.refresh = RefreshReport{Due: len(ids), At: now, Skipped: err == nil}
 		w.mu.Unlock()
@@ -130,30 +185,39 @@ func (c *Collection[T]) refreshDue(ctx context.Context, scope string) error {
 	}
 	s := c.source
 	path, selective, full := s.costs.choose(len(ids), s.many != nil, s.changed != nil)
-	started := c.now()
+	finish := measureWithCounters(ctx, "collection.refresh")
 	var changed int
 	if path == PathFull {
 		changed, err = c.refreshFull(ctx, scope, w)
 	} else {
 		changed, err = c.refreshSelective(ctx, scope, ids)
 	}
-	if err != nil {
-		c.postpone(w, ids, now)
+	var deferred *RefreshDeferred
+	skipped := errors.As(err, &deferred)
+	if skipped {
+		c.postpone(w, scope, ids, now, max(deferred.After, refreshRetry))
+		err = c.releaseLeases(ctx, []string{scope})
+	} else if err != nil {
+		c.postpone(w, scope, ids, now, refreshRetry)
 	}
 	w.mu.Lock()
-	w.refresh = RefreshReport{Mode: path, Selective: selective, Full: full, Due: len(ids), Changed: changed, At: now}
+	w.refresh = RefreshReport{Mode: path, Selective: selective, Full: full, Due: len(ids), Changed: changed, At: now, Skipped: skipped}
 	w.mu.Unlock()
-	c.addTiming(ctx, "refresh", c.now().Sub(started), map[string]int64{path: 1, "due": int64(len(ids)), "changed": int64(changed)})
+	finish(map[string]int64{path: 1, "due": int64(len(ids)), "changed": int64(changed)})
 	return err
 }
 
 // postpone puts ids back on the due queue after refreshRetry.
-func (c *Collection[T]) postpone(w *warmScope[T], ids []string, now time.Time) {
+func (c *Collection[T]) postpone(w *warmScope[T], scope string, ids []string, now time.Time, delay time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, id := range ids {
-		if _, held := w.entries[id]; held {
-			w.due.set(id, now.Add(refreshRetry))
+		if _, held := w.entries[id]; held && !w.due.at[id].After(now) {
+			state := c.source.state(Key{Scope: scope, ID: id})
+			state.mu.Lock()
+			state.retryAt = now.Add(delay)
+			w.due.set(id, state.retryAt)
+			state.mu.Unlock()
 		}
 	}
 }
@@ -205,14 +269,17 @@ func (c *Collection[T]) refreshFull(ctx context.Context, scope string, w *warmSc
 	if err != nil {
 		return changed, err
 	}
-	now := c.now()
 	w.mu.Lock()
-	for id, e := range w.entries {
+	var unchanged []string
+	for id := range w.entries {
 		if !seen[id] {
-			w.due.set(id, c.dueAfter(e.value, now))
+			unchanged = append(unchanged, id)
 		}
 	}
 	w.mu.Unlock()
+	for _, id := range unchanged {
+		c.reschedule(Key{Scope: scope, ID: id})
+	}
 	return changed, c.writeWatermark(ctx, scope, watermark{At: started.UnixMilli(), Seed: mark.Seed})
 }
 
@@ -233,17 +300,23 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 			return seen, 0, fmt.Errorf("collection %s: source returned %s/%s twice while refreshing %q", c.opts.Namespace, k.Scope, k.ID, scope)
 		}
 		seen[k.ID] = true
-		unchanged, err := c.holdsValue(ctx, k, row)
+		unchanged, err := c.holdsValue(ctx, k, row, compareValue{})
 		if err != nil {
 			return seen, 0, err
 		}
 		if unchanged {
-			c.reschedule(k, row)
 			continue
 		}
 		changed = append(changed, row)
 	}
-	return seen, len(changed), c.putMany(ctx, changed)
+	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true})
+	if err != nil {
+		return seen, written, err
+	}
+	for id := range seen {
+		c.reschedule(Key{Scope: scope, ID: id})
+	}
+	return seen, written, nil
 }
 
 // holdLease renews this process's lease on key, or takes it when no process

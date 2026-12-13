@@ -81,6 +81,7 @@ func (c *Collection[T]) loadWarm(ctx context.Context, scope string) (map[string]
 	if err != nil {
 		return nil, nil, err
 	}
+	finish := measureWithCounters(ctx, "collection.prewarm")
 	started := c.now()
 	within := c.opts.Prewarm.Within
 	err = run.drive(ctx, func(cost, _ time.Duration) bool { return c.now().Sub(started)+cost <= within })
@@ -93,7 +94,7 @@ func (c *Collection[T]) loadWarm(ctx context.Context, scope string) (map[string]
 		w.report.Limit, w.report.Warming = LimitWithin, true
 	}
 	w.mu.Unlock()
-	c.addTiming(ctx, "prewarm", took, map[string]int64{"records": int64(len(members))})
+	finish(map[string]int64{"records": int64(len(members))})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -107,10 +108,17 @@ func (c *Collection[T]) loadWarm(ctx context.Context, scope string) (map[string]
 // without Since), highest last_ref first.
 func (c *Collection[T]) rankedCandidates(ctx context.Context, scope string) ([]rankKey, error) {
 	p, key := c.opts.Prewarm, c.refKey(scope)
+	// A seeded window promises complete results. Include pending local ranks
+	// before reading L2 since an unchanged row won't be rewritten by the scan.
+	var pending map[string]float64
+	if c.source.changed != nil {
+		pending = c.refs.unflushed(scope)
+	}
+	floor := p.sinceFloor(c.now())
 	var ids []string
 	var err error
 	if p.Since > 0 {
-		ids, err = c.opts.Store.ZRangeByScore(ctx, key, cache.Inclusive(float64(p.sinceFloor(c.now()))), cache.PosInf)
+		ids, err = c.opts.Store.ZRangeByScore(ctx, key, cache.Inclusive(float64(floor)), cache.PosInf)
 	} else {
 		stop := int64(-1)
 		if p.Count > 0 {
@@ -124,6 +132,11 @@ func (c *Collection[T]) rankedCandidates(ctx context.Context, scope string) ([]r
 	scores, err := c.scores(ctx, scope, ids)
 	if err != nil {
 		return nil, err
+	}
+	for id, at := range pending {
+		if int64(at) >= floor {
+			scores[id] = max(scores[id], int64(at))
+		}
 	}
 	out := make([]rankKey, 0, len(scores))
 	for id, at := range scores {
@@ -359,6 +372,11 @@ func (r *warmRun[T]) readL2(ctx context.Context, batch []rankKey) error {
 	if err != nil {
 		return err
 	}
+	if c.tracksViews() {
+		if err := c.loadViews(ctx, r.scope, slices.Sorted(maps.Keys(records))); err != nil {
+			return err
+		}
+	}
 	var bytes int64
 	for _, record := range records {
 		bytes += record.size
@@ -489,16 +507,14 @@ func (r *warmRun[T]) scanWindow(ctx context.Context) (map[string]bool, error) {
 func (r *warmRun[T]) load(ctx context.Context, at int64, record stored[T], path string, dueNow bool) error {
 	c := r.c
 	k := Key{Scope: r.scope, ID: c.opts.ID(record.value)}
-	now := c.now()
-	due := c.dueAfter(record.value, now)
-	if dueNow && !due.IsZero() {
-		due = now
+	if path != PathL2 {
+		c.reschedule(k)
 	}
 	e, _, err := c.hold(ctx, k, record)
 	if err != nil {
 		return err
 	}
-	held, evicted := c.admit(k, e, max(at, c.rankOf(k, record.value)), due)
+	held, evicted := c.admit(k, e, max(at, c.rankOf(k, record.value)), dueNow)
 	r.mu.Lock()
 	index := r.index
 	r.mu.Unlock()
@@ -632,6 +648,9 @@ func (c *Collection[T]) warmFromL2(ctx context.Context, scope string, ids []stri
 	}
 	records, err := c.readScope(ctx, scope, ids)
 	if err != nil {
+		return err
+	}
+	if err := c.loadViews(ctx, scope, ids); err != nil {
 		return err
 	}
 	run := &warmRun[T]{c: c, scope: scope, w: w, index: true}

@@ -31,7 +31,7 @@ type release struct {
 	Final bool `json:"final,omitempty"`
 }
 
-func (r release) RefreshAfter(time.Time) time.Duration {
+func (r release) RefreshAfter(RefreshContext) time.Duration {
 	if r.Final {
 		return 0
 	}

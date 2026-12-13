@@ -227,7 +227,7 @@ var _ = Describe("Write round trips", func() {
 		racing.Status = "racing"
 		trips.beforeApply = func() { Expect(a.Put(ctx, rows[1])).To(Succeed()) }
 
-		records, err := b.writeMany(ctx, []visit{rows[0], racing, rows[2]})
+		records, err := b.writeMany(ctx, []visit{rows[0], racing, rows[2]}, batchOptions{})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(records[1].revision).To(Equal(uint64(2)), "the record is written over the concurrent write")
