@@ -9,6 +9,16 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
+func measure(ctx context.Context, phase string) func() {
+	if _, ok := rpchttp.TimingsFromContext(ctx); !ok {
+		return func() {}
+	}
+	start := time.Now()
+	return func() {
+		rpchttp.AddTiming(ctx, rpchttp.TimingMetric{Name: phase, Duration: time.Since(start)})
+	}
+}
+
 // What capped a scope's L0, as WarmReport.Limit names it.
 const (
 	LimitCount  = "count"

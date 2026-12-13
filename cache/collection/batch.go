@@ -148,7 +148,9 @@ func (c *Collection[T]) writeBatch(ctx context.Context, keys []Key, values []T) 
 	if err != nil {
 		return nil, err
 	}
+	stop := measure(ctx, "cache.l2")
 	ok, err := c.store.Apply(ctx, batch)
+	stop()
 	if err != nil {
 		return nil, fmt.Errorf("collection %s: write %d records of %s: %w", c.opts.Namespace, len(keys), keys[0].Scope, err)
 	}
@@ -168,6 +170,7 @@ func (c *Collection[T]) writeBatch(ctx context.Context, keys []Key, values []T) 
 
 // revisionsL2 reads keys' revisions in one MGET pass, as revisionL2 does.
 func (c *Collection[T]) revisionsL2(ctx context.Context, keys []Key) ([]uint64, error) {
+	defer measure(ctx, "cache.l2")()
 	all := func(yield func(string) bool) {
 		for _, k := range keys {
 			if !yield(c.key("v", k)) {

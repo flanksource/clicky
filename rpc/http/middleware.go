@@ -37,7 +37,11 @@ func (rec *timingRecorder) stamp() {
 		return
 	}
 	rec.stamped = true
-	value := formatMetric("total", time.Since(rec.start), "")
+	if rec.Header().Get("X-Debug-Id") != "" {
+		rec.Header().Set("Server-Timing", rec.timings.ServerTiming(time.Since(rec.start)))
+		return
+	}
+	value := formatDuration("total", time.Since(rec.start), 1)
 	if phases := rec.timings.Header(); phases != "" {
 		value += ", " + phases
 	}

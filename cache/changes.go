@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 type ChangeKind string
@@ -28,10 +30,12 @@ const (
 
 // Change describes a logical change. Consumers can refresh the record by key.
 type Change struct {
-	Kind     ChangeKind `json:"kind"`
-	Key      string     `json:"key"`
-	Revision string     `json:"revision,omitempty"`
-	At       time.Time  `json:"at"`
+	// ServerTiming describes delivery through a measured feed, never the original write.
+	ServerTiming string     `json:"serverTiming,omitempty"`
+	Kind         ChangeKind `json:"kind"`
+	Key          string     `json:"key"`
+	Revision     string     `json:"revision,omitempty"`
+	At           time.Time  `json:"at"`
 }
 
 type ChangeEntry struct {
@@ -131,9 +135,10 @@ type ChangeStore interface {
 // ChangeFeed binds a log to a specific authorized scope. Allow can further
 // authorize individual changes before they are delivered to the caller.
 type ChangeFeed struct {
-	Store ChangeLog
-	Key   string
-	Allow func(context.Context, Change) (bool, error)
+	MeasureDelivery bool
+	Store           ChangeLog
+	Key             string
+	Allow           func(context.Context, Change) (bool, error)
 	// Expand, when set, replaces each allowed change with the changes it
 	// returns, every one at that change's cursor; none drops it. It lets a
 	// feed restate a change for its callers, such as one event naming many
@@ -169,16 +174,49 @@ func (f ChangeFeed) ReadPage(ctx context.Context, after string, limit int) ([]Ch
 	if err := read.Validate(); err != nil {
 		return nil, "", err
 	}
+	var start time.Time
+	if f.MeasureDelivery {
+		start = time.Now()
+	}
 	entries, err := f.Store.ReadChanges(ctx, read)
 	if err != nil || len(entries) == 0 {
 		return nil, after, err
 	}
 	next := entries[len(entries)-1].Cursor
-	delivered, err := f.deliver(ctx, entries)
+	var delivered []ChangeEntry
+	if f.MeasureDelivery {
+		delivered, err = f.measuredDelivery(ctx, entries, time.Since(start))
+	} else {
+		delivered, err = f.deliver(ctx, entries)
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	return delivered, next, nil
+}
+
+// Each event shares its page read but has its own authorization and expansion.
+// Never stamp the store's retained entries in place.
+func (f ChangeFeed) measuredDelivery(ctx context.Context, entries []ChangeEntry, read time.Duration) ([]ChangeEntry, error) {
+	out := make([]ChangeEntry, 0, len(entries))
+	for _, entry := range entries {
+		eventCtx, timings := rpchttp.WithTimings(ctx)
+		rpchttp.AddTiming(eventCtx, rpchttp.TimingMetric{Name: "changelog.read", Duration: read})
+		start := time.Now()
+		visible, err := f.deliver(eventCtx, []ChangeEntry{entry})
+		if err != nil {
+			return nil, err
+		}
+		if len(visible) == 0 {
+			continue
+		}
+		header := timings.ServerTiming(read + time.Since(start))
+		for _, change := range visible {
+			change.Change.ServerTiming = header
+			out = append(out, change)
+		}
+	}
+	return out, nil
 }
 
 // deliver is what the caller receives of entries: those Allow admits, each

@@ -33,6 +33,9 @@ type ResourceOptions[T any] struct {
 // changes to scopes the caller may not read.
 func (c *Collection[T]) Resource(opts ResourceOptions[T]) registry.Source[T] {
 	return registry.Source[T]{
+		Inspect: func(ctx context.Context) ([]registry.ScopeStats, error) {
+			return c.inspect(ctx, opts)
+		},
 		Rows: func(ctx context.Context, req registry.Request) (iter.Seq2[T, error], error) {
 			scopes, match, err := opts.bind(ctx)
 			if err != nil {

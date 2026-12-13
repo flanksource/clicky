@@ -48,6 +48,7 @@ func (c *Collection[T]) decode(k Key, raw []byte) (stored[T], error) {
 
 // readL2 reads a record from L2; found is false when L2 holds none.
 func (c *Collection[T]) readL2(ctx context.Context, k Key) (stored[T], error) {
+	defer measure(ctx, "cache.l2")()
 	raw, err := c.store.Get(ctx, c.key("r", k))
 	if errors.Is(err, cache.ErrKeyNotFound) {
 		return stored[T]{}, nil
@@ -61,6 +62,7 @@ func (c *Collection[T]) readL2(ctx context.Context, k Key) (stored[T], error) {
 // revisionL2 is the record's last revision, kept as a tombstone after a
 // delete so a re-created record never reuses a revision.
 func (c *Collection[T]) revisionL2(ctx context.Context, k Key) (uint64, error) {
+	defer measure(ctx, "cache.l2")()
 	raw, err := c.store.Get(ctx, c.key("v", k))
 	if errors.Is(err, cache.ErrKeyNotFound) {
 		return 0, nil
@@ -98,6 +100,7 @@ type written struct {
 // anchor the payload and revision expire at anchor+ttl-l2 (PXAT), and a
 // record already past it is ErrExpired.
 func (c *Collection[T]) writeL2(ctx context.Context, m mutation[T]) (written, error) {
+	defer measure(ctx, "cache.l2")()
 	batch, out, err := c.batchOf([]mutation[T]{m})
 	if err != nil {
 		return written{}, err
@@ -127,6 +130,7 @@ func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
 
 // get serves k and counts the tier that served it.
 func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
+	start := time.Now()
 	if cached, held, ok := c.heldEntry(ctx, k); ok && !cached.stale {
 		if held == tierL1 {
 			if err := c.promote(ctx, k, cached); err != nil {
@@ -134,7 +138,7 @@ func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
 				return zero, err
 			}
 		}
-		c.countGet(k.Scope, held)
+		c.countGet(k.Scope, held, start)
 		c.refreshAhead(k, cached.value)
 		return cached.value, nil
 	}
@@ -148,27 +152,27 @@ func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
 		return zero, err
 	}
 	if !record.found {
-		return c.getMissing(ctx, k)
+		return c.getMissing(ctx, k, start)
 	}
-	c.countGet(k.Scope, tierL2)
+	c.countGet(k.Scope, tierL2, start)
 	c.refreshAhead(k, record.value)
 	return record.value, nil
 }
 
 // getMissing serves a k L2 does not hold: from the Source when one reads
 // through, else ErrNotFound.
-func (c *Collection[T]) getMissing(ctx context.Context, k Key) (T, error) {
+func (c *Collection[T]) getMissing(ctx context.Context, k Key, start time.Time) (T, error) {
 	if !c.readsThrough() {
-		c.countGet(k.Scope, tierMiss)
+		c.countGet(k.Scope, tierMiss, start)
 		var zero T
 		return zero, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
 	}
 	value, err := c.load(ctx, k)
 	switch {
 	case err == nil:
-		c.countGet(k.Scope, tierSource)
+		c.countGet(k.Scope, tierSource, start)
 	case errors.Is(err, ErrNotFound):
-		c.countGet(k.Scope, tierMiss)
+		c.countGet(k.Scope, tierMiss, start)
 	}
 	return value, err
 }

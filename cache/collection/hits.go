@@ -2,6 +2,7 @@ package collection
 
 import (
 	"sync/atomic"
+	"time"
 )
 
 // Hits counts how a scope's reads were answered since the collection opened.
@@ -49,6 +50,7 @@ const (
 
 // hitCounters are one scope's Hits as atomic counters.
 type hitCounters struct {
+	elapsed [tierMiss + 1]atomic.Int64
 	gets    [tierMiss + 1]atomic.Int64
 	queries [answeredIndex + 1]atomic.Int64
 }
@@ -62,8 +64,10 @@ func (c *Collection[T]) counters(scope string) *hitCounters {
 	return h.(*hitCounters)
 }
 
-func (c *Collection[T]) countGet(scope string, served tier) {
-	c.counters(scope).gets[served].Add(1)
+func (c *Collection[T]) countGet(scope string, served tier, start time.Time) {
+	h := c.counters(scope)
+	h.elapsed[served].Add(int64(time.Since(start)))
+	h.gets[served].Add(1)
 }
 
 func (c *Collection[T]) countQuery(scopes []string, by answer) {

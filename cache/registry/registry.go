@@ -123,7 +123,7 @@ func (r *Registry) RegisterRoutes(router *route.Router, prefix string) {
 		route.Meta{Entity: "cache", Verb: "query", IDParam: "resource", ReadOnly: true})
 	router.RawFunc("GET "+resource+"/{id}", r.serveLookup,
 		route.Meta{Entity: "cache", Verb: "get", IDParam: "resource", ReadOnly: true})
-	router.RawFunc("GET "+resource+"/changes", r.serveChanges,
+	router.RawFunc("GET "+resource+"/changes", r.ServeChanges,
 		route.Meta{Entity: "cache", Verb: "changes", IDParam: "resource", ReadOnly: true})
 }
 
