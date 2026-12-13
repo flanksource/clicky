@@ -70,6 +70,32 @@ var _ = Describe("DropScope", func() {
 		Expect(a.revisionL2(ctx, dev)).To(Equal(uint64(3)), "a re-created record never reuses a revision")
 	})
 
+	It("prevents a lagging process from republishing a dropped scope's snapshot", func() {
+		h := newHarness()
+		writer := h.open(func(o *Options[run]) {
+			o.Snapshot = SnapshotPolicy{Every: 1}
+			o.PollInterval = time.Hour
+		})
+		owner := h.open()
+		put(owner, runs()[0])
+		Expect(writer.Query(ctx, Query[run]{Scopes: []string{"dev"}})).To(HaveField("Total", 1))
+		snap, found, err := writer.readSnapshot(ctx, "dev")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		lease, held, err := writer.takeLease(ctx, writer.snapshotKey("dev", ":writer"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(held).To(BeTrue())
+		Expect(owner.DropScope(ctx, "dev")).To(Succeed())
+
+		Expect(writer.publishSnapshot(ctx, "dev", snap, lease.guard)).To(Succeed())
+		lease.release()
+		_, err = h.store.Get(ctx, writer.snapshotKey("dev", ""))
+		Expect(err).To(MatchError(cache.ErrKeyNotFound), "the in-flight writer lost its lease")
+		Expect(writer.persistSnapshot(ctx, "dev")).To(Succeed())
+		_, err = h.store.Get(ctx, writer.snapshotKey("dev", ""))
+		Expect(err).To(MatchError(cache.ErrKeyNotFound), "a new writer must check membership")
+	})
+
 	It("drops a prewarmed scope's ranks and L0", func() {
 		h, clock := newHarness(), newFakeClock()
 		rows := visits(4)
