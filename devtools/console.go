@@ -96,7 +96,7 @@ func (rec *capture) observe(_ context.Context, e entity.OperationEvent) {
 		v := reflect.ValueOf(result)
 		switch v.Kind() {
 		case reflect.Invalid:
-			case reflect.Slice, reflect.Array:
+		case reflect.Slice, reflect.Array:
 			op.Rows = v.Len()
 		default:
 			op.Rows = 1
