@@ -48,6 +48,26 @@ func seedVisits(h *harness, clock *fakeClock, d *limitedDB, p Prewarm) *Collecti
 var _ = Describe("Seeding a scope", func() {
 	ctx := context.Background()
 
+	It("admits unchanged rows written to L1 before the first rank flush without writing another revision", func() {
+		h, clock := newHarness(), newFakeClock()
+		rows := visits(1)
+		d := &limitedDB{fakeDB: visitDB(clock, rows...)}
+		c := seedVisits(h, clock, d, Prewarm{Since: 24 * time.Hour})
+		key := Key{Scope: "dev", ID: rows[0].ID}
+		Expect(c.Put(ctx, rows[0])).To(Succeed())
+		revision, err := c.revisionL2(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Prewarm(ctx, key.Scope)).To(Succeed())
+		Expect(c.Stats(key.Scope).Warm.Synchronous).To(Equal(1), "L2 already holds the row before the asynchronous seed")
+		Eventually(func() bool { return c.Stats(key.Scope).Warm.Warming }).Should(BeFalse())
+		Expect(held(c, key.Scope)).To(Equal(visitIDs(rows)))
+		Expect(c.revisionL2(ctx, key)).To(Equal(revision))
+		page, err := c.Query(ctx, Query[visit]{Scopes: []string{key.Scope}, Since: epoch.Add(-time.Hour)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Items).To(Equal(rows))
+		Expect(c.Stats(key.Scope).Hits.QueryL0).To(Equal(int64(1)))
+	})
+
 	DescribeTable("asks the scan for Count rows and stores only the rows inside the targets, ranking the rest",
 		func(p Prewarm, ignoreLimit bool, stored, ranked int, capped bool) {
 			h, clock := newHarness(), newFakeClock()

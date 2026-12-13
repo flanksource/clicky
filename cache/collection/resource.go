@@ -6,18 +6,28 @@ import (
 	"fmt"
 	"io/fs"
 	"iter"
-	"slices"
 	"strings"
 
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/registry"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 // ResourceOptions bind a collection to the caller of a registry resource.
 type ResourceOptions[T any] struct {
-	// Scopes are the scopes the caller in ctx may read; nil reads every
-	// scope. It is the place to authorize.
+	// Authorize enforces operation-level access before resolving scopes.
+	Authorize func(ctx context.Context, operation ResourceOperation) error
+	// Scopes resolves the allowed scopes. An absent resolver is allowed
+	// only for unpartitioned collections. A resolver returning nil grants none.
 	Scopes func(ctx context.Context) ([]string, error)
+	// Visible resolves an optional predicate over the caller's allowed rows.
+	Visible func(ctx context.Context) (func(T) bool, error)
+	// Project resolves an optional projection of rows returned to the caller.
+	// It must preserve identity and ordering fields, including the ref.
+	Project func(ctx context.Context) (func(T) T, error)
+	// AuthorizationRevision identifies changes to the caller's feed policy
+	// within the same set of scopes.
+	AuthorizationRevision func(ctx context.Context) (string, error)
 	// Match narrows the records the caller in ctx sees.
 	Match func(ctx context.Context) (func(T) bool, error)
 }
@@ -33,18 +43,31 @@ type ResourceOptions[T any] struct {
 // changes to scopes the caller may not read.
 func (c *Collection[T]) Resource(opts ResourceOptions[T]) registry.Source[T] {
 	return registry.Source[T]{
+		Inspect: func(ctx context.Context) ([]registry.ScopeStats, error) {
+			return c.inspect(ctx, opts)
+		},
 		Rows: func(ctx context.Context, req registry.Request) (iter.Seq2[T, error], error) {
-			scopes, match, err := opts.bind(ctx)
+			access, err := c.bindResource(ctx, opts, ResourceList)
 			if err != nil {
 				return nil, err
 			}
-			q := Query[T]{Scopes: scopes, Match: match, Desc: true}
+			q := Query[T]{Scopes: access.scopes, Match: access.visible, Desc: true}
 			if field := c.sinceField(); field != "" {
 				q.Since = req.Since(field)
+			}
+			if err := c.awaitReplication(ctx, q.Scopes); err != nil {
+				return nil, err
 			}
 			page, err := c.Query(ctx, q)
 			if err != nil {
 				return nil, err
+			}
+			if access.project != nil {
+				stop := rpchttp.TrackUnmeasured(ctx, "cache.project")
+				for i, item := range page.Items {
+					page.Items[i] = access.project(item)
+				}
+				stop()
 			}
 			return func(yield func(T, error) bool) {
 				for _, item := range page.Items {
@@ -56,6 +79,10 @@ func (c *Collection[T]) Resource(opts ResourceOptions[T]) registry.Source[T] {
 		},
 		Lookup: func(ctx context.Context, id string) (T, error) {
 			var zero T
+			access, err := c.bindResource(ctx, opts, ResourceLookup)
+			if err != nil {
+				return zero, err
+			}
 			k := Key{ID: id}
 			if strings.Contains(id, "/") {
 				parsed, err := parseChangeKey(id)
@@ -64,24 +91,16 @@ func (c *Collection[T]) Resource(opts ResourceOptions[T]) registry.Source[T] {
 				}
 				k = parsed
 			}
-			scopes, match, err := opts.bind(ctx)
-			if err != nil {
-				return zero, err
+			if access.allows(k.Scope) {
+				if err := c.awaitReplication(ctx, []string{k.Scope}); err != nil {
+					return zero, err
+				}
 			}
-			if scopes != nil && !slices.Contains(scopes, k.Scope) {
-				return zero, fmt.Errorf("collection %s: %s: %w", c.opts.Namespace, id, fs.ErrNotExist)
-			}
-			item, err := c.Get(ctx, k)
+			item, err := c.accessGet(ctx, access, k)
 			if errors.Is(err, ErrNotFound) {
 				return zero, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 			}
-			if err != nil {
-				return zero, err
-			}
-			if match != nil && !match(item) {
-				return zero, fmt.Errorf("collection %s: %s: %w", c.opts.Namespace, id, fs.ErrNotExist)
-			}
-			return item, nil
+			return item, err
 		},
 		Changes: func(ctx context.Context) (cache.ChangeFeed, error) { return c.resourceChanges(ctx, opts) },
 	}
@@ -98,34 +117,6 @@ func (c *Collection[T]) sinceField() string {
 		return c.indexes.sort.Name
 	}
 	return ""
-}
-
-// resourceChanges is the change feed a caller of Resource follows: the
-// changes to the scopes it may read, without access touches.
-func (c *Collection[T]) resourceChanges(ctx context.Context, opts ResourceOptions[T]) (cache.ChangeFeed, error) {
-	feed := c.Changes()
-	var scopes []string
-	if opts.Scopes != nil {
-		var err error
-		if scopes, err = opts.Scopes(ctx); err != nil {
-			return cache.ChangeFeed{}, err
-		}
-	}
-	feed.Allow = func(_ context.Context, change cache.Change) (bool, error) {
-		if change.Kind == cache.Touched {
-			return false, nil
-		}
-		if opts.Scopes == nil {
-			return true, nil
-		}
-		k, err := parseChangeKey(change.Key)
-		if err != nil {
-			return false, err
-		}
-		return slices.Contains(scopes, k.Scope), nil
-	}
-	feed.Expand = removedPerRecord
-	return feed, nil
 }
 
 // removedPerRecord keeps a resource feed to added, updated and removed: a
@@ -145,22 +136,4 @@ func removedPerRecord(_ context.Context, change cache.Change) ([]cache.Change, e
 		removed[i] = cache.Change{Kind: cache.Removed, Key: changeKey(Key{Scope: scope, ID: id}), At: change.At}
 	}
 	return removed, nil
-}
-
-func (o ResourceOptions[T]) bind(ctx context.Context) ([]string, func(T) bool, error) {
-	var scopes []string
-	if o.Scopes != nil {
-		var err error
-		if scopes, err = o.Scopes(ctx); err != nil {
-			return nil, nil, err
-		}
-		if scopes == nil {
-			scopes = []string{}
-		}
-	}
-	if o.Match == nil {
-		return scopes, nil, nil
-	}
-	match, err := o.Match(ctx)
-	return scopes, match, err
 }

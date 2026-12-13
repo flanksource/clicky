@@ -29,6 +29,7 @@ type member struct {
 // rest. While a load runs, the changes the follower or a writer sees are
 // queued in pending and re-read once the load installs.
 type scopeState struct {
+	publish  sync.Mutex
 	load     sync.Mutex
 	mu       sync.RWMutex
 	loaded   bool
@@ -97,7 +98,7 @@ func (c *Collection[T]) ensure(ctx context.Context, name string) (*scopeState, e
 		c.background(loaded.warm)
 	}
 	for id, revision := range pending {
-		if !c.holdsRevision(ctx, Key{Scope: name, ID: id}, revision) {
+		if c.opts.Prewarm.All || !c.holdsRevision(ctx, Key{Scope: name, ID: id}, revision) {
 			loaded.replay[id] = struct{}{}
 		}
 	}
@@ -129,6 +130,10 @@ func (c *Collection[T]) loadMembers(ctx context.Context, scope string) (loadedSc
 	if !c.opts.Prewarm.enabled() {
 		members, replay, rebuilt, err := c.loadAll(ctx, scope)
 		return loadedScope[T]{members: members, replay: replay, rebuilt: rebuilt}, err
+	}
+	if c.opts.Prewarm.All {
+		members, err := c.loadComplete(ctx, scope)
+		return loadedScope[T]{members: members, replay: map[string]struct{}{}, rebuilt: true}, err
 	}
 	members, run, err := c.loadWarm(ctx, scope)
 	if err != nil {

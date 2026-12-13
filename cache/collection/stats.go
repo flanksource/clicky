@@ -9,6 +9,10 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
+func measure(ctx context.Context, phase string) func() {
+	return rpchttp.TrackUnmeasured(ctx, phase)
+}
+
 // What capped a scope's L0, as WarmReport.Limit names it.
 const (
 	LimitCount  = "count"
@@ -129,7 +133,7 @@ func (c *Collection[T]) Stats(scope string) Stats {
 	out.Warm = w.report
 	out.Warm.Paths = cloneCounts(w.report.Paths)
 	out.Warm.Reached = WarmLevel{Count: len(w.entries), Bytes: w.bytes}
-	if lowest, ok := w.order.Min(); ok {
+	if lowest, ok := w.order.Min(); ok && (!c.opts.Prewarm.All || c.refs != nil) {
 		out.Warm.Reached.Oldest = time.UnixMilli(lowest.ref)
 	}
 	out.Refresh = w.refresh
@@ -145,12 +149,17 @@ func cloneCounts(in map[string]int) map[string]int {
 	return maps.Clone(in)
 }
 
-// addTiming records a collection phase on the request's Server-Timing when
-// ctx carries a collector.
-func (c *Collection[T]) addTiming(ctx context.Context, phase string, took time.Duration, counters map[string]int64) {
-	metric := rpchttp.TimingMetric{Name: "collection." + phase, Duration: took}
-	for _, name := range slices.Sorted(maps.Keys(counters)) {
-		metric.Counters = append(metric.Counters, rpchttp.TimingCounter{Name: name, Value: counters[name]})
+func measureWithCounters(ctx context.Context, phase string) func(map[string]int64) {
+	if _, ok := rpchttp.TimingsFromContext(ctx); !ok {
+		return func(map[string]int64) {}
 	}
-	rpchttp.AddTiming(ctx, metric)
+	stop := measure(ctx, phase)
+	return func(counters map[string]int64) {
+		stop()
+		metric := rpchttp.TimingMetric{Name: phase}
+		for _, name := range slices.Sorted(maps.Keys(counters)) {
+			metric.Counters = append(metric.Counters, rpchttp.TimingCounter{Name: name, Value: counters[name]})
+		}
+		rpchttp.AddTiming(ctx, metric)
+	}
 }

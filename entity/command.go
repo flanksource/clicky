@@ -11,7 +11,6 @@ import (
 
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/flags"
-	"github.com/flanksource/commons/logger"
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 )
@@ -394,7 +393,7 @@ func addNamedCommand[T any, R any](
 			if result != nil {
 				err = errors.Join(err, RenderResult(ctx, result))
 			}
-			return renderCommandError(ctx, name, err)
+			return renderCommandError(ctx, err)
 		}
 
 		return RenderResult(ctx, result)
@@ -403,15 +402,11 @@ func addNamedCommand[T any, R any](
 	return cmd
 }
 
-func renderCommandError(ctx context.Context, name string, err error) error {
+func renderCommandError(ctx context.Context, err error) error {
 	if rich, ok := renderableError(err); ok {
 		if renderErr := RenderResult(ctx, rich); renderErr != nil {
 			return renderErr
 		}
-	} else {
-		// The commons Logger interface provides both caller skipping and Errorf;
-		// its slog adapter does not.
-		logger.GetLogger().WithSkipReportLevel(2).Errorf("Command %s failed: %v", name, err)
 	}
 	return err
 }

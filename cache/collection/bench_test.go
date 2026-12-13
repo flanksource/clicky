@@ -32,8 +32,9 @@ func benchRuns(n int) []run {
 }
 
 type benchConfig struct {
-	store    cache.ChangeStore
-	snapshot SnapshotPolicy
+	store       cache.ChangeStore
+	snapshot    SnapshotPolicy
+	partitioned bool
 	// resyncs, when set, counts follower resyncs instead of failing on them:
 	// a write burst that outruns ChangeRetention per poll trims the changelog
 	// past the follower's cursor.
@@ -44,7 +45,7 @@ func openBench(b *testing.B, cfg benchConfig) *Collection[run] {
 	b.Helper()
 	c, err := New(context.Background(), Options[run]{
 		Namespace: "bench", ID: func(r run) string { return r.ID }, Scope: func(r run) string { return r.Environment },
-		Store: cfg.store, TTL: time.Hour, Snapshot: cfg.snapshot,
+		Store: cfg.store, TTL: time.Hour, Snapshot: cfg.snapshot, Partitioned: cfg.partitioned,
 		OnError: func(err error) {
 			if cfg.resyncs != nil && strings.Contains(err.Error(), "changelog trimmed past this process's cursor") {
 				cfg.resyncs.Add(1)
@@ -168,6 +169,52 @@ func BenchmarkCollectionCounts(b *testing.B) {
 		if _, err := c.Counts(ctx, q, "status"); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func BenchmarkCollectionAuthorizedRead(b *testing.B) {
+	ctx := context.Background()
+	records := benchRuns(benchRecords)
+	for _, mode := range []struct {
+		name        string
+		partitioned bool
+		visible     func(run) bool
+	}{
+		{name: "collection"},
+		{name: "partitions", partitioned: true},
+		{name: "partitions with visibility", partitioned: true, visible: func(r run) bool { return r.Count%10 == 0 }},
+	} {
+		b.Run(mode.name, func(b *testing.B) {
+			c := closeAfter(b, openBench(b, benchConfig{partitioned: mode.partitioned}))
+			if _, err := c.putMany(ctx, records, batchOptions{}); err != nil {
+				b.Fatal(err)
+			}
+			opts := ResourceOptions[run]{Scopes: func(context.Context) ([]string, error) { return benchScopes[:2], nil }}
+			if mode.visible != nil {
+				opts.Visible = func(context.Context) (func(run) bool, error) { return mode.visible, nil }
+			}
+			access := c.Access(opts)
+			q := Query[run]{Desc: true, Limit: 50}
+			if _, err := access.Query(ctx, q); err != nil {
+				b.Fatal(err)
+			}
+			b.Run("page 50", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := access.Query(ctx, q); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("facet counts", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := access.Counts(ctx, q, "status"); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		})
 	}
 }
 

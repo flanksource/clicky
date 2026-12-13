@@ -6,7 +6,6 @@ import (
 	"iter"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
@@ -14,8 +13,8 @@ import (
 )
 
 // dropBatchSize is how many records one guarded drop batch deletes: a guard
-// and two writes each, inside a batch's 256 operations.
-const dropBatchSize = 85
+// and two writes each, with space for the replication and partition logs.
+const dropBatchSize = 84
 
 // DropScope deletes scope and every record it holds. In L2 that is the
 // records' payloads (their revisions stay as tombstones, as Delete leaves
@@ -68,6 +67,9 @@ func (c *Collection[T]) detachScope(ctx context.Context, scope string) ([]string
 	}
 	keys := []string{c.membersKey(scope), c.refKey(scope), c.snapshotKey(scope, ""), c.snapshotKey(scope, ":cursor"),
 		c.snapshotKey(scope, ":writer"), c.refreshLeaseKey(scope), c.watermarkKey(scope)}
+	if c.tracksViews() {
+		keys = append(keys, c.accessKey(scope))
+	}
 	for _, key := range keys {
 		if err := store.Del(ctx, key); err != nil {
 			return nil, fmt.Errorf("collection %s: drop %s: %w", c.opts.Namespace, key, err)
@@ -105,6 +107,8 @@ func (c *Collection[T]) dropRecords(ctx context.Context, scope string, ids []str
 func (c *Collection[T]) dropBatch(ctx context.Context, scope string, ids []string) (cache.ConditionalBatch, error) {
 	var batch cache.ConditionalBatch
 	var dropped []string
+	var removals []cache.Change
+	at := time.Now()
 	i := 0
 	for found, err := range c.opts.Store.MGet(ctx, c.recordKeys("v", scope, ids)) {
 		if err != nil {
@@ -124,10 +128,16 @@ func (c *Collection[T]) dropBatch(ctx context.Context, scope string, ids []strin
 		batch.Writes = append(batch.Writes, c.recordWrite(revisionKey, []byte(strconv.FormatUint(revision+1, 10)), time.Time{}),
 			cache.Write{Key: c.key("r", k), Delete: true})
 		dropped = append(dropped, k.ID)
+		if c.opts.Partitioned {
+			removals = append(removals, cache.Change{Kind: cache.Removed, Key: changeKey(k), Revision: strconv.FormatUint(revision+1, 10), At: at})
+		}
 	}
 	if len(dropped) > 0 {
 		batch.Changes = &cache.ChangeBatch{Key: c.changesKey(), Limit: c.opts.ChangeRetention,
-			Events: []cache.Change{idsEvent(cache.Dropped, scope, dropped, time.Now())}}
+			Events: []cache.Change{idsEvent(cache.Dropped, scope, dropped, at)}}
+		if c.opts.Partitioned {
+			batch.ChangeBatches = []cache.ChangeBatch{{Key: c.partitionChangesKey(scope), Limit: c.opts.ChangeRetention, Events: removals}}
+		}
 	}
 	return batch, nil
 }
@@ -185,14 +195,7 @@ func (c *Collection[T]) unloadScope(ctx context.Context, scope string) error {
 	delete(c.scopes, scope)
 	c.mu.Unlock()
 	prefix := c.key("r", Key{Scope: scope})
-	if c.source != nil {
-		c.source.due.Range(func(key, _ any) bool {
-			if strings.HasPrefix(key.(string), prefix) {
-				c.source.due.Delete(key)
-			}
-			return true
-		})
-	}
+	c.clearRefreshScope(scope)
 	var keys []string
 	for e, err := range c.values.Range(ctx, memory.RangeRequest{Prefix: prefix}) {
 		if err != nil {

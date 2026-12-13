@@ -41,6 +41,18 @@ type OperationEvent struct {
 // error; listeners must respect the borrowed Result contract above.
 type OperationListener func(context.Context, OperationEvent)
 
+type operationListenersKey struct{}
+
+// ContextWithOperationListener observes only operations run in this context
+// and its children, alongside any process-wide listeners.
+func ContextWithOperationListener(ctx context.Context, listener OperationListener) context.Context {
+	if listener == nil {
+		panic("entity.ContextWithOperationListener: nil listener")
+	}
+	current, _ := ctx.Value(operationListenersKey{}).([]*OperationListener)
+	return context.WithValue(ctx, operationListenersKey{}, append(slices.Clip(current), &listener))
+}
+
 var operationListeners struct {
 	sync.RWMutex
 	entries []*OperationListener
@@ -87,6 +99,9 @@ func notifyOperation(ctx context.Context, build func() OperationEvent, run func(
 	operationListeners.RLock()
 	listeners := slices.Clone(operationListeners.entries)
 	operationListeners.RUnlock()
+	if local, ok := ctx.Value(operationListenersKey{}).([]*OperationListener); ok {
+		listeners = append(listeners, local...)
+	}
 	if len(listeners) == 0 {
 		return run()
 	}

@@ -55,8 +55,18 @@ type timingTotal struct {
 // Timings is a request-scoped, insertion-ordered accumulator of named metrics.
 type Timings struct {
 	mu      sync.Mutex
+	started time.Time
 	order   []string
 	metrics map[string]*timingTotal
+	elapsed time.Duration
+}
+
+// RecordRequestSetup accounts for routing and middleware up to entry into
+// a handler, excluding any phases already recorded by the middleware.
+func RecordRequestSetup(ctx context.Context) {
+	if t, ok := TimingsFromContext(ctx); ok && !t.started.IsZero() {
+		t.add(TimingMetric{Name: "request.setup", Duration: max(0, time.Since(t.started)-t.recordedDuration())})
+	}
 }
 
 // WithTimings returns a context carrying a fresh accumulator and the accumulator
@@ -95,6 +105,27 @@ func Track(ctx context.Context, name string) func() {
 	}
 }
 
+// TrackUnmeasured measures the part of a synchronous phase not already reported
+// by its calls. Overlapping measurements inside the phase can reduce it to zero.
+func TrackUnmeasured(ctx context.Context, name string) func() {
+	t, ok := TimingsFromContext(ctx)
+	if !ok {
+		return func() {}
+	}
+	previous := t.recordedDuration()
+	started := time.Now()
+	return func() {
+		elapsed := time.Since(started)
+		t.add(TimingMetric{Name: name, Duration: max(0, elapsed-(t.recordedDuration()-previous))})
+	}
+}
+
+func (t *Timings) recordedDuration() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.elapsed
+}
+
 func (t *Timings) add(metric TimingMetric) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -105,6 +136,7 @@ func (t *Timings) add(metric TimingMetric) {
 		t.order = append(t.order, metric.Name)
 	}
 	total.duration += metric.Duration
+	t.elapsed += metric.Duration
 	for _, counter := range metric.Counters {
 		current, seen := total.counters[counter.Name]
 		if !seen {
@@ -166,12 +198,25 @@ func (t *Timings) Duration(metric string) (time.Duration, bool) {
 // (`find;dur=4.1, parse;dur=6.8`), durations in milliseconds to one decimal. It
 // returns an empty string when no phases were recorded.
 func (t *Timings) Header() string {
+	return t.header(1)
+}
+
+// ServerTiming includes total and retains nanosecond resolution for cache lookups.
+func (t *Timings) ServerTiming(total time.Duration) string {
+	value := formatDuration("total", total, 6)
+	if phases := t.header(6); phases != "" {
+		value += ", " + phases
+	}
+	return value
+}
+
+func (t *Timings) header(precision int) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	parts := make([]string, 0, len(t.order))
 	for _, name := range t.order {
 		total := t.metrics[name]
-		parts = append(parts, formatMetric(name, total.duration, total.counterDescription()))
+		parts = append(parts, formatDuration(name, total.duration, precision)+formatDescription(total.counterDescription()))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -187,13 +232,16 @@ func (t *timingTotal) counterDescription() string {
 	return strings.Join(parts, " ")
 }
 
-func formatMetric(name string, d time.Duration, description string) string {
-	metric := fmt.Sprintf("%s;dur=%.1f", name, float64(d)/float64(time.Millisecond))
+func formatDuration(name string, d time.Duration, precision int) string {
+	return fmt.Sprintf("%s;dur=%.*f", name, precision, float64(d)/float64(time.Millisecond))
+}
+
+func formatDescription(description string) string {
 	if description == "" {
-		return metric
+		return ""
 	}
 	description = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(description)
-	return metric + `;desc="` + description + `"`
+	return `;desc="` + description + `"`
 }
 
 // MaxRSSBytes converts getrusage's ru_maxrss to bytes for a max_rss_bytes

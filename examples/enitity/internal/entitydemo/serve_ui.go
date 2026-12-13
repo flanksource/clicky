@@ -20,6 +20,9 @@ import (
 	capapi "github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky"
 	clickyaichat "github.com/flanksource/clicky/aichat"
+	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/registry"
+	"github.com/flanksource/clicky/devtools"
 	"github.com/flanksource/clicky/formatters/excel"
 	"github.com/flanksource/clicky/markdown"
 	"github.com/flanksource/clicky/route"
@@ -30,7 +33,7 @@ import (
 // newServeUICommand wires the clicky RPC executor together with the Vite
 // webapp supplied by the entrypoint. The webapp consumes `@flanksource/clicky-ui`'s
 // metadata-driven `EntityExplorerApp` against `/api/openapi.json` and `/api/v1/...`.
-func newServeUICommand(options CommandOptions) *cobra.Command {
+func newServeUICommand(options CommandOptions, store *demoStore) *cobra.Command {
 	var (
 		host   string
 		port   int
@@ -112,10 +115,33 @@ available and ` + "`pnpm install`" + ` already run in webapp/.`,
 			}
 			router.Raw("/", uiHandler, route.Meta{Entity: "webapp", Verb: "get", ReadOnly: true})
 
+			teams, err := collection.New(cmd.Context(), collection.Options[team]{
+				Namespace: "teams", TTL: time.Hour,
+				ID:      func(t team) string { return t.ID },
+				Source:  func(_ context.Context, key collection.Key) (team, error) { return store.readTeam(key.ID) },
+				OnError: func(err error) { cmd.PrintErrln(err) },
+			})
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if err := teams.Close(context.Background()); err != nil {
+					cmd.PrintErrln(err)
+				}
+			}()
+			store.teamCache = teams
+			var caches registry.Registry
+			src := teams.Resource(collection.ResourceOptions[team]{Scopes: func(context.Context) ([]string, error) { return []string{""}, nil }})
+			if err := registry.NewResource[team]("teams").From(src).RegisterIn(&caches); err != nil {
+				return err
+			}
+			console := devtools.New(&caches)
+			console.RegisterRoutes(mux)
+			defer console.Close()
 			addr := fmt.Sprintf("%s:%d", host, port)
 			httpSrv := &http.Server{
 				Addr:        addr,
-				Handler:     mux,
+				Handler:     console.Middleware(mux),
 				ReadTimeout: 30 * time.Second,
 				// No WriteTimeout: /api/chat streams SSE responses that stay open
 				// well past any fixed deadline; a write timeout truncates them.
@@ -152,6 +178,7 @@ available and ` + "`pnpm install`" + ` already run in webapp/.`,
 
 			select {
 			case <-ctx.Done():
+				console.Close()
 				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				return httpSrv.Shutdown(shutdownCtx)

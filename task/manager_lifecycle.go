@@ -102,10 +102,14 @@ func (tm *Manager) renderLoop() {
 	}()
 
 	output := tm.renderer.Output()
+	var initialFrame <-chan time.Time
 	if tm.isInteractive.Load() {
 		tm.bufferMutex.Lock()
 		output.HideCursor()
 		tm.bufferMutex.Unlock()
+		// Coalesce a burst of enqueues into the first frame without
+		// waiting for the normal progress refresh.
+		initialFrame = time.After(16 * time.Millisecond)
 	}
 
 	lastLines := -1
@@ -129,6 +133,8 @@ func (tm *Manager) renderLoop() {
 				tm.PlainRender()
 			}
 			return
+		case <-initialFrame:
+			lastLines = tm.interactiveRender(lastLines, false)
 		case <-ticker.C:
 			if tm.isInteractive.Load() {
 				lastLines = tm.interactiveRender(lastLines, false)
