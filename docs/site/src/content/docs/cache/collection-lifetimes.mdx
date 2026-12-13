@@ -36,15 +36,17 @@ With `RefreshAfter`, a read of a record the source last served more than that lo
 
 ### Per-record freshness
 
-When records age differently, implement `collection.Freshness` on the record type instead of setting `RefreshAfter`. The collection asks each record when it is stored, and a zero interval marks the record immutable: it is never refreshed, only expired.
+When records age differently, implement `collection.Freshness` on the record type instead of setting `RefreshAfter`. The policy receives the current time, the last explicit viewer access, and the last successful source refresh in the current process. A zero interval disables automatic refresh until the policy is evaluated again. Call `Touch(ctx, keys...)` for records visible to a user. `Get` can raise the record's ranking without counting as a viewer access.
 
 ```go
-// A finished build never changes; a running one is re-read every 10 seconds.
-func (b Build) RefreshAfter(now time.Time) time.Duration {
+func (b Build) RefreshAfter(state collection.RefreshContext) time.Duration {
 	if b.Finished {
 		return 0
 	}
-	return 10 * time.Second
+	if !state.LastAccessedAt.IsZero() && state.Now.Sub(state.LastAccessedAt) < time.Minute {
+		return 10 * time.Second
+	}
+	return time.Minute
 }
 ```
 
