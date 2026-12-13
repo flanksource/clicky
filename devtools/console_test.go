@@ -203,7 +203,53 @@ var _ = Describe("Clicky console", func() {
 		console.Close()
 		Eventually(done).WithTimeout(3 * time.Second).Should(BeClosed())
 	})
+
+	It("keeps the stream handler running until its cancellation deadline call finishes", func() {
+		console := devtools.New(nil)
+		defer console.Close()
+		mux := http.NewServeMux()
+		console.RegisterRoutes(mux)
+		w := &gatedDeadlineWriter{header: http.Header{}, entered: make(chan struct{}), gate: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/devtools/stream", nil).WithContext(ctx))
+		}()
+		Eventually(w.writes.Load).WithTimeout(3 * time.Second).Should(BeNumerically(">=", 1))
+		cancel()
+		Eventually(w.entered).WithTimeout(3 * time.Second).Should(BeClosed())
+		Consistently(done).WithTimeout(200 * time.Millisecond).ShouldNot(BeClosed())
+		close(w.gate)
+		Eventually(done).WithTimeout(3 * time.Second).Should(BeClosed())
+	})
 })
+
+// gatedDeadlineWriter holds an expiring SetWriteDeadline call open until gate
+// closes, so a test can observe whether the handler outlives that call.
+type gatedDeadlineWriter struct {
+	header  http.Header
+	writes  atomic.Int64
+	entered chan struct{}
+	gate    chan struct{}
+	once    sync.Once
+}
+
+func (w *gatedDeadlineWriter) Header() http.Header { return w.header }
+func (w *gatedDeadlineWriter) WriteHeader(int)     {}
+func (w *gatedDeadlineWriter) Flush()              {}
+func (w *gatedDeadlineWriter) Write(b []byte) (int, error) {
+	w.writes.Add(1)
+	return len(b), nil
+}
+
+func (w *gatedDeadlineWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.once.Do(func() { close(w.entered) })
+		<-w.gate
+	}
+	return nil
+}
 
 // stalledWriter accepts the first write, then blocks every later one the way a
 // client that stopped reading does, until a write deadline in the past is set.
