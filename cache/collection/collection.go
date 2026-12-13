@@ -35,6 +35,9 @@ var ErrNotFound = errors.New("collection: record not found")
 // ErrConflict is returned when a write lost every retry to concurrent writers.
 var ErrConflict = errors.New("collection: concurrent writers kept changing the record")
 
+// ErrMoved is returned for a write to a record's former partition.
+var ErrMoved = errors.New("collection: record moved to another partition")
+
 const (
 	defaultChangeRetention = 10000
 	defaultPollInterval    = 250 * time.Millisecond
@@ -58,6 +61,12 @@ type Options[T any] struct {
 	// Scope partitions records (for example by environment); nil puts every
 	// record in the scope "".
 	Scope func(T) string
+	// Partitioned isolates each scope's keys and change feed. It requires
+	// explicitly scoped caller access and synchronous writes.
+	Partitioned bool
+	// PartitionTenant returns the tenant that owns a partition. Moves must
+	// stay within a tenant. Nil is appropriate for a single-tenant collection.
+	PartitionTenant func(scope string) string
 	// Store is the shared L2. Nil keeps the collection in this process, on a
 	// cache.NewMemory store.
 	Store cache.ChangeStore
@@ -106,8 +115,8 @@ type Options[T any] struct {
 	// answering pages. It requires a ref, a TTL, no expiry anchor and a Store
 	// implementing cache.ExpiryExtender.
 	RetainFromRef bool
-	// Prewarm keeps each loaded scope's highest-ranked records in L0; see
-	// Prewarm. It requires Ref and SourceMany or SourceChanged.
+	// Prewarm keeps each loaded scope's records in L0. Ranked modes require
+	// Ref and SourceMany or SourceChanged. All loads a finite catalog from L2.
 	Prewarm Prewarm
 	// SourceMany reads the ids' current records in one batch; ids it does not
 	// return are gone. It warms and selectively refreshes L0.
@@ -234,10 +243,18 @@ func (o Options[T]) validate(indexes indexSet[T]) error {
 		return fmt.Errorf("collection: a namespace without braces is required")
 	case o.ID == nil:
 		return fmt.Errorf("collection %s: an ID function is required", o.Namespace)
+	case o.Partitioned && o.Scope == nil:
+		return fmt.Errorf("collection %s: partitioned collections require a Scope function", o.Namespace)
+	case o.Partitioned && o.WriteBack != nil:
+		return fmt.Errorf("collection %s: partitioned collections require synchronous writes", o.Namespace)
+	case !o.Partitioned && o.PartitionTenant != nil:
+		return fmt.Errorf("collection %s: PartitionTenant requires a partitioned collection", o.Namespace)
 	case !anchored && o.TTL <= 0:
 		return fmt.Errorf("collection %s: a positive TTL, or an expiry anchor, is required", o.Namespace)
 	case anchored && o.TTL != 0:
 		return fmt.Errorf("collection %s: an expiry anchor sets record lifetimes; leave TTL unset", o.Namespace)
+	case anchored && o.Prewarm.All:
+		return fmt.Errorf("collection %s: prewarm All cannot be combined with an expiry anchor", o.Namespace)
 	case o.OnError == nil:
 		return fmt.Errorf("collection %s: an OnError handler is required", o.Namespace)
 	case o.RetainFromRef && indexes.ref == nil:
@@ -273,9 +290,11 @@ func (o Options[T]) validatePrewarm(ranked bool) error {
 	}
 	enabled := o.Prewarm.enabled()
 	switch {
-	case enabled && !ranked:
+	case o.Prewarm.All && o.QuerySource != nil:
+		return fmt.Errorf("collection %s: prewarm All cannot be combined with QuerySource", o.Namespace)
+	case enabled && !o.Prewarm.All && !ranked:
 		return fmt.Errorf("collection %s: Prewarm ranks records by last_ref and needs a ref (Options.Ref or a cache:\"ref\" tag)", o.Namespace)
-	case enabled && o.SourceMany == nil && o.SourceChanged == nil:
+	case enabled && !o.Prewarm.All && o.SourceMany == nil && o.SourceChanged == nil:
 		return fmt.Errorf("collection %s: Prewarm needs a SourceMany or SourceChanged to warm and refresh from", o.Namespace)
 	case !enabled && (o.SourceMany != nil || o.SourceChanged != nil):
 		return fmt.Errorf("collection %s: SourceMany and SourceChanged warm and refresh L0, which needs Prewarm", o.Namespace)
@@ -330,10 +349,10 @@ func (c *Collection[T]) startLoops() {
 	if c.opts.manual {
 		return
 	}
-	if c.refs != nil {
+	if c.refs != nil || c.tracksViews() {
 		c.loops.wg.Go(func() { c.touchLoop(c.loops.ctx) })
 	}
-	if c.opts.Prewarm.enabled() {
+	if c.schedulesL0() || c.opts.Prewarm.adaptive() {
 		c.loops.wg.Go(func() { c.refreshLoop(c.loops.ctx) })
 	}
 }
@@ -368,15 +387,33 @@ type Key struct {
 }
 
 func (c *Collection[T]) key(kind string, k Key) string {
-	return "{" + c.opts.Namespace + "}:" + kind + ":" + url.QueryEscape(k.Scope) + ":" + url.QueryEscape(k.ID)
+	return c.scopeKey(kind, k.Scope) + ":" + url.QueryEscape(k.ID)
 }
 
 func (c *Collection[T]) membersKey(scope string) string {
-	return "{" + c.opts.Namespace + "}:m:" + url.QueryEscape(scope)
+	return c.scopeKey("m", scope)
 }
 
-func (c *Collection[T]) scopesKey() string  { return "{" + c.opts.Namespace + "}:scopes" }
-func (c *Collection[T]) changesKey() string { return "{" + c.opts.Namespace + "}:changes" }
+func (c *Collection[T]) scopeKey(kind, scope string) string {
+	if c.opts.Partitioned {
+		return "{" + c.opts.Namespace + "}:partition:" + url.QueryEscape(scope) + ":" + kind
+	}
+	return "{" + c.opts.Namespace + "}:" + kind + ":" + url.QueryEscape(scope)
+}
+
+func (c *Collection[T]) controlPrefix() string {
+	if c.opts.Partitioned {
+		return "{" + c.opts.Namespace + "}:partitioned:"
+	}
+	return "{" + c.opts.Namespace + "}:"
+}
+
+func (c *Collection[T]) scopesKey() string  { return c.controlPrefix() + "scopes" }
+func (c *Collection[T]) changesKey() string { return c.controlPrefix() + "changes" }
+
+func (c *Collection[T]) partitionChangesKey(scope string) string {
+	return c.scopeKey("changes", scope)
+}
 
 func changeKey(k Key) string { return url.QueryEscape(k.Scope) + "/" + url.QueryEscape(k.ID) }
 
@@ -413,7 +450,7 @@ func (c *Collection[T]) Close(ctx context.Context) error {
 	c.loops.cancel()
 	c.loops.wg.Wait()
 	errs := []error{c.flushTouches(ctx)}
-	if c.opts.Prewarm.enabled() {
+	if c.schedulesL0() {
 		errs = append(errs, c.releaseLeases(ctx, c.warmScopes()))
 	}
 	if c.opts.Snapshot.enabled() {

@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons/collections"
 
 	"github.com/flanksource/clicky/cache"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 // Query selects records. Filters name equality indexes and hold
@@ -42,6 +43,7 @@ type Query[T any] struct {
 	// Facets names the indexes whose counts a QuerySource must return in
 	// Page.Counts; Counts sets it.
 	Facets []string
+	stored bool
 }
 
 // Page is one page of a query and the number of records that match it.
@@ -90,10 +92,21 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 	return page, err
 }
 
+// Stored queries the records currently held in L2 without reading the source.
+func (c *Collection[T]) Stored(ctx context.Context, q Query[T]) (Page[T], error) {
+	if q.Offset < 0 || q.Limit < 0 {
+		return Page[T]{}, fmt.Errorf("collection %s: offset and limit cannot be negative", c.opts.Namespace)
+	}
+	q.stored = true
+	return c.residentQuery(ctx, q)
+}
+
 // answer is q's page over scopes and what answered it. The QuerySource gets
 // q as the caller wrote it; the resident indexes read scopes.
 func (c *Collection[T]) answer(ctx context.Context, q Query[T], scopes []string) (Page[T], answer, error) {
+	stopCoverage := rpchttp.TrackUnmeasured(ctx, "cache.coverage")
 	cover, err := c.coverage(ctx, q, scopes)
+	stopCoverage()
 	if err != nil {
 		return Page[T]{}, answeredIndex, err
 	}
@@ -153,7 +166,9 @@ func (c *Collection[T]) residentQuery(ctx context.Context, q Query[T]) (Page[T],
 		return cmp.Or(by, cmp.Compare(a.key.Scope, b.key.Scope), cmp.Compare(a.key.ID, b.key.ID))
 	}
 	if q.Match == nil {
+		stopOrder := rpchttp.TrackUnmeasured(ctx, "cache.order")
 		page := window(firstSorted(candidates, q.Offset+q.Limit, q.Limit > 0, order), q.Offset, q.Limit)
+		stopOrder()
 		items, err := c.readValues(ctx, page)
 		return Page[T]{Items: items, Total: len(candidates), HasMore: q.Offset+len(page) < len(candidates)}, err
 	}
@@ -161,6 +176,7 @@ func (c *Collection[T]) residentQuery(ctx context.Context, q Query[T]) (Page[T],
 	if err != nil {
 		return Page[T]{}, err
 	}
+	stopMatch := rpchttp.TrackUnmeasured(ctx, "cache.match")
 	matched := make([]candidate[T], 0, len(candidates))
 	for i, cand := range candidates {
 		if values[i] != nil && q.Match(*values[i]) {
@@ -168,7 +184,10 @@ func (c *Collection[T]) residentQuery(ctx context.Context, q Query[T]) (Page[T],
 			matched = append(matched, cand)
 		}
 	}
+	stopMatch()
+	stopOrder := rpchttp.TrackUnmeasured(ctx, "cache.order")
 	page := window(firstSorted(matched, q.Offset+q.Limit, q.Limit > 0, order), q.Offset, q.Limit)
+	stopOrder()
 	items := make([]T, len(page))
 	for i, cand := range page {
 		items[i] = *cand.value
@@ -200,6 +219,19 @@ func (c *Collection[T]) Counts(ctx context.Context, q Query[T], index string) (m
 		return nil, err
 	}
 	counts := map[string]int{}
+	if q.Match != nil {
+		values, err := c.resolveValues(ctx, candidates)
+		if err != nil {
+			return nil, err
+		}
+		visible := candidates[:0]
+		for i, candidate := range candidates {
+			if values[i] != nil && q.Match(*values[i]) {
+				visible = append(visible, candidate)
+			}
+		}
+		candidates = visible
+	}
 	for _, cand := range candidates {
 		for _, value := range cand.member.Values[index] {
 			counts[value]++
@@ -240,9 +272,13 @@ func (c *Collection[T]) candidates(ctx context.Context, q Query[T], skip string)
 	for _, scope := range scopes {
 		var found []candidate[T]
 		if sp.l2 {
+			stop := measure(ctx, "cache.l2")
 			found, err = c.l2Candidates(ctx, scope, q.Filters, skip, sp)
+			stop()
 		} else {
+			stop := measure(ctx, "cache.index")
 			found, err = c.residentCandidates(ctx, scope, q.Filters, skip, sp)
+			stop()
 		}
 		if err != nil {
 			return nil, err
@@ -399,20 +435,31 @@ func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T
 // L1's, and else one L2 pass.
 func (c *Collection[T]) resolveValues(ctx context.Context, candidates []candidate[T]) ([]*T, error) {
 	values := make([]*T, len(candidates))
-	c.l0Values(candidates, values)
+	if c.opts.Prewarm.enabled() {
+		stop := measure(ctx, "cache.l0")
+		c.l0Values(candidates, values)
+		stop()
+	}
 	var missing []int
+	var stopL1 func()
 	for i, cand := range candidates {
 		switch {
 		case values[i] != nil:
 		case cand.value != nil:
 			values[i] = cand.value
 		default:
+			if stopL1 == nil {
+				stopL1 = measure(ctx, "cache.l1")
+			}
 			if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
 				values[i] = &cached.value
 			} else {
 				missing = append(missing, i)
 			}
 		}
+	}
+	if stopL1 != nil {
+		stopL1()
 	}
 	return values, c.readMissing(ctx, candidates, missing, values)
 }
@@ -448,6 +495,7 @@ func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[
 	if len(missing) == 0 {
 		return nil
 	}
+	defer measure(ctx, "cache.l2")()
 	keys := func(yield func(string) bool) {
 		for _, i := range missing {
 			if !yield(c.key("r", candidates[i].key)) {

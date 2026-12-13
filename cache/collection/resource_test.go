@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 var _ = Describe("Registry resource", func() {
@@ -36,7 +37,10 @@ var _ = Describe("Registry resource", func() {
 		Expect(registry.NewResource[run]("runs").From(c.Resource(ResourceOptions[run]{Scopes: callerScopes})).RegisterIn(resources)).To(Succeed())
 		router := route.NewRouter(nil)
 		resources.RegisterRoutes(router, "/cache-data")
-		server = httptest.NewServer(router)
+		server = httptest.NewServer(rpchttp.TimingMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Debug-Id", "timing-test")
+			router.ServeHTTP(w, r)
+		})))
 		DeferCleanup(server.Close)
 	})
 	get := func(ctx context.Context, path, environment string) *http.Response {
@@ -55,6 +59,23 @@ var _ = Describe("Registry resource", func() {
 		var got []run
 		Expect(json.NewDecoder(res.Body).Decode(&got)).To(Succeed())
 		Expect(ids(got)).To(Equal(oracle(runs(), map[string][]string{"environment": {"qa"}, "status": {"failed"}})))
+	})
+
+	It("accounts for L1 list and lookup work outside the cache hit", func(ctx SpecContext) {
+		list := get(ctx, "/cache-data/runs?status=eq.failed&order=id.asc&select=id", "qa")
+		Expect(list.StatusCode).To(Equal(http.StatusOK))
+		timing := list.Header.Get("Server-Timing")
+		By("listing timing: " + timing)
+		for _, phase := range []string{"request.setup", "cache.l1", "cache.index", "cache.coverage", "cache.order", "cache.access", "query.parse", "query.rows", "query.evaluate", "changelog.cursor", "response.encode"} {
+			Expect(timing).To(ContainSubstring(phase + ";dur="))
+		}
+		lookup := get(ctx, "/cache-data/runs/"+url.PathEscape(changeKey(Key{Scope: "dev", ID: "r00"})), "dev")
+		Expect(lookup.StatusCode).To(Equal(http.StatusOK))
+		timing = lookup.Header.Get("Server-Timing")
+		By("lookup timing: " + timing)
+		for _, phase := range []string{"request.setup", "cache.lookup", "cache.l1", "cache.record", "cache.access", "response.encode"} {
+			Expect(timing).To(ContainSubstring(phase + ";dur="))
+		}
 	})
 
 	DescribeTable("looks a record up by its change key, hiding other scopes",

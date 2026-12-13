@@ -39,11 +39,21 @@ func Ref[T any](at func(T) time.Time) *Reference[T] {
 
 // touches coalesces this process's accesses until the next flush, by scope.
 type touches struct {
-	mu      sync.Mutex
-	pending map[string]map[string]float64
+	flushing sync.Mutex
+	mu       sync.Mutex
+	pending  map[string]map[string]float64
 }
 
 func newTouches() *touches { return &touches{pending: map[string]map[string]float64{}} }
+
+// A cold scope must see local writes even between take and the L2 rank update.
+func (t *touches) unflushed(scope string) map[string]float64 {
+	t.flushing.Lock()
+	defer t.flushing.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return maps.Clone(t.pending[scope])
+}
 
 func (t *touches) record(k Key, at int64) {
 	t.mu.Lock()
@@ -102,7 +112,7 @@ func (t *touches) restore(scope string, ids map[string]float64) {
 }
 
 func (c *Collection[T]) refKey(scope string) string {
-	return "{" + c.opts.Namespace + "}:ref:" + url.QueryEscape(scope)
+	return c.scopeKey("ref", scope)
 }
 
 func (c *Collection[T]) now() time.Time { return c.opts.clock() }
@@ -118,31 +128,48 @@ func (c *Collection[T]) refAt(value T) int64 {
 	return 0
 }
 
-// Touch records an access to each key now: it raises the records' last_ref
-// without changing them, and a record of a prewarmed scope that L0 does not
-// hold is read, so it enters L0 when it ranks inside the targets. It needs a
-// ref.
+// Touch records an explicit viewer access. It updates any Freshness policy
+// and raises last_ref for ranked collections. A touch in a prewarmed scope
+// may read and promote a record to L0. It requires a ranking ref or a
+// Freshness policy with a store that supports cache.ScoreRaiser.
 func (c *Collection[T]) Touch(ctx context.Context, keys ...Key) error {
-	if c.refs == nil {
-		return fmt.Errorf("collection %s: Touch needs a ref (Options.Ref or a cache:\"ref\" tag)", c.opts.Namespace)
+	if c.refs == nil && !c.tracksViews() {
+		return fmt.Errorf("collection %s: Touch needs a ranking ref or a Freshness policy with cache.ScoreRaiser", c.opts.Namespace)
 	}
 	var errs []error
+	now := c.now()
 	for _, k := range keys {
-		if c.warmScopeOf(k.Scope) != nil && !c.inL0(k) {
-			_, err := c.Get(ctx, k)
-			errs = append(errs, err)
-			continue
-		}
 		c.touch(k)
+		if c.warmScopeOf(k.Scope) != nil && !c.inL0(k) {
+			_, err := c.get(ctx, k)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					c.refs.forget(k)
+				}
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if c.tracksViews() {
+			at := now.UnixMilli()
+			c.source.views.record(k, at)
+			c.updateView(k, time.UnixMilli(at))
+		}
 	}
 	return errors.Join(errs...)
+}
+
+func (c *Collection[T]) touchRead(k Key) {
+	if !c.opts.Prewarm.ExplicitTouches {
+		c.touch(k)
+	}
 }
 
 // TouchWhere touches every record of scope the filters select, as Query
 // selects them.
 func (c *Collection[T]) TouchWhere(ctx context.Context, scope string, filters map[string][]string) error {
-	if c.refs == nil {
-		return fmt.Errorf("collection %s: TouchWhere needs a ref (Options.Ref or a cache:\"ref\" tag)", c.opts.Namespace)
+	if c.refs == nil && !c.tracksViews() {
+		return fmt.Errorf("collection %s: TouchWhere needs a ranking ref or a Freshness policy with cache.ScoreRaiser", c.opts.Namespace)
 	}
 	page, err := c.Query(ctx, Query[T]{Scopes: []string{scope}, Filters: filters})
 	if err != nil {
@@ -197,12 +224,34 @@ func (c *Collection[T]) LastRef(k Key) (time.Time, bool) {
 	return time.UnixMilli(m.LastRef), true
 }
 
+// PeekL0 reads a resident value without promoting or raising its rank.
+func (c *Collection[T]) PeekL0(k Key) (T, bool) {
+	var zero T
+	if p := c.opts.Prewarm; p.ExplicitTouches && p.Since > 0 {
+		if w := c.warmScopeOf(k.Scope); w != nil {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if e := w.entries[k.ID]; e != nil && !e.stale && w.ranks[k.ID] >= p.sinceFloor(c.now()) {
+				return e.value, true
+			}
+		}
+		return zero, false
+	}
+	if e, ok := c.l0Get(k); ok && !e.stale {
+		return e.value, true
+	}
+	return zero, false
+}
+
 // flushTouches writes the coalesced accesses: per scope one ZADD GT on its
 // ref set and the touched changelog events naming them.
 func (c *Collection[T]) flushTouches(ctx context.Context) error {
+	viewErr := c.flushViews(ctx)
 	if c.refs == nil {
-		return nil
+		return viewErr
 	}
+	c.refs.flushing.Lock()
+	defer c.refs.flushing.Unlock()
 	pending := c.refs.take()
 	var errs []error
 	for _, scope := range slices.Sorted(maps.Keys(pending)) {
@@ -211,7 +260,7 @@ func (c *Collection[T]) flushTouches(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("collection %s: flush accesses of %q: %w", c.opts.Namespace, scope, err))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(viewErr, errors.Join(errs...))
 }
 
 func (c *Collection[T]) flushScope(ctx context.Context, scope string, ids map[string]float64) error {

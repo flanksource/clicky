@@ -159,6 +159,18 @@ var _ = Describe("Source read-through", func() {
 		Expect(kinds).To(Equal([]cache.ChangeKind{cache.Updated, cache.Removed}))
 	})
 
+	It("keeps an unchanged source refresh silent when only L2 holds the record", func() {
+		ctx := context.Background()
+		o := newOrigin(first)
+		writer := h.open(withSource(o, 0))
+		Expect(writer.Put(ctx, first)).To(Succeed())
+		reader := h.open(withSource(o, 0))
+		tail, err := reader.tail(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reader.Refresh(ctx, key)).To(Succeed())
+		Expect(reader.tail(ctx)).To(Equal(tail))
+	})
+
 	It("serves the held record and refreshes it in the background after RefreshAfter", func() {
 		o := newOrigin(first)
 		c := h.open(withSource(o, 20*time.Millisecond))

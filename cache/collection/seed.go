@@ -56,11 +56,14 @@ func (r *warmRun[T]) storeRows(ctx context.Context, rows []T, path string) (map[
 	for i, row := range inside {
 		values[i] = row.value
 	}
-	records, err := r.c.writeMany(ctx, values)
+	records, err := r.c.writeMany(ctx, values, batchOptions{skipMoved: true})
 	if err != nil {
 		return nil, err
 	}
 	for i, record := range records {
+		if !record.found {
+			continue
+		}
 		if err := r.load(ctx, inside[i].rank, record, path, false); err != nil {
 			return nil, err
 		}
@@ -86,12 +89,12 @@ func (r *warmRun[T]) sourceRows(ctx context.Context, rows []T) (map[string]bool,
 			return nil, nil, fmt.Errorf("collection %s: source returned %s/%s twice while warming %q", c.opts.Namespace, k.Scope, k.ID, r.scope)
 		}
 		seen[k.ID] = true
-		unchanged, err := c.holdsValue(ctx, k, row)
+		unchanged, err := c.holdsValue(ctx, k, row, compareValue{residentOnly: true})
 		if err != nil {
 			return nil, nil, err
 		}
 		if unchanged {
-			c.reschedule(k, row)
+			c.reschedule(k)
 			continue
 		}
 		fresh = append(fresh, sourceRow[T]{key: k, value: row, rank: c.rankOf(k, row)})
@@ -157,5 +160,6 @@ func (r *warmRun[T]) rewriteHeld(ctx context.Context, rows []sourceRow[T], ids [
 			values = append(values, row.value)
 		}
 	}
-	return c.putMany(ctx, values)
+	_, err := c.putMany(ctx, values, batchOptions{skipMoved: true})
+	return err
 }

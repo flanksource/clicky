@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +52,7 @@ type snapshot struct {
 }
 
 func (c *Collection[T]) snapshotKey(scope, suffix string) string {
-	return "{" + c.opts.Namespace + "}:idx:" + url.QueryEscape(scope) + suffix
+	return c.scopeKey("idx", scope) + suffix
 }
 
 func snapshotCodec() (codec.JSON[snapshot], error) {
