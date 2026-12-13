@@ -19,10 +19,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 // Registry holds named cache resources. Its zero value is ready to use, and
@@ -132,36 +132,47 @@ func requestContext(req *http.Request) context.Context {
 }
 
 func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
+	rpchttp.RecordRequestSetup(req.Context())
 	w.Header().Set("Cache-Control", "private, no-store")
 	res := r.get(req.PathValue("resource"))
 	if res == nil {
 		http.NotFound(w, req)
 		return
 	}
+	ctx := requestContext(req)
+	stopParse := rpchttp.TrackUnmeasured(ctx, "query.parse")
 	params, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
+		stopParse()
 		http.Error(w, "invalid cache query parameters", http.StatusBadRequest)
 		return
 	}
-	parsed, err := query.Parse(req.Context(), params)
+	parsed, err := query.Parse(ctx, params)
+	stopParse()
 	if err != nil {
 		writeQueryError(w, err)
 		return
 	}
+	var cursor *string
 	if res.changes != nil {
 		// Read before the rows, so a change made while they are read is
 		// after the cursor: a client that subscribes from it misses none.
-		cursor, err := changeCursor(requestContext(req), res.changes)
-		if err != nil {
+		position, err := ChangeCursor(ctx, res.changes)
+		if err != nil && !errors.Is(err, fs.ErrPermission) {
 			writeQueryError(w, err)
 			return
 		}
-		w.Header().Set(ChangeCursorHeader, cursor)
+		if err == nil {
+			cursor = &position
+		}
 	}
-	result, err := res.rows(requestContext(req), parsed)
+	result, err := res.rows(ctx, parsed)
 	if err != nil {
 		writeQueryError(w, err)
 		return
+	}
+	if cursor != nil {
+		w.Header().Set(ChangeCursorHeader, *cursor)
 	}
 	writeQueryResult(w, req, result)
 }
@@ -171,43 +182,35 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request) {
 // with ?after=<cursor> to receive exactly the changes the rows may not show.
 const ChangeCursorHeader = "X-Change-Cursor"
 
-// changeCursor is the cursor of the last event in the resource's change log, ""
-// when it is empty. It reads the log's tail, not the last delivered change, so
-// a subscription resumes after whole events that the feed expands.
-func changeCursor(ctx context.Context, changes ChangesFunc) (string, error) {
+// ChangeCursor captures the tail of each authorized stream before reading
+// rows. An empty unpartitioned log returns an empty cursor.
+func ChangeCursor(ctx context.Context, changes ChangesFunc) (string, error) {
 	feed, err := changes(ctx)
 	if err != nil {
 		return "", err
 	}
-	if tailer, ok := feed.Store.(cache.ChangeTailer); ok {
-		return tailer.ChangeTail(ctx, feed.Key)
-	}
-	cursor := ""
-	for {
-		entries, err := feed.Store.ReadChanges(ctx, cache.ChangeRead{Key: feed.Key, After: cursor, Limit: changePageSize})
-		if err != nil {
-			return "", err
-		}
-		if len(entries) == 0 {
-			return cursor, nil
-		}
-		cursor = entries[len(entries)-1].Cursor
-	}
+	return feed.SnapshotCursor(ctx)
 }
 
 func (r *Registry) serveLookup(w http.ResponseWriter, req *http.Request) {
+	rpchttp.RecordRequestSetup(req.Context())
+	stopLookup := rpchttp.TrackUnmeasured(req.Context(), "cache.lookup")
 	w.Header().Set("Cache-Control", "private, no-store")
 	res := r.get(req.PathValue("resource"))
 	if res == nil || res.lookup == nil {
+		stopLookup()
 		http.NotFound(w, req)
 		return
 	}
 	row, err := res.lookup(requestContext(req), req.PathValue("id"))
+	stopLookup()
 	if err != nil {
 		writeQueryError(w, err)
 		return
 	}
+	stopEncode := rpchttp.TrackUnmeasured(req.Context(), "response.encode")
 	data, err := json.Marshal(row)
+	stopEncode()
 	if err != nil {
 		writeQueryError(w, err)
 		return
@@ -236,7 +239,9 @@ func writeQueryResult(w http.ResponseWriter, req *http.Request, result query.Res
 	var data []byte
 	if req.Method != http.MethodHead {
 		var err error
+		stopEncode := rpchttp.TrackUnmeasured(req.Context(), "response.encode")
 		data, err = json.Marshal(result.Rows)
+		stopEncode()
 		if err != nil {
 			writeQueryError(w, err)
 			return

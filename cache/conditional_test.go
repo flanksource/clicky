@@ -41,6 +41,30 @@ var _ = Describe("In-memory guarded sorted-set writes", func() {
 	)
 })
 
+var _ = Describe("In-memory guarded change batches", func() {
+	It("checks every log before publishing any change or write", func(ctx SpecContext) {
+		store := cache.NewMemory().(cache.ChangeStore)
+		const payload, public, private = "payload", "public", "private"
+		event := cache.Change{Kind: cache.Added, Key: "run", At: time.Now()}
+		batch := cache.ConditionalBatch{
+			Guards: []cache.Guard{{Key: payload}},
+			Writes: []cache.Write{{Key: payload, Value: []byte("run"), TTL: time.Minute}},
+			ChangeBatches: []cache.ChangeBatch{
+				{Key: public, Limit: 10, Events: []cache.Change{event}},
+				{Key: private, Limit: 10, Events: []cache.Change{event}},
+			},
+		}
+		Expect(store.Set(ctx, private, []byte("string"), time.Minute)).To(Succeed())
+		Expect(store.Apply(ctx, batch)).Error().To(HaveOccurred())
+		Expect(store.Get(ctx, payload)).Error().To(MatchError(cache.ErrKeyNotFound))
+		Expect(store.ReadChanges(ctx, cache.ChangeRead{Key: public, Limit: 10})).To(BeEmpty())
+		Expect(store.Del(ctx, private)).To(Succeed())
+		Expect(store.Apply(ctx, batch)).To(BeTrue())
+		Expect(store.ReadChanges(ctx, cache.ChangeRead{Key: public, Limit: 10})).To(ConsistOf(HaveField("Change", event)))
+		Expect(store.ReadChanges(ctx, cache.ChangeRead{Key: private, Limit: 10})).To(ConsistOf(HaveField("Change", event)))
+	})
+})
+
 func zwrites(n int) []cache.ZWrite {
 	out := make([]cache.ZWrite, n)
 	for i := range out {
