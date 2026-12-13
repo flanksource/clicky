@@ -20,8 +20,8 @@ test:
 	go test -v ./...
 
 # Run OpenAPI integration tests (builds binary, starts server)
-test\:openapi:
-	go test -v -tags integration -timeout 60s ./rpc/ -run TestOpenAPIServe_E2E
+test\:openapi: build
+	CLICKY_OPENAPI_TEST_BINARY="$(CURDIR)/clicky" go test -count=1 -v -tags integration -timeout 60s ./rpc/ -run TestOpenAPIServe_E2E
 
 # Run tests with coverage
 test-coverage:

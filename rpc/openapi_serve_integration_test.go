@@ -357,9 +357,7 @@ func TestOpenAPIServe_E2E_WithBinary(t *testing.T) {
 		t.Skip("Skipping E2E test in short mode")
 	}
 
-	// Build the clicky binary
-	binaryPath := buildClickyBinary(t)
-	defer func() { _ = os.Remove(binaryPath) }()
+	binaryPath := openAPITestBinary(t)
 
 	// Start the clicky server with OpenAPI serve and executor enabled
 	serverPort, cleanup := startClickyServer(t, binaryPath)
@@ -764,9 +762,15 @@ func TestOpenAPIServe_E2E_WithBinary(t *testing.T) {
 	})
 }
 
-// buildClickyBinary builds the clicky binary for testing
-func buildClickyBinary(t *testing.T) string {
+// make test:openapi builds before the test deadline. Direct integration
+// test runs build a private binary that t.TempDir cleans up.
+func openAPITestBinary(t *testing.T) string {
 	t.Helper()
+
+	if path, ok := os.LookupEnv("CLICKY_OPENAPI_TEST_BINARY"); ok {
+		require.FileExists(t, path)
+		return path
+	}
 
 	tempDir := t.TempDir()
 	binaryPath := filepath.Join(tempDir, "clicky-test")
