@@ -119,9 +119,19 @@ func (c *Console) read(w http.ResponseWriter, r *http.Request) {
 	// A stalled client blocks the synchronous write below, so cancellation
 	// (including Console.Close) must expire the write deadline to release it.
 	// Registered after the first frame, which lifts the deadline: an already
-	// cancelled context fires this at once.
+	// cancelled context fires this at once. Cleanup waits for a started
+	// callback so controller use stays inside the handler lifetime.
 	controller := http.NewResponseController(w)
-	defer context.AfterFunc(r.Context(), func() { _ = controller.SetWriteDeadline(time.Now()) })()
+	released := make(chan struct{})
+	stop := context.AfterFunc(r.Context(), func() {
+		defer close(released)
+		_ = controller.SetWriteDeadline(time.Now())
+	})
+	defer func() {
+		if !stop() {
+			<-released
+		}
+	}()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
