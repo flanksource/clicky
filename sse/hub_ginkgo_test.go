@@ -16,6 +16,27 @@ import (
 )
 
 var _ = Describe("multiplexed events hub", func() {
+	It("accepts subscription changes only from the connection's tenant and principal", func() {
+		server := newHubTestServer(HubOptions{Build: testBuild, Identity: func(r *http.Request) string {
+			return r.URL.Query().Get("identity")
+		}}, 0, map[string]http.HandlerFunc{"GET /api/test/ticker": tickerHandler(make(chan struct{}))})
+		client := openEvents(server.URL, DefaultPrefix+"?identity=org%2Fowner")
+		url := server.URL + DefaultPrefix + "/" + client.conn + "/subs"
+		body := `{"id":"ticker","path":"/api/test/ticker"}`
+		request := func(method, url, body string) int {
+			req, err := http.NewRequest(method, url, strings.NewReader(body))
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := server.Client().Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Body.Close()).To(Succeed())
+			return resp.StatusCode
+		}
+		Expect(request(http.MethodPost, url+"?identity=org%2Fother", body)).To(Equal(http.StatusNotFound))
+		Expect(request(http.MethodPost, url+"?identity=org%2Fowner", body)).To(Equal(http.StatusNoContent))
+		Expect(request(http.MethodDelete, url+"/ticker?identity=other-org%2Fowner", "")).To(Equal(http.StatusNotFound))
+		Expect(request(http.MethodDelete, url+"/ticker?identity=org%2Fowner", "")).To(Equal(http.StatusNoContent))
+	})
+
 	It("forwards the topic cursor and relays a cursor only on its own event", func() {
 		server := newEventsTestServer(map[string]http.HandlerFunc{
 			"GET /api/test/tail": func(w http.ResponseWriter, r *http.Request) {

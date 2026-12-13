@@ -13,7 +13,8 @@ import (
 func TimingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, timings := WithTimings(r.Context())
-		rec := &timingRecorder{ResponseWriter: w, timings: timings, start: time.Now()}
+		timings.started = time.Now()
+		rec := &timingRecorder{ResponseWriter: w, timings: timings}
 		next.ServeHTTP(rec, r.WithContext(ctx))
 		// Handlers that return without writing never trigger the write-path
 		// stamp; do it here so the header is emitted regardless. stamp() is
@@ -28,7 +29,6 @@ func TimingMiddleware(next http.Handler) http.Handler {
 type timingRecorder struct {
 	http.ResponseWriter
 	timings *Timings
-	start   time.Time
 	stamped bool
 }
 
@@ -37,7 +37,11 @@ func (rec *timingRecorder) stamp() {
 		return
 	}
 	rec.stamped = true
-	value := formatMetric("total", time.Since(rec.start), "")
+	if rec.Header().Get("X-Debug-Id") != "" {
+		rec.Header().Set("Server-Timing", rec.timings.ServerTiming(time.Since(rec.timings.started)))
+		return
+	}
+	value := formatDuration("total", time.Since(rec.timings.started), 1)
 	if phases := rec.timings.Header(); phases != "" {
 		value += ", " + phases
 	}

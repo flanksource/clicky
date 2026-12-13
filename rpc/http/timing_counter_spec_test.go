@@ -9,6 +9,22 @@ import (
 )
 
 var _ = Describe("HTTP server timing counters", func() {
+	It("accounts for unmeasured phases separately from their timed calls", func() {
+		ctx, timings := WithTimings(context.Background())
+		AddTiming(ctx, TimingMetric{Name: "sql", Duration: time.Hour})
+		TrackUnmeasured(ctx, "prepare")()
+		elapsed, ok := timings.Duration("prepare")
+		Expect(ok).To(BeTrue())
+		Expect(elapsed).To(BeNumerically(">", 0))
+
+		stop := TrackUnmeasured(ctx, "cursor")
+		AddTiming(ctx, TimingMetric{Name: "redis", Duration: time.Hour})
+		stop()
+		Expect(timings.Metrics()).To(ContainElements(
+			TimingMetric{Name: "cursor"}, TimingMetric{Name: "redis", Duration: time.Hour},
+		))
+	})
+
 	It("aggregates duration and counters in first-seen order", func() {
 		ctx, timings := WithTimings(context.Background())
 

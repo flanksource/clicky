@@ -407,7 +407,7 @@ func generateIDCommand(parent *cobra.Command, spec idCommand) {
 			}
 			result, err := runEntityOp(c, op, flagMap, args)
 			if err != nil {
-				return renderCommandError(c.Context(), verb, err)
+				return renderCommandError(c.Context(), err)
 			}
 			if result != nil {
 				return RenderResult(c.Context(), result)
@@ -586,7 +586,7 @@ func generateBulkActionCommand(parent *cobra.Command, ba BulkActionInfo) {
 			}
 			result, err := execute(ContextWithOperationSurface(ctx, "cli"), flagMap, args)
 			if err != nil {
-				return renderCommandError(ctx, ba.Name, err)
+				return renderCommandError(ctx, err)
 			}
 			if result != nil {
 				return RenderResult(c.Context(), result)
