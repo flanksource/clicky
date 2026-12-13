@@ -50,7 +50,7 @@ and the executor-backed OpenAPI serve mode from the same registrations.`,
 		Exclude:     []string{"serve-ui"},
 	})
 
-	rootCmd.AddCommand(newServeUICommand(options))
+	rootCmd.AddCommand(newServeUICommand(options, store))
 	rootCmd.AddCommand(
 		mcp.NewMcpServer(rootCmd).
 			AutoExpose().

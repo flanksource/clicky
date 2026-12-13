@@ -35,7 +35,7 @@ export function ChatWidget({ client }: { client: OperationsApiClient }) {
 
   return (
     <ChatWindowManagerProvider storageId="entity-demo">
-      <ChatFab />
+      <ChatFab className="absolute" />
       <ChatWindowLayer
         sessionsApi="/api/chat/sessions"
         contextTypeConfig={TYPE_CONFIG}

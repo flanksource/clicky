@@ -1,12 +1,14 @@
 package entitydemo
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/flanksource/clicky/cache/collection"
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +18,7 @@ type demoStore struct {
 	stacks       map[string]stack
 	clusters     map[string]cluster
 	teams        map[string]team
+	teamCache    *collection.Collection[team]
 	restartLog   []string
 	reconcileLog []string
 }
@@ -99,6 +102,13 @@ func (d *demoStore) listTeams(opts teamListOpts) ([]team, error) {
 }
 
 func (d *demoStore) getTeam(id string) (team, error) {
+	if d.teamCache != nil {
+		return d.teamCache.Get(context.Background(), collection.Key{ID: id})
+	}
+	return d.readTeam(id)
+}
+
+func (d *demoStore) readTeam(id string) (team, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
