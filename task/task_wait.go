@@ -30,7 +30,7 @@ func (t *Task) WaitFor() *WaitResult {
 		case <-ticker.C:
 			t.cancelIfContextDone()
 			if waited := time.Since(start); waited >= warnAfter {
-				logger.Warnf("Still waiting for task %q (%s) after %s", t.Name(), t.Status(), waited.Round(time.Second))
+				logger.Tracef("Still waiting for task %q (%s) after %s", t.Name(), t.Status(), waited.Round(time.Second))
 				warnAfter *= 2
 			}
 		}

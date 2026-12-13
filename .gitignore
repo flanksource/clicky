@@ -92,6 +92,7 @@ clicky
 !.golangci.yaml
 !docs/site/package.json
 !docs/site/pnpm-lock.yaml
+!docs/site/pnpm-workspace.yaml
 !docs/site/tsconfig.json
 # Facet consumer root for the docs diagram templates
 !docs/site/diagrams/package.json

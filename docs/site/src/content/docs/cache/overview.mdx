@@ -30,6 +30,25 @@ The `cache` packages give a Go service three caches built on one small set of st
 - **Caches.** `memory.Cache` holds typed values in process memory and needs no store. `collection.Collection` keeps an L1 `memory.Cache` in each process over a shared L2 `ChangeStore`. `swr.Cache` keeps a local in-memory tier over a shared `ConditionalStore`.
 - **Surfaces.** Every cache can supply rows to a `registry` resource. A collection also supplies a lookup and a change feed through `Collection.Resource`, and a clicky entity list with filters through `collection.List` and `collection.Filters`.
 
+## Layers of a collection
+
+A collection reads through four tiers, from the closest to the furthest, and each has its own bound.
+
+<Figure
+  name="cache-layers"
+  width={1200}
+  caption="A collection's tiers from the prewarmed L0 down to the system it caches. A miss falls to the next tier; what a lower tier returns is kept in the tiers above it that its rank and bounds admit."
+/>
+
+| Tier | Holds | Bounded by | Filled by |
+| --- | --- | --- | --- |
+| **L0**, prewarm | The highest-ranked records of each scope, ranked by `last_ref` = max(the `cache:"ref"` field, last access). Outside Otter, so eviction never drops them. | `Prewarm{MinCount..Count, MinSince..Since, Bytes}`, sized adaptively between the minimums and maximums | The seed scan (`SourceChanged` with `SeedLimit`), L2 reads, writes and touches that rank inside the bounds |
+| **L1**, memory | Every record this process has read or written, with the index entries queries use | `Options.Memory` and the `ttl-l1` lifetime | L2 reads and the changelog follower |
+| **L2**, shared store | The records every process shares, the ref sorted set, the seed watermark, index snapshots and the changelog | The `ttl-l2` lifetime | Guarded `Apply` batches from every process |
+| **Source** | The system of record | Nothing: the collection calls it only through the functions you give it | Not filled; read by `Source` on a Get miss, `QuerySource` for a page L0 does not cover, and `SourceMany` or `SourceChanged` for refreshes, whichever measures cheaper |
+
+A `Query` never falls through L1 and L2 one record at a time. L0 answers it when the scope's recorded seed proof covers every record the page could hold; otherwise `QuerySource` answers with its limit and offset pushed down, and its rows are not stored. [Ranking and prewarm](/cache/collection-prewarm/) covers the proof and the adaptive size.
+
 ## Guide map
 
 1. [Stores and backends](/cache/stores/): the contracts, the in-process and Valkey backends, timeouts, Server-Timing and the keyspace browser.
