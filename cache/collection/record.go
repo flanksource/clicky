@@ -85,6 +85,7 @@ type mutation[T any] struct {
 	previous      uint64
 	requireAbsent bool
 	movedIn       bool
+	silent        bool
 }
 
 // written is what writeL2 committed: ok is false on a conflict.

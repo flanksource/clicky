@@ -225,25 +225,43 @@ func (c *Collection[T]) postpone(w *warmScope[T], scope string, ids []string, no
 // refreshSelective re-reads ids with SourceMany, Batch at a time: a changed
 // record is stored, an unchanged one rescheduled, an unreturned one deleted.
 func (c *Collection[T]) refreshSelective(ctx context.Context, scope string, ids []string) (int, error) {
+	ctx = context.WithValue(ctx, loadReasonKey{}, LoadScheduled)
 	changed := 0
 	for chunk := range slices.Chunk(ids, c.opts.Prewarm.Batch) {
+		keys := make([]Key, len(chunk))
+		for i, id := range chunk {
+			keys[i] = Key{Scope: scope, ID: id}
+		}
+		revisions, err := c.revisionsL2(ctx, keys)
+		if err != nil {
+			return changed, err
+		}
+		previous := make(map[string]uint64, len(chunk))
+		for i, id := range chunk {
+			previous[id] = revisions[i]
+		}
 		started := c.now()
 		rows, err := c.source.many(ctx, scope, chunk)
 		c.source.costs.observeMany(c.now().Sub(started), len(chunk))
 		if err != nil {
 			return changed, fmt.Errorf("collection %s: refresh %q with SourceMany: %w", c.opts.Namespace, scope, err)
 		}
-		seen, n, err := c.applyRefreshed(ctx, scope, rows)
+		seen, n, err := c.applyRefreshed(ctx, scope, rows, previous)
 		changed += n
 		if err != nil {
 			return changed, err
 		}
 		for _, id := range chunk {
 			if !seen[id] {
-				if err := c.Delete(ctx, Key{Scope: scope, ID: id}); err != nil {
+				deleted, err := c.deleteRefreshed(ctx, Key{Scope: scope, ID: id}, previous[id], false)
+				if err != nil && !errors.Is(err, ErrMoved) {
 					return changed, err
 				}
-				changed++
+				if deleted {
+					changed++
+				} else {
+					c.reschedule(Key{Scope: scope, ID: id})
+				}
 			}
 		}
 	}
@@ -260,12 +278,12 @@ func (c *Collection[T]) refreshFull(ctx context.Context, scope string, w *warmSc
 		return 0, err
 	}
 	started := c.now()
-	rows, err := c.source.changed(ctx, scope, since)
+	rows, err := c.source.changed(context.WithValue(ctx, loadReasonKey{}, LoadScheduled), scope, since)
 	c.source.costs.observeScan(c.now().Sub(started))
 	if err != nil {
 		return 0, fmt.Errorf("collection %s: refresh %q with SourceChanged: %w", c.opts.Namespace, scope, err)
 	}
-	seen, changed, err := c.applyRefreshed(ctx, scope, rows)
+	seen, changed, err := c.applyRefreshed(ctx, scope, rows, nil)
 	if err != nil {
 		return changed, err
 	}
@@ -285,7 +303,7 @@ func (c *Collection[T]) refreshFull(ctx context.Context, scope string, w *warmSc
 
 // applyRefreshed stores the rows that changed, in guarded batches, and
 // reschedules the rest, returning the ids it saw and how many changed.
-func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows []T) (map[string]bool, int, error) {
+func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows []T, previous map[string]uint64) (map[string]bool, int, error) {
 	seen := make(map[string]bool, len(rows))
 	var changed []T
 	for _, row := range rows {
@@ -299,6 +317,9 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 		case seen[k.ID]:
 			return seen, 0, fmt.Errorf("collection %s: source returned %s/%s twice while refreshing %q", c.opts.Namespace, k.Scope, k.ID, scope)
 		}
+		if _, requested := previous[k.ID]; previous != nil && !requested {
+			return seen, 0, fmt.Errorf("collection %s: source returned unrequested %s/%s", c.opts.Namespace, k.Scope, k.ID)
+		}
 		seen[k.ID] = true
 		unchanged, err := c.holdsValue(ctx, k, row, compareValue{})
 		if err != nil {
@@ -309,7 +330,10 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 		}
 		changed = append(changed, row)
 	}
-	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true})
+	if err := ctx.Err(); err != nil {
+		return seen, 0, err
+	}
+	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true, previous: previous})
 	if err != nil {
 		return seen, written, err
 	}
