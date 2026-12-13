@@ -37,8 +37,6 @@ type Change struct {
 	Key          string     `json:"key"`
 	Revision     string     `json:"revision,omitempty"`
 	At           time.Time  `json:"at"`
-	// Viewed marks an explicit viewer access on a Touched event.
-	Viewed bool `json:"viewed,omitempty"`
 }
 
 type ChangeEntry struct {
@@ -243,11 +241,25 @@ func (f ChangeFeed) scan(ctx context.Context, after string, limit int) ([]Change
 	if err := read.Validate(); err != nil {
 		return nil, "", err
 	}
+	var start time.Time
+	if f.MeasureDelivery {
+		start = time.Now()
+	}
 	entries, err := f.Store.ReadChanges(ctx, read)
 	if len(entries) > 0 {
 		after = entries[len(entries)-1].Cursor
 	}
-	return entries, after, err
+	next := entries[len(entries)-1].Cursor
+	var delivered []ChangeEntry
+	if f.MeasureDelivery {
+		delivered, err = f.measuredDelivery(ctx, entries, time.Since(start))
+	} else {
+		delivered, err = f.deliver(ctx, entries)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return out, nil
 }
 
 // Each event shares its page read but has its own authorization and expansion.
@@ -267,9 +279,7 @@ func (f ChangeFeed) measuredDelivery(ctx context.Context, entries []ChangeEntry,
 		}
 		header := timings.ServerTiming(read + time.Since(start))
 		for _, change := range visible {
-			if change.Reset == nil {
-				change.Change.ServerTiming = header
-			}
+			change.Change.ServerTiming = header
 			out = append(out, change)
 		}
 	}

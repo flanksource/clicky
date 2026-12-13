@@ -143,7 +143,6 @@ func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
 
 // get serves k and counts the tier that served it.
 func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
-	defer rpchttp.TrackUnmeasured(ctx, "cache.record")()
 	start := time.Now()
 	if cached, held, ok := c.heldEntry(ctx, k); ok && !cached.stale {
 		if held == tierL1 {
@@ -167,12 +166,6 @@ func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
 	}
 	if !record.found {
 		return c.getMissing(ctx, k, start)
-	}
-	if c.warmScopeOf(k.Scope) == nil {
-		if err := c.loadViews(ctx, k.Scope, []string{k.ID}); err != nil {
-			var zero T
-			return zero, err
-		}
 	}
 	c.countGet(k.Scope, tierL2, start)
 	c.refreshAhead(k, record.value)

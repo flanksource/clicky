@@ -10,7 +10,13 @@ import (
 )
 
 func measure(ctx context.Context, phase string) func() {
-	return rpchttp.TrackUnmeasured(ctx, phase)
+	if _, ok := rpchttp.TimingsFromContext(ctx); !ok {
+		return func() {}
+	}
+	start := time.Now()
+	return func() {
+		rpchttp.AddTiming(ctx, rpchttp.TimingMetric{Name: phase, Duration: time.Since(start)})
+	}
 }
 
 // What capped a scope's L0, as WarmReport.Limit names it.

@@ -129,8 +129,10 @@ func (s *sourcing[T]) sharedLoad(ctx context.Context, key string, load func() (a
 // it together.
 func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 	l1Key := c.key("r", k)
-	loaded, err := c.source.sharedLoad(ctx, l1Key, func() (any, error) {
-		previous, err := c.revisionL2(ctx, k)
+	loaded, err, _ := c.source.loads.Do(l1Key, func() (any, error) {
+		stop := measure(ctx, "cache.source")
+		value, err := c.source.read(ctx, k)
+		stop()
 		if err != nil {
 			return nil, err
 		}

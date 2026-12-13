@@ -38,10 +38,10 @@ func (rec *timingRecorder) stamp() {
 	}
 	rec.stamped = true
 	if rec.Header().Get("X-Debug-Id") != "" {
-		rec.Header().Set("Server-Timing", rec.timings.ServerTiming(time.Since(rec.timings.started)))
+		rec.Header().Set("Server-Timing", rec.timings.ServerTiming(time.Since(rec.start)))
 		return
 	}
-	value := formatDuration("total", time.Since(rec.timings.started), 1)
+	value := formatDuration("total", time.Since(rec.start), 1)
 	if phases := rec.timings.Header(); phases != "" {
 		value += ", " + phases
 	}
