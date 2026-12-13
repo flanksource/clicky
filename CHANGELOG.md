@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.114](https://github.com/flanksource/clicky/compare/v1.21.113...v1.21.114) (2026-12-13)
+
+
+### 📚 Documentation
+
+* document collection cache tiers and add layers diagram ([c2d1482](https://github.com/flanksource/clicky/commit/c2d148234cf7be2bb647fc9a3a5f9d551bdf9e2e))
+
 ## [1.21.113](https://github.com/flanksource/clicky/compare/v1.21.112...v1.21.113) (2026-12-12)
 
 
