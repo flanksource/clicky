@@ -2,6 +2,7 @@ package collection
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/flanksource/clicky/cache/registry"
@@ -31,6 +32,29 @@ var _ = Describe("Registry inspection", func() {
 		Expect(l0.MeanMs).To(BeNumerically(">", 0))
 		Expect(l0.HitRate).To(Equal(1.0))
 		Expect(scopes[0].Tiers[1].Attempts).To(BeZero())
+	})
+
+	It("snapshots each tier's Get count with the time those Gets took", func() {
+		const perGet, gets, workers = time.Hour, 500, 4
+		c := newHarness().open()
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for range gets {
+					c.countGet("dev", tierL1, time.Now().Add(-perGet))
+				}
+			})
+		}
+		for range 2000 {
+			h, elapsed := c.hitSnapshot("dev")
+			excess := elapsed[tierL1] - time.Duration(h.L1)*perGet
+			Expect(excess).To(BeNumerically(">=", 0))
+			Expect(excess).To(BeNumerically("<=", time.Duration(h.L1)*time.Minute))
+		}
+		wg.Wait()
+		h, elapsed := c.hitSnapshot("dev")
+		Expect(h.L1).To(Equal(int64(workers * gets)))
+		Expect(elapsed[tierL1]).To(BeNumerically(">=", time.Duration(workers*gets)*perGet))
 	})
 
 	It("withholds scope-wide statistics when authorization filters individual rows", func(ctx SpecContext) {
