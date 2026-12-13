@@ -38,6 +38,9 @@ func (s *kvStore) ReadChanges(ctx context.Context, req cache.ChangeRead) (_ []ca
 	if err != nil {
 		return nil, err
 	}
+	if req.FromEmpty && len(entries) > 0 && entries[0].FieldValues["origin"] != "1" {
+		return nil, cache.ErrChangeCursorExpired
+	}
 	if start != "-" {
 		if len(entries) == 0 || entries[0].ID != req.After {
 			return nil, cache.ErrChangeCursorExpired
@@ -83,6 +86,9 @@ func (s *kvStore) WatchChanges(ctx context.Context, req cache.ChangeRead, block 
 		}
 		if r.err != nil {
 			return nil, r.err
+		}
+		if req.FromEmpty {
+			return s.ReadChanges(ctx, req)
 		}
 		return decodeChanges(r.streams[req.Key])
 	}
