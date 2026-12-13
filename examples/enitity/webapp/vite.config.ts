@@ -18,6 +18,7 @@ const clickyUiDist = path.resolve(
 // type-checked the installed package, shipping a different version than was
 // verified. Builds resolve @flanksource/clicky-ui from node_modules instead.
 const devClickyUiAlias = {
+  "@flanksource/clicky-ui/devtools": path.join(clickyUiDist, "devtools.js"),
   "@flanksource/clicky-ui/styles.css": path.join(clickyUiDist, "styles.css"),
   "@flanksource/clicky-ui/chat": path.join(clickyUiDist, "chat.js"),
   "@flanksource/clicky-ui/ai": path.join(clickyUiDist, "ai.js"),

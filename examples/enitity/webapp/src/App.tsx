@@ -20,6 +20,7 @@ import {
   UiMarkdown,
 } from "@flanksource/clicky-ui/icons";
 import { apiClient } from "./api";
+import { DebugConsoleButton, EntityConsole } from "@flanksource/clicky-ui/devtools";
 import { ChatWidget } from "./ChatWidget";
 import { LinkExampleCommandPage, LinkExamplesPage } from "./LinkExamplesPage";
 import { MarkdownEditorPage } from "./MarkdownEditorPage";
@@ -97,12 +98,13 @@ export function App() {
             <div className="flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 p-1">
               {activeSection !== "explorer" ? <ThemeSwitcher /> : null}
               <DensitySwitcher />
+              <DebugConsoleButton />
             </div>
           </div>
         </div>
       </header>
 
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
         <Routes>
           <Route path="/links" element={<LinkExamplesPage />} />
           <Route
@@ -119,9 +121,10 @@ export function App() {
             }
           />
         </Routes>
+        <ChatWidget client={apiClient} />
       </div>
 
-      <ChatWidget client={apiClient} />
+      <EntityConsole />
     </div>
   );
 }
