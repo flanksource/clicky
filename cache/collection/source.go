@@ -16,6 +16,23 @@ import (
 // caches, such as a database. It returns ErrNotFound when the record is gone.
 type Source[T any] func(ctx context.Context, k Key) (T, error)
 
+// LoadReason distinguishes a read-through miss from a requested or scheduled refresh.
+type LoadReason uint8
+
+const (
+	LoadMissing LoadReason = iota
+	LoadRefresh
+	LoadScheduled
+)
+
+type loadReasonKey struct{}
+
+// SourceReason reports why the collection invoked its source.
+func SourceReason(ctx context.Context) LoadReason {
+	reason, _ := ctx.Value(loadReasonKey{}).(LoadReason)
+	return reason
+}
+
 // sourcing is a collection's read-through state: its sources, deduplicated
 // loads, when each record read through Get is next due for a refresh, the
 // background refreshes those schedule, and the measured source costs.
@@ -84,19 +101,63 @@ func (s *sourcing[T]) stop() {
 // readsThrough reports whether Get loads a record L2 lacks from a Source.
 func (c *Collection[T]) readsThrough() bool { return c.source != nil && c.source.read != nil }
 
+// A canceled leader cannot supply a result to live callers. Elect a new
+// leader using a waiter's own context, including its authorization and source.
+func (s *sourcing[T]) sharedLoad(ctx context.Context, key string, load func() (any, error)) (any, error) {
+	type interrupted struct{ error }
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		value, err, _ := s.loads.Do(key, func() (any, error) {
+			value, err := load()
+			if err != nil && ctx.Err() != nil {
+				return nil, interrupted{ctx.Err()}
+			}
+			return value, err
+		})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if _, retry := err.(interrupted); !retry {
+			return value, err
+		}
+	}
+}
+
 // load reads k from the source and stores it, once however many readers miss
 // it together.
 func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 	l1Key := c.key("r", k)
-	loaded, err, _ := c.source.loads.Do(l1Key, func() (any, error) {
+	loaded, err := c.source.sharedLoad(ctx, l1Key, func() (any, error) {
+		previous, err := c.revisionL2(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		current, err := c.readL2(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		if current.found {
+			return current.value, c.observe(ctx, k, current, false)
+		}
 		stop := measure(ctx, "cache.source")
-		value, err := c.source.read(ctx, k)
+		value, err := c.source.read(context.WithValue(ctx, loadReasonKey{}, LoadMissing), k)
 		stop()
 		if err != nil {
 			return nil, err
 		}
-		if err := c.storeLoaded(ctx, k, value); err != nil {
+		if ok, err := c.storeLoaded(ctx, k, value, previous, false); err != nil {
 			return nil, err
+		} else if !ok {
+			current, err := c.readL2(ctx, k)
+			if err != nil {
+				return nil, err
+			}
+			if !current.found {
+				return nil, ErrNotFound
+			}
+			return current.value, c.observe(ctx, k, current, false)
 		}
 		return value, nil
 	})
@@ -110,15 +171,25 @@ func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 	return loaded.(T), nil
 }
 
-func (c *Collection[T]) storeLoaded(ctx context.Context, k Key, value T) error {
+func (c *Collection[T]) storeLoaded(ctx context.Context, k Key, value T, previous uint64, silent bool) (bool, error) {
 	if loadedKey, err := c.keyOf(value); err != nil || loadedKey != k {
-		return errors.Join(err, fmt.Errorf("source returned %s/%s for %s/%s", loadedKey.Scope, loadedKey.ID, k.Scope, k.ID))
+		return false, errors.Join(err, fmt.Errorf("source returned %s/%s for %s/%s", loadedKey.Scope, loadedKey.ID, k.Scope, k.ID))
 	}
-	if err := c.Put(ctx, value); err != nil {
-		return err
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
+	out, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: previous, silent: silent})
+	if err != nil || !out.ok {
+		return out.ok, err
+	}
+	c.rankWritten(k, value)
+	if silent {
+		c.reschedule(k)
+		return true, nil
+	}
+	err = c.observe(ctx, k, stored[T]{value: value, revision: out.revision, size: out.size, found: true}, true)
 	c.reschedule(k)
-	return nil
+	return true, err
 }
 
 // Refresh re-reads keys from the source: a changed record is stored, a gone
@@ -130,35 +201,70 @@ func (c *Collection[T]) Refresh(ctx context.Context, keys ...Key) error {
 	}
 	var errs []error
 	for _, k := range keys {
-		errs = append(errs, c.refreshFromSource(ctx, k))
+		errs = append(errs, c.refreshFromSource(ctx, k, LoadRefresh))
 	}
 	return errors.Join(errs...)
 }
 
-func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key) error {
-	_, err, _ := c.source.loads.Do("refresh:"+c.key("r", k), func() (any, error) {
-		value, err := c.source.read(ctx, k)
-		if errors.Is(err, ErrNotFound) {
-			return nil, c.Delete(ctx, k)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("collection %s: refresh %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
-		}
-		unchanged, err := c.holdsValue(ctx, k, value, compareValue{})
-		if err != nil {
-			return nil, err
-		}
-		if !unchanged {
-			err := c.storeLoaded(ctx, k, value)
+func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key, reason LoadReason) error {
+	ctx = context.WithValue(ctx, loadReasonKey{}, reason)
+	_, err := c.source.sharedLoad(ctx, fmt.Sprintf("refresh:%d:%s", reason, c.key("r", k)), func() (any, error) {
+		return nil, c.retry(ctx, k, func() (bool, error) {
+			written, err := c.readRefreshed(ctx, k, reason)
 			if errors.Is(err, ErrMoved) {
-				return nil, nil
+				return true, nil
 			}
-			return nil, err
-		}
-		c.reschedule(k)
-		return nil, nil
+			return written || reason == LoadScheduled, err
+		})
 	})
 	return err
+}
+
+func (c *Collection[T]) readRefreshed(ctx context.Context, k Key, reason LoadReason) (bool, error) {
+	previous, err := c.revisionL2(ctx, k)
+	if err != nil {
+		return false, err
+	}
+	value, err := c.source.read(ctx, k)
+	if errors.Is(err, ErrNotFound) {
+		return c.deleteRefreshed(ctx, k, previous, reason == LoadRefresh)
+	}
+	if err != nil {
+		return false, fmt.Errorf("collection %s: refresh %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
+	}
+	current, err := c.readL2(ctx, k)
+	if err != nil {
+		return false, err
+	}
+	unchanged, err := c.sameValue(current.value, value)
+	if err != nil {
+		return false, err
+	}
+	unchanged = current.found && unchanged
+	if unchanged && reason != LoadRefresh {
+		c.reschedule(k)
+		return true, nil
+	}
+	return c.storeLoaded(ctx, k, value, previous, unchanged)
+}
+
+func (c *Collection[T]) deleteRefreshed(ctx context.Context, k Key, previous uint64, fenceAbsent bool) (bool, error) {
+	current, err := c.readL2(ctx, k)
+	if err != nil {
+		return false, err
+	}
+	if !current.found && !fenceAbsent && !c.opts.Prewarm.All {
+		return true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	silent := !current.found && !c.opts.Prewarm.All
+	out, err := c.writeL2(ctx, mutation[T]{key: k, previous: previous, silent: silent})
+	if err != nil || !out.ok {
+		return out.ok, err
+	}
+	return true, c.observe(ctx, k, stored[T]{}, true)
 }
 
 // heldEntry is the entry this process serves for k, and the tier holding it:
@@ -198,6 +304,13 @@ func (c *Collection[T]) holdsValue(ctx context.Context, k Key, value T, opts com
 		}
 		current = record.value
 	}
+	return c.sameValue(current, value)
+}
+
+func (c *Collection[T]) sameValue(current, value T) (bool, error) {
+	if c.opts.Equal != nil {
+		return c.opts.Equal(current, value), nil
+	}
 	held, err := c.codec.Encode(current)
 	if err != nil {
 		return false, err
@@ -231,7 +344,7 @@ func (c *Collection[T]) refreshAhead(k Key, value T) {
 	s.running.Add(1)
 	go func() {
 		defer s.running.Done()
-		err := c.refreshFromSource(s.ctx, k)
+		err := c.refreshFromSource(s.ctx, k, LoadScheduled)
 		state.mu.Lock()
 		state.pending = false
 		state.mu.Unlock()
