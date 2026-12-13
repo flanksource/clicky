@@ -54,7 +54,9 @@ func (c *Collection[T]) readsThrough() bool { return c.source != nil && c.source
 func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 	l1Key := c.key("r", k)
 	loaded, err, _ := c.source.loads.Do(l1Key, func() (any, error) {
+		stop := measure(ctx, "cache.source")
 		value, err := c.source.read(ctx, k)
+		stop()
 		if err != nil {
 			return nil, err
 		}
@@ -132,9 +134,15 @@ func (c *Collection[T]) refreshFromSource(ctx context.Context, k Key) error {
 // heldEntry is the entry this process serves for k, and the tier holding it:
 // L0's, else L1's.
 func (c *Collection[T]) heldEntry(ctx context.Context, k Key) (*entry[T], tier, bool) {
-	if e, ok := c.l0Get(k); ok {
-		return e, tierL0, true
+	if c.opts.Prewarm.enabled() {
+		stop := measure(ctx, "cache.l0")
+		e, ok := c.l0Get(k)
+		stop()
+		if ok {
+			return e, tierL0, true
+		}
 	}
+	defer measure(ctx, "cache.l1")()
 	if e, err := c.values.Get(ctx, c.key("r", k)); err == nil {
 		return e, tierL1, true
 	}

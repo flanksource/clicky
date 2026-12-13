@@ -13,7 +13,8 @@ import (
 
 const changePageSize = 100
 
-func (r *Registry) serveChanges(w http.ResponseWriter, req *http.Request) {
+// ServeChanges streams the authorized feed selected by the resource path variable.
+func (r *Registry) ServeChanges(w http.ResponseWriter, req *http.Request) {
 	res := r.get(req.PathValue("resource"))
 	if res == nil || res.changes == nil {
 		http.NotFound(w, req)

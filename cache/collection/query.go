@@ -240,9 +240,13 @@ func (c *Collection[T]) candidates(ctx context.Context, q Query[T], skip string)
 	for _, scope := range scopes {
 		var found []candidate[T]
 		if sp.l2 {
+			stop := measure(ctx, "cache.l2")
 			found, err = c.l2Candidates(ctx, scope, q.Filters, skip, sp)
+			stop()
 		} else {
+			stop := measure(ctx, "cache.index")
 			found, err = c.residentCandidates(ctx, scope, q.Filters, skip, sp)
+			stop()
 		}
 		if err != nil {
 			return nil, err
@@ -399,20 +403,31 @@ func (c *Collection[T]) readValues(ctx context.Context, candidates []candidate[T
 // L1's, and else one L2 pass.
 func (c *Collection[T]) resolveValues(ctx context.Context, candidates []candidate[T]) ([]*T, error) {
 	values := make([]*T, len(candidates))
-	c.l0Values(candidates, values)
+	if c.opts.Prewarm.enabled() {
+		stop := measure(ctx, "cache.l0")
+		c.l0Values(candidates, values)
+		stop()
+	}
 	var missing []int
+	var stopL1 func()
 	for i, cand := range candidates {
 		switch {
 		case values[i] != nil:
 		case cand.value != nil:
 			values[i] = cand.value
 		default:
+			if stopL1 == nil {
+				stopL1 = measure(ctx, "cache.l1")
+			}
 			if cached, err := c.values.Get(ctx, c.key("r", cand.key)); err == nil && !cached.stale {
 				values[i] = &cached.value
 			} else {
 				missing = append(missing, i)
 			}
 		}
+	}
+	if stopL1 != nil {
+		stopL1()
 	}
 	return values, c.readMissing(ctx, candidates, missing, values)
 }
@@ -448,6 +463,7 @@ func (c *Collection[T]) readMissing(ctx context.Context, candidates []candidate[
 	if len(missing) == 0 {
 		return nil
 	}
+	defer measure(ctx, "cache.l2")()
 	keys := func(yield func(string) bool) {
 		for _, i := range missing {
 			if !yield(c.key("r", candidates[i].key)) {

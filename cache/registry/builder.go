@@ -37,6 +37,7 @@ type ChangesFunc func(ctx context.Context) (cache.ChangeFeed, error)
 // Source supplies a resource's operations at once, as an adapter such as
 // collection.Collection.Resource builds them. Nil fields are not served.
 type Source[T any] struct {
+	Inspect InspectFunc
 	Rows    RowsFunc[T]
 	Lookup  LookupFunc[T]
 	Changes ChangesFunc
@@ -47,6 +48,7 @@ type Source[T any] struct {
 //
 //	registry.NewResource[Repo]("repos").Rows(listRepos).Changes(repoChanges).Register()
 type ResourceBuilder[T any] struct {
+	inspect InspectFunc
 	name    string
 	rows    RowsFunc[T]
 	lookup  LookupFunc[T]
@@ -60,6 +62,7 @@ type Resource struct{ r *resource }
 func (r Resource) Info() ResourceInfo { return r.r.info }
 
 type resource struct {
+	inspect InspectFunc
 	info    ResourceInfo
 	rows    func(context.Context, query.Query) (query.Result, error)
 	lookup  func(context.Context, string) (any, error)
@@ -92,6 +95,9 @@ func (b *ResourceBuilder[T]) Changes(fn ChangesFunc) *ResourceBuilder[T] {
 
 // From sets every operation src supplies.
 func (b *ResourceBuilder[T]) From(src Source[T]) *ResourceBuilder[T] {
+	if src.Inspect != nil {
+		b.inspect = src.Inspect
+	}
 	if src.Rows != nil {
 		b.rows = src.Rows
 	}
@@ -114,7 +120,8 @@ func (b *ResourceBuilder[T]) Build() (Resource, error) {
 	}
 	name, rows := b.name, b.rows
 	res := &resource{
-		info: ResourceInfo{Name: name, Type: reflect.TypeFor[T](), Lookup: b.lookup != nil, Changes: b.changes != nil},
+		inspect: b.inspect,
+		info:    ResourceInfo{Name: name, Type: reflect.TypeFor[T](), Lookup: b.lookup != nil, Changes: b.changes != nil},
 		rows: func(ctx context.Context, q query.Query) (query.Result, error) {
 			seq, err := rows(ctx, Request{q: q})
 			if err != nil {
