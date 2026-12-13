@@ -5,7 +5,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,4 +138,96 @@ var _ = Describe("Clicky console", func() {
 		Expect(call("DELETE", root, "").Code).To(Equal(204))
 		Expect(call("GET", root+"/"+id, "").Code).To(Equal(404))
 	})
+
+	It("counts the rows inside a paged result, including none", func() {
+		type item struct{ ID string }
+		mux := http.NewServeMux()
+		for path, rows := range map[string][]item{"/three": {{"a"}, {"b"}, {"c"}}, "/none": nil} {
+			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = entity.ObserveOperation(r.Context(),
+					func() entity.OperationEvent { return entity.OperationEvent{Entity: "items", Verb: "list"} },
+					func() (any, error) { return entity.NewPagedResult(rows, 10, 0, int64(len(rows))), nil })
+			})
+		}
+		console := devtools.New(nil)
+		defer console.Close()
+		console.RegisterRoutes(mux)
+		handler := console.Middleware(mux)
+		detail := func(path string) string {
+			r := httptest.NewRequest("GET", path, nil)
+			r.Header.Set("X-Debug-Level", "debug")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			w2 := httptest.NewRecorder()
+			handler.ServeHTTP(w2, httptest.NewRequest("GET", "/api/v1/devtools/records/"+w.Header().Get("X-Debug-Id"), nil))
+			return w2.Body.String()
+		}
+		Expect(detail("/three")).To(And(ContainSubstring(`"rows":3`), Not(ContainSubstring(`"rows":1`))))
+		Expect(detail("/none")).To(And(ContainSubstring(`"rows":0`), Not(ContainSubstring(`"rows":1`))))
+	})
+
+	It("answers HEAD on the stream without opening it", func() {
+		console := devtools.New(nil)
+		defer console.Close()
+		mux := http.NewServeMux()
+		console.RegisterRoutes(mux)
+		w := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			mux.ServeHTTP(w, httptest.NewRequest("HEAD", "/api/v1/devtools/stream", nil))
+		}()
+		Eventually(done).WithTimeout(3 * time.Second).Should(BeClosed())
+		Expect(w.Header().Get("Content-Type")).To(Equal("text/event-stream"))
+		Expect(w.Body.String()).To(BeEmpty())
+	})
+
+	It("releases a stream blocked on a stalled client when the console closes", func() {
+		mux := http.NewServeMux()
+		router := route.NewRouter(mux)
+		router.RawFunc("GET /items", func(w http.ResponseWriter, r *http.Request) {}, route.Meta{Entity: "items", Verb: "list"})
+		console := devtools.New(nil)
+		defer console.Close()
+		console.RegisterRoutes(mux)
+		r := httptest.NewRequest("GET", "/items", nil)
+		r.Header.Set("X-Debug-Level", "debug")
+		console.Middleware(router).ServeHTTP(httptest.NewRecorder(), r)
+
+		w := &stalledWriter{header: http.Header{}, released: make(chan struct{})}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/devtools/stream", nil))
+		}()
+		Eventually(w.writes.Load).WithTimeout(3 * time.Second).Should(BeNumerically(">=", 2))
+		console.Close()
+		Eventually(done).WithTimeout(3 * time.Second).Should(BeClosed())
+	})
 })
+
+// stalledWriter accepts the first write, then blocks every later one the way a
+// client that stopped reading does, until a write deadline in the past is set.
+type stalledWriter struct {
+	header   http.Header
+	writes   atomic.Int64
+	released chan struct{}
+	once     sync.Once
+}
+
+func (w *stalledWriter) Header() http.Header { return w.header }
+func (w *stalledWriter) WriteHeader(int)     {}
+func (w *stalledWriter) Flush()              {}
+func (w *stalledWriter) Write(b []byte) (int, error) {
+	if w.writes.Add(1) == 1 {
+		return len(b), nil
+	}
+	<-w.released
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (w *stalledWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.once.Do(func() { close(w.released) })
+	}
+	return nil
+}

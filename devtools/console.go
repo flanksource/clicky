@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/clicky/entity"
 	"github.com/flanksource/clicky/rpc"
@@ -88,9 +89,14 @@ func (rec *capture) observe(_ context.Context, e entity.OperationEvent) {
 	if e.Error != nil {
 		op.Error = "operation failed"
 	} else if e.Result != nil {
-		v := reflect.ValueOf(e.Result)
+		result := e.Result
+		if paged, ok := result.(api.Paged); ok {
+			result = paged.PageRows()
+		}
+		v := reflect.ValueOf(result)
 		switch v.Kind() {
-		case reflect.Slice, reflect.Array:
+		case reflect.Invalid:
+			case reflect.Slice, reflect.Array:
 			op.Rows = v.Len()
 		default:
 			op.Rows = 1
