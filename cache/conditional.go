@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"iter"
+	"math"
 	"time"
 
 	"github.com/flanksource/clicky/cache/internal/zset"
@@ -23,7 +25,7 @@ type Guard struct {
 }
 
 // Write is one key a ConditionalBatch sets or deletes. A set expires after
-// TTL, or at ExpireAt (PXAT) when that is set instead: exactly one of them.
+// TTL, or at ExpireAt (PXAT) when that is set instead.
 type Write struct {
 	Key      string
 	Value    []byte
@@ -40,34 +42,62 @@ func (w Write) expiresAt(now time.Time) time.Time {
 	return now.Add(w.TTL)
 }
 
-// ZWrite adds Members to the sorted set at Key (ZADD, replacing a member's
-// score) with the batch's writes, and then expires the set after TTL when it
-// is positive (PEXPIRE, replacing its expiry).
+// ZWrite removes and adds members to the sorted set at Key with the batch's
+// writes. A positive TTL replaces the set's expiry.
 type ZWrite struct {
 	Key     string
 	Members map[string]float64
+	Remove  []string
 	TTL     time.Duration
 }
 
 // MaxConditionalOps bounds a ConditionalBatch: its guards, writes and
-// sorted-set writes together.
+// sorted-set writes and change logs together.
 const MaxConditionalOps = 256
 
 type ConditionalBatch struct {
 	Guards []Guard
 	Writes []Write
 	// ZWrites apply with Writes, only when every guard holds.
-	ZWrites []ZWrite
-	Changes *ChangeBatch
+	ZWrites       []ZWrite
+	Changes       *ChangeBatch
+	ChangeBatches []ChangeBatch
+}
+
+func (b ConditionalBatch) ChangeLogs() iter.Seq[ChangeBatch] {
+	return func(yield func(ChangeBatch) bool) {
+		if b.Changes != nil && !yield(*b.Changes) {
+			return
+		}
+		for _, batch := range b.ChangeBatches {
+			if !yield(batch) {
+				return
+			}
+		}
+	}
 }
 
 func (b ConditionalBatch) Validate() error {
-	if len(b.Guards) == 0 || len(b.Writes) == 0 || len(b.Guards)+len(b.Writes)+len(b.ZWrites) > MaxConditionalOps {
+	ops := len(b.Guards) + len(b.Writes) + len(b.ZWrites) + len(b.ChangeBatches)
+	if b.Changes != nil {
+		ops++
+	}
+	if len(b.Guards) == 0 || len(b.Writes) == 0 || ops > MaxConditionalOps {
 		return fmt.Errorf("conditional batch requires guards and writes, with at most %d operations", MaxConditionalOps)
 	}
 	for _, z := range b.ZWrites {
-		if z.Key == "" || len(z.Members) == 0 || z.TTL < 0 {
+		if z.Key == "" || len(z.Members)+len(z.Remove) == 0 || z.TTL < 0 {
 			return fmt.Errorf("conditional sorted-set write requires a key, members and a non-negative TTL")
+		}
+		for _, score := range z.Members {
+			if math.IsNaN(score) {
+				return fmt.Errorf("conditional sorted-set write %q has a NaN score", z.Key)
+			}
+		}
+		for _, write := range b.Writes {
+			if write.Key == z.Key {
+				return fmt.Errorf("sorted-set key cannot also be a string write")
+			}
 		}
 	}
 	for _, guard := range b.Guards {
@@ -80,18 +110,37 @@ func (b ConditionalBatch) Validate() error {
 			return fmt.Errorf("conditional write requires a key and, for SET, either a positive TTL or an ExpireAt")
 		}
 	}
-	if b.Changes != nil {
-		if err := b.Changes.Validate(); err != nil {
+	return b.validateChangeLogs()
+}
+
+func (b ConditionalBatch) validateChangeLogs() error {
+	var seen map[string]struct{}
+	if len(b.ChangeBatches) > 0 {
+		seen = make(map[string]struct{}, len(b.ChangeBatches)+1)
+	}
+	for changes := range b.ChangeLogs() {
+		if err := changes.Validate(); err != nil {
 			return err
 		}
+		if seen != nil {
+			if _, exists := seen[changes.Key]; exists {
+				return fmt.Errorf("duplicate change log %q", changes.Key)
+			}
+			seen[changes.Key] = struct{}{}
+		}
 		for _, guard := range b.Guards {
-			if guard.Key == b.Changes.Key {
+			if guard.Key == changes.Key {
 				return fmt.Errorf("change log key cannot also be a guard")
 			}
 		}
 		for _, write := range b.Writes {
-			if write.Key == b.Changes.Key {
+			if write.Key == changes.Key {
 				return fmt.Errorf("change log key cannot also be a string write")
+			}
+		}
+		for _, z := range b.ZWrites {
+			if z.Key == changes.Key {
+				return fmt.Errorf("change log key cannot also be a sorted-set write")
 			}
 		}
 	}
@@ -121,10 +170,19 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 			return false, nil
 		}
 	}
-	if batch.Changes != nil {
-		if err := m.appendChanges(*batch.Changes, now); err != nil {
+	for changes := range batch.ChangeLogs() {
+		if err := m.checkChangeLog(changes.Key, now); err != nil {
 			return false, err
 		}
+	}
+	for _, z := range batch.ZWrites {
+		m.dropIfExpiredAt(z.Key, now)
+		if _, ok := m.strings[z.Key]; ok || m.changes[z.Key] != nil {
+			return false, fmt.Errorf("sorted-set key %q holds a different type", z.Key)
+		}
+	}
+	for changes := range batch.ChangeLogs() {
+		m.appendValidatedChanges(changes)
 	}
 	for _, write := range batch.Writes {
 		delete(m.zsets, write.Key)
@@ -145,10 +203,15 @@ func (m *memory) Apply(ctx context.Context, batch ConditionalBatch) (bool, error
 
 // applyZWrite adds z's members and sets its expiry. Caller holds m.mu.
 func (m *memory) applyZWrite(z ZWrite, now time.Time) {
-	m.dropIfExpiredAt(z.Key, now)
-	delete(m.strings, z.Key)
-	delete(m.changes, z.Key)
 	set := m.zsets[z.Key]
+	for _, member := range z.Remove {
+		delete(set, member)
+	}
+	if len(set)+len(z.Members) == 0 {
+		delete(m.zsets, z.Key)
+		delete(m.expiry, z.Key)
+		return
+	}
 	if set == nil {
 		set = make(zset.Members, len(z.Members))
 		m.zsets[z.Key] = set

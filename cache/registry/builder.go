@@ -9,6 +9,7 @@ import (
 
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/internal/query"
+	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 
 // RowsFunc yields the rows the caller in ctx may read, for the registry to
@@ -123,13 +124,16 @@ func (b *ResourceBuilder[T]) Build() (Resource, error) {
 		inspect: b.inspect,
 		info:    ResourceInfo{Name: name, Type: reflect.TypeFor[T](), Lookup: b.lookup != nil, Changes: b.changes != nil},
 		rows: func(ctx context.Context, q query.Query) (query.Result, error) {
+			stopRows := rpchttp.TrackUnmeasured(ctx, "query.rows")
 			seq, err := rows(ctx, Request{q: q})
+			stopRows()
 			if err != nil {
 				return query.Result{}, err
 			}
 			if seq == nil {
 				return query.Result{}, fmt.Errorf("cache resource %q returned a nil row iterator", name)
 			}
+			defer rpchttp.TrackUnmeasured(ctx, "query.evaluate")()
 			return query.Run(ctx, q, seq)
 		},
 		changes: b.changes,
