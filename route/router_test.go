@@ -160,6 +160,28 @@ func TestRawRouteKeepsHijackReachable(t *testing.T) {
 	assert.True(t, recorder.hijacked)
 }
 
+// unwrapOnly hides every optional interface of the writer it wraps and exposes
+// it only through Unwrap, as a middleware's status recorder does.
+type unwrapOnly struct{ inner http.ResponseWriter }
+
+func (u *unwrapOnly) Header() http.Header         { return u.inner.Header() }
+func (u *unwrapOnly) Write(b []byte) (int, error) { return u.inner.Write(b) }
+func (u *unwrapOnly) WriteHeader(code int)        { u.inner.WriteHeader(code) }
+func (u *unwrapOnly) Unwrap() http.ResponseWriter { return u.inner }
+
+func TestRawRouteReachesAHijackerBehindAnUnwrapChain(t *testing.T) {
+	router := NewRouter(http.NewServeMux())
+	router.RawFunc("GET /arthas/proxy/{rest...}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err, "a middleware wrapper must not hide the connection from the route")
+	}, Meta{Entity: "arthas", Verb: "proxy"})
+
+	inner := &hijackRecorder{ResponseRecorder: httptest.NewRecorder()}
+	router.ServeHTTP(&unwrapOnly{inner: inner}, httptest.NewRequest(http.MethodGet, "/arthas/proxy/anything", nil))
+
+	assert.True(t, inner.hijacked)
+}
+
 func TestUnobservedRawRouteAllocatesNothingExtra(t *testing.T) {
 	router := NewRouter(http.NewServeMux())
 	router.RawFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {}, Meta{Entity: "health", Verb: "get", ReadOnly: true})

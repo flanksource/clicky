@@ -41,7 +41,7 @@ func (c *Collection[T]) inspect(ctx context.Context, opts ResourceOptions[T]) ([
 
 func (c *Collection[T]) inspectScope(ctx context.Context, scope string) (registry.ScopeStats, error) {
 	stats := c.Stats(scope)
-	h := stats.Hits
+	h, elapsed := c.hitSnapshot(scope)
 	out := registry.ScopeStats{Scope: scope, Source: h.Source, Misses: h.Miss, HitRate: h.Ratio,
 		Queries: map[string]int64{"l0": h.QueryL0, "partial": h.QueryPartial, "source": h.QuerySource, "index": h.QueryIndex}}
 	out.Tiers[0] = registry.TierStats{Tier: "L0", Disabled: !c.opts.Prewarm.enabled(), Hits: h.L0, Entries: stats.Warm.Reached.Count, Bytes: stats.Warm.Reached.Bytes}
@@ -56,7 +56,7 @@ func (c *Collection[T]) inspectScope(ctx context.Context, scope string) (registr
 		t.Attempts = attempts
 		if t.Hits > 0 {
 			t.HitRate = float64(t.Hits) / float64(attempts)
-			t.MeanMs = float64(c.counters(scope).elapsed[i].Load()) / float64(time.Millisecond) / float64(t.Hits)
+			t.MeanMs = float64(elapsed[i]) / float64(time.Millisecond) / float64(t.Hits)
 		}
 		attempts -= t.Hits
 	}

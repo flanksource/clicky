@@ -152,9 +152,5 @@ func (w *routeWriter) Flush() {
 }
 
 func (w *routeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("underlying ResponseWriter does not support hijacking")
-	}
-	return hijacker.Hijack()
+	return http.NewResponseController(w.ResponseWriter).Hijack()
 }

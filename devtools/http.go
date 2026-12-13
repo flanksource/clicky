@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -107,10 +108,20 @@ func (c *Console) read(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"records": rows})
 		return
 	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "text/event-stream")
+		return
+	}
 	stream := sse.NewWriter(w)
 	if stream.Ping() != nil {
 		return
 	}
+	// A stalled client blocks the synchronous write below, so cancellation
+	// (including Console.Close) must expire the write deadline to release it.
+	// Registered after the first frame, which lifts the deadline: an already
+	// cancelled context fires this at once.
+	controller := http.NewResponseController(w)
+	defer context.AfterFunc(r.Context(), func() { _ = controller.SetWriteDeadline(time.Now()) })()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {

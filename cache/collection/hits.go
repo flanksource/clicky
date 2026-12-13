@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -48,10 +49,12 @@ const (
 	answeredIndex
 )
 
-// hitCounters are one scope's Hits as atomic counters.
+// hitCounters are one scope's Hits. A Get's elapsed time and its count move
+// together under mu, so a snapshot never pairs a time with another Get's count.
 type hitCounters struct {
-	elapsed [tierMiss + 1]atomic.Int64
-	gets    [tierMiss + 1]atomic.Int64
+	mu      sync.Mutex
+	elapsed [tierMiss + 1]time.Duration
+	gets    [tierMiss + 1]int64
 	queries [answeredIndex + 1]atomic.Int64
 }
 
@@ -66,8 +69,11 @@ func (c *Collection[T]) counters(scope string) *hitCounters {
 
 func (c *Collection[T]) countGet(scope string, served tier, start time.Time) {
 	h := c.counters(scope)
-	h.elapsed[served].Add(int64(time.Since(start)))
-	h.gets[served].Add(1)
+	elapsed := time.Since(start)
+	h.mu.Lock()
+	h.elapsed[served] += elapsed
+	h.gets[served]++
+	h.mu.Unlock()
 }
 
 func (c *Collection[T]) countQuery(scopes []string, by answer) {
@@ -78,19 +84,29 @@ func (c *Collection[T]) countQuery(scopes []string, by answer) {
 
 // hitsOf reads scope's counters; a scope never read reports zeros.
 func (c *Collection[T]) hitsOf(scope string) Hits {
+	out, _ := c.hitSnapshot(scope)
+	return out
+}
+
+// hitSnapshot reads scope's counters with the time each tier spent serving the
+// Gets counted in them, taken together.
+func (c *Collection[T]) hitSnapshot(scope string) (Hits, [tierMiss + 1]time.Duration) {
 	v, ok := c.hits.Load(scope)
 	if !ok {
-		return Hits{}
+		return Hits{}, [tierMiss + 1]time.Duration{}
 	}
 	h := v.(*hitCounters)
+	h.mu.Lock()
+	gets, elapsed := h.gets, h.elapsed
+	h.mu.Unlock()
 	out := Hits{
-		L0: h.gets[tierL0].Load(), L1: h.gets[tierL1].Load(), L2: h.gets[tierL2].Load(),
-		Source: h.gets[tierSource].Load(), Miss: h.gets[tierMiss].Load(),
+		L0: gets[tierL0], L1: gets[tierL1], L2: gets[tierL2],
+		Source: gets[tierSource], Miss: gets[tierMiss],
 		QueryL0: h.queries[answeredL0].Load(), QueryPartial: h.queries[answeredPartial].Load(),
 		QuerySource: h.queries[answeredSource].Load(), QueryIndex: h.queries[answeredIndex].Load(),
 	}
 	if total := out.L0 + out.L1 + out.L2 + out.Source + out.Miss; total > 0 {
 		out.Ratio = float64(out.L0+out.L1+out.L2) / float64(total)
 	}
-	return out
+	return out, elapsed
 }
