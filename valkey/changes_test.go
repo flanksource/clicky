@@ -13,6 +13,26 @@ import (
 )
 
 var _ = Describe("Valkey changelog", func() {
+	It("reports a trimmed origin when resuming an empty stream snapshot", func(ctx SpecContext) {
+		client, server := newClient()
+		DeferCleanup(server.Close)
+		DeferCleanup(client.Close)
+		store := valkey.NewStore(client).(cache.ChangeStore)
+		const stream = "empty-snapshot"
+		read := cache.ChangeRead{Key: stream, Limit: 3, FromEmpty: true}
+		Expect(store.ReadChanges(ctx, read)).To(BeEmpty())
+		batch := cache.ChangeBatch{Key: stream, Limit: 1, Events: []cache.Change{{Kind: cache.Added, Key: "first", At: base}}}
+		Expect(store.AppendChanges(ctx, batch)).To(Succeed())
+		page, err := store.ReadChanges(ctx, read)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page).To(HaveLen(1))
+		Expect(page[0].Change.Key).To(Equal("first"))
+		batch.Events[0].Key = "trimmed"
+		Expect(store.AppendChanges(ctx, batch)).To(Succeed())
+		_, err = store.ReadChanges(ctx, read)
+		Expect(err).To(MatchError(cache.ErrChangeCursorExpired))
+	})
+
 	It("commits guarded changes atomically and replays them across store adapters", func(ctx SpecContext) {
 		address := os.Getenv("CLICKY_TEST_REDIS_ADDRESS")
 		if address == "" {
