@@ -90,7 +90,7 @@ Every request visits every row the resource yields, to count `Total`. Keep row s
 
 ## Subscribe to changes
 
-`GET {prefix}/{resource}/changes` streams the resource's change feed as server-sent events. Each event is named after its kind, `added`, `updated` or `removed`. A collection resource leaves out its `touched` access events. It turns each [`DropScope`](/cache/collection-lifetimes/#drop-a-scope) batch into one `removed` event per record, without a revision, and skips the event that names the whole scope. The removals from one batch share its cursor, so a client that reconnects partway through resumes after the whole batch. Its data includes the cursor, key, time and, when available, the revision:
+`GET {prefix}/{resource}/changes` streams the resource's change feed as server-sent events. Each event is named after its kind, `added`, `updated` or `removed`. A collection resource leaves out its `touched` access events. An unpartitioned collection turns each [`DropScope`](/cache/collection-lifetimes/#drop-a-scope) batch into one `removed` event per record, without a revision, and skips the event that names the whole scope. The removals from one batch share its cursor, so a client that reconnects partway through resumes after the whole batch. Each SSE `id` carries the cursor. The JSON data contains the change key, time and, when available, the revision.
 
 ```js
 const events = new EventSource('/cache-data/repos/changes');
@@ -106,6 +106,18 @@ events.addEventListener('reset', () => {
 });
 ```
 
-A new connection starts at the earliest retained event. `EventSource` reconnects with `Last-Event-ID`, and a server-rendered page that already has a cursor can pass `?after=<cursor>` to resume from it. The stream polls the feed every 250ms and sends a heartbeat every 15s. If the cursor has fallen outside retention, the endpoint answers 410 on connect, or sends `reset` on an open stream. Refetch the resource and subscribe again to recover.
+A new connection starts at the earliest retained event. `EventSource` reconnects with `Last-Event-ID`, and a page that already has a cursor can pass `?after=<cursor>` to resume from it. `GET {prefix}/{resource}` captures `X-Change-Cursor` before reading rows. `HEAD {prefix}/{resource}/changes` captures the current tail for a client that only needs changes from now on. The stream polls the feed every 250ms and sends a heartbeat every 15s. If an unpartitioned cursor falls outside retention, the endpoint answers 410 on connect or sends `reset` on an open stream. Refetch the resource and subscribe again to recover.
 
 Collections and SWR caches produce these events automatically. Other producers can call `ChangeLog.AppendChanges` with `cache.Change` values. The Valkey adapter keeps changelogs in Redis Streams, shared by every process, and `cache.NewMemory` keeps them in process.
+
+### Partitioned collections
+
+Set `collection.Options.Partitioned` when opening a collection whose scopes have separate permissions. Supply a `Scopes` resolver when exposing that collection. Add `AuthorizationRevision` when a `Visible` or `Match` predicate restricts rows. Its value identifies the caller's current visibility policy within those scopes and should change when those permissions change.
+
+```go
+err := registry.NewResource[Repo]("repos").
+	From(repos.Resource(collection.ResourceOptions[Repo]{Scopes: readableRepoScopes})).
+	Register()
+```
+
+The registry sends one opaque cursor covering all authorized scopes. Each scope's log is ordered independently. A partitioned `DropScope` records individual removals with distinct positions. On a retention gap, `reset` carries `{"scope":"…","reason":"expired"}` and the other scopes retain their positions. When permissions change, `reset` carries `{"reason":"permissions"}`. Clear rows cached under the former permissions and fetch a fresh snapshot before subscribing again. A keyless `visibility` reset means a row predicate prevents the feed from identifying the affected record safely.
