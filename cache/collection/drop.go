@@ -65,8 +65,10 @@ func (c *Collection[T]) detachScope(ctx context.Context, scope string) ([]string
 	if err != nil {
 		return nil, fmt.Errorf("collection %s: list scope %q: %w", c.opts.Namespace, scope, err)
 	}
-	keys := []string{c.membersKey(scope), c.refKey(scope), c.snapshotKey(scope, ""), c.snapshotKey(scope, ":cursor"),
-		c.snapshotKey(scope, ":writer"), c.refreshLeaseKey(scope), c.watermarkKey(scope)}
+	// Remove membership before revoking the lease so a new writer cannot
+	// publish while we delete the previous writer's snapshot.
+	keys := []string{c.membersKey(scope), c.snapshotKey(scope, ":writer"), c.snapshotKey(scope, ""), c.snapshotKey(scope, ":cursor"),
+		c.refKey(scope), c.refreshLeaseKey(scope), c.watermarkKey(scope)}
 	if c.tracksViews() {
 		keys = append(keys, c.accessKey(scope))
 	}

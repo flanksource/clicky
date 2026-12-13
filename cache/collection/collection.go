@@ -78,6 +78,8 @@ type Options[T any] struct {
 	Expiry *Anchor[T]
 	// Codec serializes records; the default is JSON compressed with zstd.
 	Codec Codec[T]
+	// Equal compares source snapshots for change publication. Nil compares encoded values.
+	Equal func(T, T) bool
 	// Indexes add derived indexes to the ones `index:` tags declare.
 	Indexes []Index[T]
 	// ChangeRetention is how many changelog events L2 keeps.

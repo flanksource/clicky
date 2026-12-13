@@ -132,6 +132,66 @@ var _ = Describe("Source read-through", func() {
 		Expect(o.reads.Load()).To(Equal(int32(1)))
 	})
 
+	It("keeps an explicit refresh when an older cold read finishes later", func(ctx SpecContext) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		older := h.open(func(opts *Options[run]) {
+			opts.Source = func(context.Context, Key) (run, error) {
+				close(entered)
+				<-release
+				return first, nil
+			}
+		})
+		latest := first
+		latest.Status = "completed"
+		writer := h.open(withSource(newOrigin(latest), 0))
+		done := make(chan run, 1)
+		go func() {
+			defer GinkgoRecover()
+			got, err := older.Get(ctx, key)
+			Expect(err).NotTo(HaveOccurred())
+			done <- got
+		}()
+		Eventually(entered).Should(BeClosed())
+		Expect(writer.Refresh(ctx, key)).To(Succeed())
+		release <- struct{}{}
+		Eventually(done).Should(Receive(Equal(latest)))
+		reader := h.open()
+		Expect(reader.Get(ctx, key)).To(Equal(latest))
+	})
+
+	It("keeps the explicit result when an older selective response finishes later", func(ctx SpecContext) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		latest := first
+		latest.Status = "completed"
+		reader := h.open(func(opts *Options[run]) {
+			opts.Prewarm = Prewarm{All: true, Batch: 8}
+			opts.Source = func(ctx context.Context, _ Key) (run, error) {
+				Expect(SourceReason(ctx)).To(Equal(LoadRefresh))
+				return latest, nil
+			}
+			opts.SourceMany = func(ctx context.Context, _ string, _ []string) ([]run, error) {
+				Expect(SourceReason(ctx)).To(Equal(LoadScheduled))
+				close(entered)
+				<-release
+				return nil, nil
+			}
+		})
+		Expect(reader.Put(ctx, first)).To(Succeed())
+		done := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			_, err := reader.refreshSelective(ctx, key.Scope, []string{key.ID})
+			done <- err
+		}()
+		Eventually(entered).Should(BeClosed())
+		Expect(reader.Refresh(ctx, key)).To(Succeed())
+		release <- struct{}{}
+		Eventually(done).Should(Receive(Succeed()))
+		Expect(reader.Get(ctx, key)).To(Equal(latest))
+	})
+
 	It("refreshes changed records, deletes gone ones and leaves unchanged ones silent", func() {
 		o := newOrigin(first)
 		c := h.open(withSource(o, 0))
@@ -169,6 +229,19 @@ var _ = Describe("Source read-through", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(reader.Refresh(ctx, key)).To(Succeed())
 		Expect(reader.tail(ctx)).To(Equal(tail))
+	})
+
+	It("rejects a snapshot update after revalidating the record unchanged", func(ctx SpecContext) {
+		c := h.open(withSource(newOrigin(first), 0))
+		Expect(c.Put(ctx, first)).To(Succeed())
+		changes := recordChanges(c)
+		snapshot, update, err := c.UpdateSnapshot(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Refresh(ctx, key)).To(Succeed())
+		snapshot.Status = "stale"
+		Expect(update(snapshot)).To(BeFalse())
+		Expect(c.Get(ctx, key)).To(Equal(first))
+		Expect(changes()).To(BeEmpty())
 	})
 
 	It("serves the held record and refreshes it in the background after RefreshAfter", func() {
