@@ -12,24 +12,27 @@ import (
 	"github.com/flanksource/clicky/api"
 )
 
-// prettyWithLogsAfter renders the task's status line with buffered entries
-// newer than after and returns the latest sequence seen by the renderer.
-// Caller must hold t.mu.
-func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64) {
+// prettyResult returns the result's own rendering, including intentionally empty results.
+// Caller holds t.mu.
+func (t *Task) prettyResult() (api.Text, bool) {
 	if pretty, ok := t.result.(api.PrettyShort); ok {
 		rv := reflect.ValueOf(pretty)
 		if rv.Kind() != reflect.Pointer || (!rv.IsNil() && rv.Pointer() != reflect.ValueOf(t).Pointer()) {
-			return api.Text{}.Add(pretty.PrettyShort()), after
+			return api.Text{}.Add(pretty.PrettyShort()), true
 		}
 	}
 
 	if pretty, ok := t.result.(api.Pretty); ok {
 		rv := reflect.ValueOf(pretty)
 		if rv.Kind() != reflect.Pointer || (!rv.IsNil() && rv.Pointer() != reflect.ValueOf(t).Pointer()) {
-			return pretty.Pretty(), after
+			return pretty.Pretty(), true
 		}
 	}
 
+	return api.Text{}, false
+}
+
+func (t *Task) taskTitle() api.Text {
 	var text api.Text
 
 	duration := t.getDuration()
@@ -73,7 +76,17 @@ func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64
 			t.status = StatusPending
 		}
 	}
-	text = t.status.Apply(text)
+	return t.status.Apply(text)
+}
+
+// prettyWithLogsAfter renders the task's status line with buffered entries
+// newer than after and returns the latest sequence seen by the renderer.
+// Caller must hold t.mu.
+func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64) {
+	if result, ok := t.prettyResult(); ok {
+		return result, after
+	}
+	text := t.taskTitle()
 
 	level := t.ctx.Logger.GetLevel()
 	// Add logs as children if present from bufferedLogger
@@ -93,22 +106,9 @@ func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64
 		text = api.Text{}.Add(text)
 	}
 	for _, log := range bufferedLogs {
-		if level < log.Level {
+		style := t.logStyle(log.Level, level)
+		if style == "" {
 			continue
-		}
-		// Hide info logs when task completed successfully and log level is Info (0) or higher
-		if t.status == StatusSuccess && level <= logger.Info && log.Level == logger.Info {
-			continue
-		}
-		var logStyle string
-
-		switch log.Level {
-		case logger.Error:
-			logStyle = "text-red-600"
-		case logger.Warn:
-			logStyle = "text-yellow-600"
-		default:
-			logStyle = "text-gray-400"
 		}
 
 		message := log.Message
@@ -117,11 +117,25 @@ func (t *Task) prettyWithLogsAfter(after uint64, preview bool) (api.Text, uint64
 		}
 		text.Children = append(text.Children, api.Text{
 			Content: "\n" + message,
-			Style:   logStyle,
+			Style:   style,
 		})
 	}
 
 	return text, lastSeq
+}
+
+func (t *Task) logStyle(level, verbosity logger.LogLevel) string {
+	if level > verbosity || (t.status == StatusSuccess && verbosity <= logger.Info && level == logger.Info) {
+		return ""
+	}
+	switch level {
+	case logger.Error:
+		return "text-red-600"
+	case logger.Warn:
+		return "text-yellow-600"
+	default:
+		return "text-gray-400"
+	}
 }
 
 func logPreview(logs []logger.BufferedLogEntry, level logger.LogLevel) []logger.BufferedLogEntry {

@@ -51,14 +51,18 @@ type HubOptions struct {
 	Build string
 	// Prefix is the path the hub's routes live under. Default DefaultPrefix.
 	Prefix string
+	// Identity binds a connection to a stable authenticated tenant and principal.
+	// An empty identity denies opening a connection.
+	Identity func(*http.Request) string
 }
 
 // Hub tracks the open events connections of one handler tree. mux resolves a
 // sub's path to a registered route; root is the full top-level handler
 // (middlewares included) the sub is served through.
 type Hub struct {
-	build  string
-	prefix string
+	build    string
+	prefix   string
+	identity func(*http.Request) string
 
 	mu    sync.Mutex
 	mux   *http.ServeMux
@@ -68,9 +72,10 @@ type Hub struct {
 
 // hubConn is one open events response and the subs multiplexed onto it.
 type hubConn struct {
-	id     string
-	ctx    context.Context
-	cancel context.CancelFunc
+	id       string
+	identity string
+	ctx      context.Context
+	cancel   context.CancelFunc
 
 	writeMu sync.Mutex
 	w       http.ResponseWriter
@@ -102,7 +107,7 @@ func NewHub(opts HubOptions) *Hub {
 	if !strings.HasPrefix(opts.Prefix, "/") || strings.HasSuffix(opts.Prefix, "/") {
 		panic(fmt.Sprintf("sse: HubOptions.Prefix %q must start with / and not end with /", opts.Prefix))
 	}
-	return &Hub{build: opts.Build, prefix: opts.Prefix, conns: map[string]*hubConn{}}
+	return &Hub{build: opts.Build, prefix: opts.Prefix, identity: opts.Identity, conns: map[string]*hubConn{}}
 }
 
 // Register mounts the hub routes on mux. root must be the handler the server
@@ -126,6 +131,14 @@ func (h *Hub) Register(mux *http.ServeMux, root http.Handler) {
 }
 
 func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
+	var identity string
+	if h.identity != nil {
+		identity = h.identity(r)
+		if identity == "" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
@@ -140,7 +153,7 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
-	conn := &hubConn{id: uuid.NewString(), ctx: ctx, cancel: cancel, w: w, flusher: flusher, subs: map[string]*hubSub{}}
+	conn := &hubConn{id: uuid.NewString(), identity: identity, ctx: ctx, cancel: cancel, w: w, flusher: flusher, subs: map[string]*hubSub{}}
 	h.mu.Lock()
 	h.conns[conn.id] = conn
 	h.mu.Unlock()
@@ -186,11 +199,14 @@ func (h *Hub) closeConn(conn *hubConn) {
 	conn.wg.Wait()
 }
 
-func (h *Hub) lookup(id string) (*hubConn, bool) {
+func (h *Hub) lookup(r *http.Request) (*hubConn, bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	conn, ok := h.conns[id]
-	return conn, ok
+	conn, ok := h.conns[r.PathValue("conn")]
+	h.mu.Unlock()
+	if !ok || (h.identity != nil && conn.identity != h.identity(r)) {
+		return nil, false
+	}
+	return conn, true
 }
 
 // hubHello is the payload of the __hello frame.
@@ -207,7 +223,7 @@ type hubSubRequest struct {
 }
 
 func (h *Hub) handleSubscribe(w http.ResponseWriter, r *http.Request) {
-	conn, ok := h.lookup(r.PathValue("conn"))
+	conn, ok := h.lookup(r)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, fmt.Errorf("unknown events connection %q", r.PathValue("conn")))
 		return
@@ -247,7 +263,7 @@ func (h *Hub) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
-	conn, ok := h.lookup(r.PathValue("conn"))
+	conn, ok := h.lookup(r)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, fmt.Errorf("unknown events connection %q", r.PathValue("conn")))
 		return

@@ -55,8 +55,18 @@ type timingTotal struct {
 // Timings is a request-scoped, insertion-ordered accumulator of named metrics.
 type Timings struct {
 	mu      sync.Mutex
+	started time.Time
 	order   []string
 	metrics map[string]*timingTotal
+	elapsed time.Duration
+}
+
+// RecordRequestSetup accounts for routing and middleware up to entry into
+// a handler, excluding any phases already recorded by the middleware.
+func RecordRequestSetup(ctx context.Context) {
+	if t, ok := TimingsFromContext(ctx); ok && !t.started.IsZero() {
+		t.add(TimingMetric{Name: "request.setup", Duration: max(0, time.Since(t.started)-t.recordedDuration())})
+	}
 }
 
 // WithTimings returns a context carrying a fresh accumulator and the accumulator
@@ -95,6 +105,27 @@ func Track(ctx context.Context, name string) func() {
 	}
 }
 
+// TrackUnmeasured measures the part of a synchronous phase not already reported
+// by its calls. Overlapping measurements inside the phase can reduce it to zero.
+func TrackUnmeasured(ctx context.Context, name string) func() {
+	t, ok := TimingsFromContext(ctx)
+	if !ok {
+		return func() {}
+	}
+	previous := t.recordedDuration()
+	started := time.Now()
+	return func() {
+		elapsed := time.Since(started)
+		t.add(TimingMetric{Name: name, Duration: max(0, elapsed-(t.recordedDuration()-previous))})
+	}
+}
+
+func (t *Timings) recordedDuration() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.elapsed
+}
+
 func (t *Timings) add(metric TimingMetric) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -105,6 +136,7 @@ func (t *Timings) add(metric TimingMetric) {
 		t.order = append(t.order, metric.Name)
 	}
 	total.duration += metric.Duration
+	t.elapsed += metric.Duration
 	for _, counter := range metric.Counters {
 		current, seen := total.counters[counter.Name]
 		if !seen {

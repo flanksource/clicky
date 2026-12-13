@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/flanksource/commons/text"
 
 	"github.com/flanksource/clicky/api"
@@ -86,13 +87,12 @@ func (tm *Manager) Pretty() api.Text {
 // capture isn't a black hole until the stop flush.
 func (tm *Manager) renderLiveText() api.Text {
 	tasks := tm.snapshotTasks()
-	var text api.Text
-	if r := tm.getLiveRenderer(); r != nil {
-		text = r.RenderLive(tasks)
-	} else {
-		text = tm.prettyFromTasks(tasks)
+	r := tm.getLiveRenderer()
+	if r == nil {
+		return tm.liveTasks(tasks, tm.viewport().height)
 	}
-	if tail := tm.captureTailText(tasks); tail.Content != "" {
+	text := r.RenderLive(tasks)
+	if tail := tm.captureTailText(tasks, captureTailLines); tail.Content != "" {
 		text.Children = append(text.Children, tail)
 	}
 	return text
@@ -104,7 +104,7 @@ func (tm *Manager) renderLiveText() api.Text {
 // free of lines StopCapturingOutput is about to replay in full, and the
 // header's "last N of M" total includes lines already dropped by the
 // bounded buffer.
-func (tm *Manager) captureTailText(tasks []*Task) api.Text {
+func (tm *Manager) captureTailText(tasks []*Task, limit int) api.Text {
 	running := false
 	for _, t := range tasks {
 		if t.Status() == StatusRunning {
@@ -119,7 +119,7 @@ func (tm *Manager) captureTailText(tasks []*Task) api.Text {
 	tm.bufferMutex.Lock()
 	capturing := tm.capturingOutput
 	total := tm.outputDropped + len(tm.outputBuffer)
-	n := min(captureTailLines, len(tm.outputBuffer))
+	n := min(limit, len(tm.outputBuffer))
 	entries := make([]OutputEntry, n)
 	copy(entries, tm.outputBuffer[len(tm.outputBuffer)-n:])
 	tm.bufferMutex.Unlock()
@@ -288,11 +288,16 @@ func plainSummaryText(tasks []*Task) api.Text {
 // stopped, scrollback can hold everything, and clipping failed tasks at
 // exit hides exactly what the user needs most.
 func (tm *Manager) interactiveRender(lastLines int, final bool) int {
-	rendered := tm.renderLiveText()
+	size := tm.viewport()
+	var rendered api.Text
 	if final {
 		if renderer := tm.getLiveRenderer(); renderer != nil {
 			rendered = renderer.RenderFinal(tm.snapshotTasks())
+		} else {
+			rendered = tm.Pretty()
 		}
+	} else {
+		rendered = tm.renderLiveText()
 	}
 	var out string
 	if tm.noColor.Load() {
@@ -302,7 +307,7 @@ func (tm *Manager) interactiveRender(lastLines int, final bool) int {
 	}
 
 	if !final {
-		out = lipgloss.NewStyle().MaxHeight(api.GetTerminalLines()).Render(out)
+		out = size.fit(strings.TrimRight(out, " \n"))
 	}
 
 	// Strip trailing whitespace that lipgloss adds for line normalization.
@@ -329,7 +334,9 @@ func (tm *Manager) interactiveRender(lastLines int, final bool) int {
 		output.ClearLines(lastLines)
 		fmt.Fprint(output, "\r")
 	}
+	reserve := lastLines < 0
 	if tm.logSerializer != nil {
+		reserve = reserve || tm.logSerializer.pending.Len() > 0
 		tm.logSerializer.FlushPending()
 	}
 	// Write content through the renderer's Output, which holds the original
@@ -339,6 +346,11 @@ func (tm *Manager) interactiveRender(lastLines int, final bool) int {
 	// buffer and gets flushed at shutdown, stripping the clears from the
 	// content and leaving every rendered frame stacked in the final output.
 	if out != "" {
+		if reserve && !final {
+			// Scroll prior output into history before homing. Clearing the
+			// screen or entering the alternate buffer would hide it.
+			fmt.Fprint(output, strings.Repeat("\n", size.height-1), ansi.CursorHomePosition)
+		}
 		fmt.Fprint(output, out)
 	}
 	tm.bufferMutex.Unlock()
@@ -352,7 +364,7 @@ func (tm *Manager) interactiveRender(lastLines int, final bool) int {
 	// rows and frames stack/smear. ClearLines(n) clears the current row plus n
 	// rows above, so the count to return is physicalRows-1 — which equals the
 	// old newline count exactly when nothing wraps.
-	return physicalRows(out, api.GetTerminalWidth()) - 1
+	return physicalRows(out, size.width) - 1
 }
 
 // physicalRows returns how many terminal rows out occupies when printed at the
