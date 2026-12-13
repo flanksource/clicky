@@ -10,14 +10,15 @@ import (
 )
 
 func (c *Collection[T]) inspect(ctx context.Context, opts ResourceOptions[T]) ([]registry.ScopeStats, error) {
-	scopes, match, err := opts.bind(ctx)
+	access, err := c.bindResource(ctx, opts, ResourceInspect)
 	if err != nil {
 		return nil, err
 	}
 	// A row predicate cannot authorize scope-wide counters.
-	if match != nil {
+	if access.visible != nil {
 		return nil, nil
 	}
+	scopes := access.scopes
 	if scopes == nil {
 		scopes, err = c.Scopes(ctx)
 		if err != nil {

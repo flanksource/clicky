@@ -330,10 +330,7 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 		}
 		changed = append(changed, row)
 	}
-	if err := ctx.Err(); err != nil {
-		return seen, 0, err
-	}
-	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true, previous: previous})
+	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true})
 	if err != nil {
 		return seen, written, err
 	}
