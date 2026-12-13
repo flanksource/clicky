@@ -357,14 +357,14 @@ var _ = Describe("Index snapshots", func() {
 	It("lets one writer hold a scope's snapshot lease at a time", func() {
 		h := newHarness()
 		a, b := h.open(snapshots), h.open(snapshots)
-		release, held, err := a.takeLease(ctx, a.snapshotKey("dev", ":writer"))
+		lease, held, err := a.takeLease(ctx, a.snapshotKey("dev", ":writer"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(held).To(BeTrue())
 
 		_, heldByB, err := b.takeLease(ctx, b.snapshotKey("dev", ":writer"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(heldByB).To(BeFalse())
-		release()
+		lease.release()
 		_, heldByB, err = b.takeLease(ctx, b.snapshotKey("dev", ":writer"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(heldByB).To(BeTrue())

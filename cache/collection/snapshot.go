@@ -109,15 +109,22 @@ func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error
 	}
 	st.changed = 0
 	st.mu.Unlock()
-	release, held, err := c.takeLease(ctx, c.snapshotKey(scope, ":writer"))
+	lease, held, err := c.takeLease(ctx, c.snapshotKey(scope, ":writer"))
 	if err != nil || !held {
 		return err
 	}
-	defer release()
-	return c.publishSnapshot(ctx, scope, snap)
+	defer lease.release()
+	members, err := c.opts.Store.ZRevRange(ctx, c.membersKey(scope), 0, 0)
+	if err != nil {
+		return fmt.Errorf("collection %s: check snapshot membership of %q: %w", c.opts.Namespace, scope, err)
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	return c.publishSnapshot(ctx, scope, snap, lease.guard)
 }
 
-func (c *Collection[T]) publishSnapshot(ctx context.Context, scope string, snap snapshot) error {
+func (c *Collection[T]) publishSnapshot(ctx context.Context, scope string, snap snapshot, writer cache.Guard) error {
 	cursorKey := c.snapshotKey(scope, ":cursor")
 	stored, err := c.store.Get(ctx, cursorKey)
 	guard := cache.Guard{Key: cursorKey, Value: stored}
@@ -144,33 +151,39 @@ func (c *Collection[T]) publishSnapshot(ctx context.Context, scope string, snap 
 		{Key: c.snapshotKey(scope, ""), Value: payload, TTL: c.opts.TTL},
 		{Key: cursorKey, Value: []byte(snap.Cursor), TTL: c.opts.TTL},
 	}
-	if _, err := c.store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{guard}, Writes: writes}); err != nil {
+	if _, err := c.store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{writer, guard}, Writes: writes}); err != nil {
 		return fmt.Errorf("collection %s: write snapshot of %q: %w", c.opts.Namespace, scope, err)
 	}
 	return nil
 }
 
+type snapshotLease struct {
+	guard   cache.Guard
+	release func()
+}
+
 // takeLease claims key for one snapshot write; held is false when another
 // process holds it. release frees it only while this process still holds it.
-func (c *Collection[T]) takeLease(ctx context.Context, key string) (func(), bool, error) {
+func (c *Collection[T]) takeLease(ctx context.Context, key string) (snapshotLease, bool, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return nil, false, err
+		return snapshotLease{}, false, err
 	}
 	token := []byte(hex.EncodeToString(raw[:]))
 	ok, err := c.store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{{Key: key}},
 		Writes: []cache.Write{{Key: key, Value: token, TTL: c.opts.Snapshot.lease()}}})
 	if err != nil || !ok {
-		return nil, false, err
+		return snapshotLease{}, false, err
 	}
+	guard := cache.Guard{Key: key, Value: token}
 	release := func() {
-		_, err := c.store.Apply(context.WithoutCancel(ctx), cache.ConditionalBatch{Guards: []cache.Guard{{Key: key, Value: token}},
+		_, err := c.store.Apply(context.WithoutCancel(ctx), cache.ConditionalBatch{Guards: []cache.Guard{guard},
 			Writes: []cache.Write{{Key: key, Delete: true}}})
 		if err != nil {
 			c.opts.OnError(fmt.Errorf("collection %s: release snapshot lease %s: %w", c.opts.Namespace, key, err))
 		}
 	}
-	return release, true, nil
+	return snapshotLease{guard: guard, release: release}, true, nil
 }
 
 // cursorAtOrPast reports whether the stored snapshot cursor already covers
