@@ -15,6 +15,7 @@ var _ ChangeStore = (*memory)(nil)
 type memoryChange struct {
 	sequence uint64
 	change   Change
+	first    bool
 }
 
 func (m *memory) AppendChanges(ctx context.Context, batch ChangeBatch) error {
@@ -30,21 +31,32 @@ func (m *memory) AppendChanges(ctx context.Context, batch ChangeBatch) error {
 }
 
 func (m *memory) appendChanges(batch ChangeBatch, now time.Time) error {
-	m.dropIfExpiredAt(batch.Key, now)
-	if _, ok := m.strings[batch.Key]; ok || m.zsets[batch.Key] != nil {
-		return fmt.Errorf("change log key %q holds a different type", batch.Key)
+	if err := m.checkChangeLog(batch.Key, now); err != nil {
+		return err
 	}
+	m.appendValidatedChanges(batch)
+	return nil
+}
+
+func (m *memory) checkChangeLog(key string, now time.Time) error {
+	m.dropIfExpiredAt(key, now)
+	if _, ok := m.strings[key]; ok || m.zsets[key] != nil {
+		return fmt.Errorf("change log key %q holds a different type", key)
+	}
+	return nil
+}
+
+func (m *memory) appendValidatedChanges(batch ChangeBatch) {
 	entries := m.changes[batch.Key]
 	for _, change := range batch.Events {
 		m.nextID++
-		entries = append(entries, memoryChange{sequence: m.nextID, change: change})
+		entries = append(entries, memoryChange{sequence: m.nextID, change: change, first: len(entries) == 0})
 	}
 	if excess := len(entries) - batch.Limit; excess > 0 {
 		clear(entries[:excess])
 		entries = entries[excess:]
 	}
 	m.changes[batch.Key] = entries
-	return nil
 }
 
 var _ ChangeTailer = (*memory)(nil)
@@ -80,6 +92,9 @@ func (m *memory) ReadChanges(ctx context.Context, req ChangeRead) ([]ChangeEntry
 		return nil, fmt.Errorf("change log key %q holds a different type", req.Key)
 	}
 	entries := m.changes[req.Key]
+	if req.FromEmpty && len(entries) > 0 && !entries[0].first {
+		return nil, ErrChangeCursorExpired
+	}
 	if req.After != "" && req.After != "0-0" {
 		sequence, current := strings.CutPrefix(req.After, m.changePrefix)
 		if !current {
