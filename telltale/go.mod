@@ -3,10 +3,10 @@ module github.com/flanksource/clicky/telltale
 go 1.27.4
 
 require (
-	github.com/flanksource/clicky v1.21.116
-	github.com/flanksource/commons v1.66.0
-	github.com/flanksource/telltale/sdk v0.0.10
-	github.com/flanksource/telltale/sdk/commonslog v0.0.10
+	github.com/flanksource/clicky v1.21.115
+	github.com/flanksource/commons v1.64.2
+	github.com/flanksource/telltale/sdk v0.0.3
+	github.com/flanksource/telltale/sdk/commonslog v0.0.1
 	github.com/google/gops v0.3.29
 	github.com/onsi/ginkgo/v2 v2.33.1
 	github.com/onsi/gomega v1.44.0

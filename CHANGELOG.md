@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.115](https://github.com/flanksource/clicky/compare/v1.21.114...v1.21.115) (2026-12-13)
+
+
+### ✨ Features
+
+* **devtools:** capture request timings and inspect cache activity ([c5f9fda](https://github.com/flanksource/clicky/commit/c5f9fda5faf3fc2088a39011f55a26b5d9740462))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** fix torn hit snapshots and console paging, HEAD, stream release, and hijack unwrap ([b29c198](https://github.com/flanksource/clicky/commit/b29c1987197ef2711940a011e89fe27d8f131982))
+* **devtools:** wait for in-flight write deadline callback before stream handler returns ([7525a0b](https://github.com/flanksource/clicky/commit/7525a0bd44ddb552f582df0615c921c7d7afe575))
+
+
+### 💄 Style
+
+* **devtools:** fix indentation of reflect.Slice case in console observer ([31049a3](https://github.com/flanksource/clicky/commit/31049a3682ad2225d50b4e71e78265d4266ad3bf))
+
 ## [1.21.114](https://github.com/flanksource/clicky/compare/v1.21.113...v1.21.114) (2026-12-13)
 
 
