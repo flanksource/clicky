@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.119](https://github.com/flanksource/clicky/compare/v1.21.118...v1.21.119) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **process:** bound-check the pid before narrowing it to int32 ([34659bb](https://github.com/flanksource/clicky/commit/34659bb0ee0be022ed80510aab54d7ee32f81a85))
+* **process:** read linux CPU time from /proc at clock-tick resolution ([486c582](https://github.com/flanksource/clicky/commit/486c582e27411a25f015dcae3957f4b3d9f5a5e5))
+
 ## [1.21.118](https://github.com/flanksource/clicky/compare/v1.21.117...v1.21.118) (2026-12-14)
 
 
