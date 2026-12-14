@@ -183,6 +183,17 @@ var _ = Describe("multiplexed events hub", func() {
 		Expect(client.unsubscribe("t").StatusCode).To(Equal(http.StatusNotFound))
 	})
 
+	It("only admits registered streams under the configured API prefixes", func() {
+		server := newHubTestServer(HubOptions{Build: testBuild, SubscriptionPrefixes: []string{"/api/", "/v1/"}}, 0, map[string]http.HandlerFunc{
+			"GET /v1/items/changes":  burstHandler,
+			"GET /v10/items/changes": burstHandler,
+		})
+		client := openEvents(server.URL, DefaultPrefix)
+		Expect(client.subscribe("items", "/v1/items/changes?n=1").StatusCode).To(Equal(http.StatusNoContent))
+		Expect(client.subscribe("other", "/v10/items/changes").StatusCode).To(Equal(http.StatusBadRequest))
+		Expect(client.subscribe("missing", "/v1/missing").StatusCode).To(Equal(http.StatusBadRequest))
+	})
+
 	It("rejects an unknown connection with 404", func() {
 		server := newEventsTestServer(map[string]http.HandlerFunc{"GET /api/test/burst": burstHandler})
 		ghost := &eventsClient{base: server.URL, prefix: DefaultPrefix, conn: "no-such-conn"}

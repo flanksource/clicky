@@ -34,9 +34,9 @@ var hubForwardedHeaders = []string{
 }
 
 // subRequest builds the GET request a sub serves, rejecting any path that is
-// not a registered /api route of this server. The mux is the allowlist: a path
+// not a registered API route of this server. The mux is the allowlist: a path
 // is allowed when the server's own pattern matching resolves it to a pattern
-// under /api/ (other than the hub's routes), so no route list is duplicated
+// under a subscription prefix (other than the hub's routes), so no route list is duplicated
 // here and a stream added later is subscribable without touching the hub.
 // The "/" SPA catch-all, method mismatches and unregistered paths all fail it.
 func (h *Hub) subRequest(from *http.Request, rawPath string) (*http.Request, error) {
@@ -51,7 +51,7 @@ func (h *Hub) subRequest(from *http.Request, rawPath string) (*http.Request, err
 		return nil, fmt.Errorf("sub path %q is not canonical (want %q)", rawPath, clean)
 	}
 	if !h.isSubscribablePath(target.Path) {
-		return nil, fmt.Errorf("sub path %q must be under /api/ and outside %s", rawPath, h.prefix)
+		return nil, fmt.Errorf("sub path %q must be under %v and outside %s", rawPath, h.subscriptionPrefixes, h.prefix)
 	}
 
 	req, err := http.NewRequest(http.MethodGet, target.RequestURI(), nil)
@@ -71,13 +71,21 @@ func (h *Hub) subRequest(from *http.Request, rawPath string) (*http.Request, err
 
 	_, pattern := h.mux.Handler(req)
 	if !h.isSubscribablePath(patternPath(pattern)) {
-		return nil, fmt.Errorf("sub path %q does not resolve to a registered GET /api route (matched %q)", rawPath, pattern)
+		return nil, fmt.Errorf("sub path %q does not resolve to a registered GET API route (matched %q)", rawPath, pattern)
 	}
 	return req, nil
 }
 
 func (h *Hub) isSubscribablePath(p string) bool {
-	return strings.HasPrefix(p, "/api/") && p != h.prefix && !strings.HasPrefix(p, h.prefix+"/")
+	if p == h.prefix || strings.HasPrefix(p, h.prefix+"/") {
+		return false
+	}
+	for _, prefix := range h.subscriptionPrefixes {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // patternPath strips the optional "METHOD " prefix from a ServeMux pattern.

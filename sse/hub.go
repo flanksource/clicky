@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,8 @@ type HubOptions struct {
 	Build string
 	// Prefix is the path the hub's routes live under. Default DefaultPrefix.
 	Prefix string
+	// SubscriptionPrefixes limits subscriptions to registered routes below these paths. Defaults to /api/.
+	SubscriptionPrefixes []string
 	// Identity binds a connection to a stable authenticated tenant and principal.
 	// An empty identity denies opening a connection.
 	Identity func(*http.Request) string
@@ -60,9 +63,10 @@ type HubOptions struct {
 // sub's path to a registered route; root is the full top-level handler
 // (middlewares included) the sub is served through.
 type Hub struct {
-	build    string
-	prefix   string
-	identity func(*http.Request) string
+	build                string
+	prefix               string
+	subscriptionPrefixes []string
+	identity             func(*http.Request) string
 
 	mu    sync.Mutex
 	mux   *http.ServeMux
@@ -107,7 +111,15 @@ func NewHub(opts HubOptions) *Hub {
 	if !strings.HasPrefix(opts.Prefix, "/") || strings.HasSuffix(opts.Prefix, "/") {
 		panic(fmt.Sprintf("sse: HubOptions.Prefix %q must start with / and not end with /", opts.Prefix))
 	}
-	return &Hub{build: opts.Build, prefix: opts.Prefix, identity: opts.Identity, conns: map[string]*hubConn{}}
+	if len(opts.SubscriptionPrefixes) == 0 {
+		opts.SubscriptionPrefixes = []string{"/api/"}
+	}
+	for _, prefix := range opts.SubscriptionPrefixes {
+		if prefix == "/" || !strings.HasPrefix(prefix, "/") || !strings.HasSuffix(prefix, "/") {
+			panic(fmt.Sprintf("sse: subscription prefix %q must start and end with / and name a subtree", prefix))
+		}
+	}
+	return &Hub{subscriptionPrefixes: slices.Clone(opts.SubscriptionPrefixes), build: opts.Build, prefix: opts.Prefix, identity: opts.Identity, conns: map[string]*hubConn{}}
 }
 
 // Register mounts the hub routes on mux. root must be the handler the server
