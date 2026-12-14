@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.118](https://github.com/flanksource/clicky/compare/v1.21.117...v1.21.118) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **examples:** bump entity webapp clicky-ui to 0.3.101 for EntityConsole ([3c85096](https://github.com/flanksource/clicky/commit/3c850964924724e5f0827acfadcc3ed79e8eed11))
+* **release:** make GoReleaser templates, build target, tags and docker context valid ([f7cf800](https://github.com/flanksource/clicky/commit/f7cf800787608981fb5bcbc7264ac6b76badb6be))
+
 ## [1.21.117](https://github.com/flanksource/clicky/compare/v1.21.116...v1.21.117) (2026-12-14)
 
 
