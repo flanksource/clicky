@@ -12,7 +12,7 @@ before:
 
 builds:
   - id: clicky
-    main: ./cmd/clicky/main.go
+    main: ./cmd/clicky
     binary: clicky
     env:
       - CGO_ENABLED=0
@@ -88,12 +88,12 @@ changelog:
 brews:
   - name: clicky
     repository:
-      owner: "{{ .Env.GITHUB_OWNER | default \"flanksource\" }}"
+      owner: "{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}"
       name: homebrew-tap
       branch: main
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     directory: Formula
-    homepage: https://github.com/{{ .Env.GITHUB_OWNER | default "flanksource" }}/clicky
+    homepage: https://github.com/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/clicky
     description: "A command-line tool for parsing and formatting structured data with schemas"
     license: "MIT"
     skip_upload: auto
@@ -108,12 +108,12 @@ brews:
 scoops:
   - name: clicky
     repository:
-      owner: "{{ .Env.GITHUB_OWNER | default \"flanksource\" }}"
+      owner: "{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}"
       name: scoop-bucket
       branch: main
       token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"
     directory: bucket
-    homepage: https://github.com/{{ .Env.GITHUB_OWNER | default "flanksource" }}/clicky
+    homepage: https://github.com/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/clicky
     description: "A command-line tool for parsing and formatting structured data with schemas"
     license: "MIT"
     skip_upload: auto
@@ -121,9 +121,9 @@ scoops:
 # Docker images
 dockers:
   - image_templates:
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:{{ .Version }}-amd64"
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:latest-amd64"
-    dockerfile: Dockerfile
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:{{ .Version }}-amd64"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:latest-amd64"
+    dockerfile: Dockerfile.goreleaser
     use: buildx
     build_flag_templates:
       - "--pull"
@@ -136,9 +136,9 @@ dockers:
     extra_files:
       - examples/
   - image_templates:
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:{{ .Version }}-arm64"
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:latest-arm64"
-    dockerfile: Dockerfile
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:{{ .Version }}-arm64"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:latest-arm64"
+    dockerfile: Dockerfile.goreleaser
     use: buildx
     build_flag_templates:
       - "--pull"
@@ -153,19 +153,19 @@ dockers:
       - examples/
 
 docker_manifests:
-  - name_template: "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:{{ .Version }}"
+  - name_template: "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:{{ .Version }}"
     image_templates:
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:{{ .Version }}-amd64"
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:{{ .Version }}-arm64"
-  - name_template: "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:latest"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:{{ .Version }}-amd64"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:latest"
     image_templates:
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:latest-amd64"
-      - "ghcr.io/{{ .Env.GITHUB_OWNER | default \"flanksource\" }}/clicky:latest-arm64"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:latest-amd64"
+      - "ghcr.io/{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}/clicky:latest-arm64"
 
 # Release settings
 release:
   github:
-    owner: "{{ .Env.GITHUB_OWNER | default \"flanksource\" }}"
+    owner: "{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}"
     name: clicky
   draft: false
   prerelease: auto
@@ -178,24 +178,24 @@ release:
     ## Docker Images
     
     ```bash
-    docker pull ghcr.io/{{ .Env.GITHUB_OWNER | default "flanksource" }}/clicky:{{ .Tag }}
+    docker pull ghcr.io/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/clicky:{{ .Tag }}
     ```
     
     ## Installation
     
     ### Using Go
     ```bash
-    go install github.com/{{ .Env.GITHUB_OWNER | default "flanksource" }}/clicky/cmd/clicky@{{ .Tag }}
+    go install github.com/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/clicky/cmd/clicky@{{ .Tag }}
     ```
     
     ### Using Homebrew (macOS/Linux)
     ```bash
-    brew install {{ .Env.GITHUB_OWNER | default "flanksource" }}/tap/clicky
+    brew install {{ envOrDefault "GITHUB_OWNER" "flanksource" }}/tap/clicky
     ```
     
     ### Using Scoop (Windows)
     ```bash
-    scoop bucket add {{ .Env.GITHUB_OWNER | default "flanksource" }} https://github.com/{{ .Env.GITHUB_OWNER | default "flanksource" }}/scoop-bucket.git
+    scoop bucket add {{ envOrDefault "GITHUB_OWNER" "flanksource" }} https://github.com/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/scoop-bucket.git
     scoop install clicky
     ```
   extra_files:
