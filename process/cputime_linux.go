@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -33,6 +34,9 @@ func (s *Snapshot) refineCPUTimes(ctx context.Context) error {
 }
 
 func readCPUTime(ctx context.Context, pid int) (time.Duration, error) {
+	if pid > math.MaxInt32 {
+		return 0, fmt.Errorf("pid %d exceeds the int32 range /proc pids fit in", pid)
+	}
 	handle, err := gops.NewProcessWithContext(ctx, int32(pid))
 	if err != nil {
 		return 0, err
