@@ -30,7 +30,8 @@ catalog:
 catalogMode: prefer
 
 minimumReleaseAgeExclude:
-  - "@flanksource/clicky-ui@0.3.101"
+  - '@flanksource/*'
+
 
 onlyBuiltDependencies:
   - esbuild
