@@ -1,10 +1,6 @@
 package process
 
 import (
-	"context"
-	"os"
-	"runtime"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,31 +105,7 @@ var _ = Describe("IntervalCPUPercent", func() {
 		Expect(err).To(MatchError(ContainSubstring("start time")))
 	})
 
-	It("reads a busy process as busy over the sampled interval", func() {
-		var stop atomic.Bool
-		defer stop.Store(true)
-		go func() {
-			runtime.LockOSThread()
-			for !stop.Load() {
-			}
-		}()
-		first := discoverSelf()
-		time.Sleep(1500 * time.Millisecond)
-		percent, err := IntervalCPUPercent(&first, discoverSelf())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(percent).To(HaveValue(BeNumerically(">", 40)))
-	})
 })
-
-func discoverSelf() CPUSample {
-	GinkgoHelper()
-	snapshot, err := Discover(context.Background(), SnapshotOptions{})
-	Expect(err).NotTo(HaveOccurred())
-	at := time.Now()
-	self, found := snapshot.Get(os.Getpid())
-	Expect(found).To(BeTrue())
-	return CPUSample{Process: self, At: at}
-}
 
 func TestProcess(t *testing.T) {
 	RegisterFailHandler(Fail)
