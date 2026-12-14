@@ -40,6 +40,9 @@ type scopeState struct {
 	// named ("" when it must be re-read whatever is held).
 	pending map[string]string
 	changed int
+	// dropping marks a scope DropScope is deleting: its snapshot is not
+	// written again, since the drop removes it from L2.
+	dropping bool
 }
 
 func (c *Collection[T]) scope(name string) *scopeState {

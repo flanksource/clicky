@@ -99,7 +99,7 @@ func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error
 	st := c.scope(scope)
 	cursor := c.follower.position()
 	st.mu.Lock()
-	if !st.loaded {
+	if !st.loaded || st.dropping {
 		st.mu.Unlock()
 		return nil
 	}

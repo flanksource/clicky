@@ -70,6 +70,22 @@ var _ = Describe("DropScope", func() {
 		Expect(a.revisionL2(ctx, dev)).To(Equal(uint64(3)), "a re-created record never reuses a revision")
 	})
 
+	It("stops a process that sees a drop batch from writing the scope's snapshot back", func() {
+		h := newHarness()
+		b := h.open(func(o *Options[run]) { o.Snapshot = SnapshotPolicy{Every: 1} })
+		Expect(b.Put(ctx, run{ID: "d000", Environment: "dev", Status: "passed", StartedAt: epoch})).To(Succeed())
+		Expect(b.Query(ctx, Query[run]{Scopes: []string{"dev"}})).To(HaveField("Total", 1))
+		for _, key := range []string{b.snapshotKey("dev", ""), b.snapshotKey("dev", ":cursor")} {
+			Expect(h.store.Del(ctx, key)).To(Succeed(), "as detachScope deletes it")
+		}
+
+		Expect(b.applyChange(ctx, idsEvent(cache.Dropped, "dev", []string{"d000"}, time.Now()))).To(Succeed())
+		Expect(b.persistSnapshot(ctx, "dev")).To(Succeed())
+
+		_, err := h.store.Get(ctx, b.snapshotKey("dev", ""))
+		Expect(err).To(MatchError(cache.ErrKeyNotFound))
+	})
+
 	It("drops a prewarmed scope's ranks and L0", func() {
 		h, clock := newHarness(), newFakeClock()
 		rows := visits(4)

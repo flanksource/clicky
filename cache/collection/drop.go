@@ -40,6 +40,7 @@ func (c *Collection[T]) DropScope(ctx context.Context, scope string) error {
 		}
 	}
 	c.refs.dropScope(scope)
+	c.markDropping(scope)
 	ids, err := c.detachScope(ctx, scope)
 	if err != nil {
 		return err
@@ -53,7 +54,23 @@ func (c *Collection[T]) DropScope(ctx context.Context, scope string) error {
 	if err := c.opts.Store.AppendChanges(ctx, cache.ChangeBatch{Key: c.changesKey(), Limit: c.opts.ChangeRetention, Events: []cache.Change{event}}); err != nil {
 		return fmt.Errorf("collection %s: drop scope %q: %w", c.opts.Namespace, scope, err)
 	}
+	// A process that began writing the scope's snapshot before it saw the
+	// first batch can finish after detachScope deleted it: delete it again.
+	for _, key := range []string{c.snapshotKey(scope, ""), c.snapshotKey(scope, ":cursor")} {
+		if err := c.opts.Store.Del(ctx, key); err != nil {
+			return fmt.Errorf("collection %s: drop %s: %w", c.opts.Namespace, key, err)
+		}
+	}
 	return c.unloadScope(ctx, scope)
+}
+
+// markDropping stops this process writing scope's snapshot while DropScope
+// deletes it; unloadScope forgets the mark with the rest of the scope.
+func (c *Collection[T]) markDropping(scope string) {
+	st := c.scope(scope)
+	st.mu.Lock()
+	st.dropping = true
+	st.mu.Unlock()
 }
 
 // detachScope lists the scope's records, then deletes every key of the scope
