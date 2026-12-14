@@ -167,8 +167,6 @@ jobs:
           GORELEASER_CURRENT_TAG: ${{ steps.tags.outputs.current }}
           GORELEASER_PREVIOUS_TAG: ${{ steps.tags.outputs.previous }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-          SCOOP_BUCKET_GITHUB_TOKEN: ${{ secrets.SCOOP_BUCKET_GITHUB_TOKEN }}
           GITHUB_OWNER: ${{ github.repository_owner }}
 
   # Publish the in-repo Go sub-modules (aichat, valkey, …) by pushing
@@ -182,7 +180,7 @@ jobs:
   release-submodules:
     name: Release Sub-modules
     # Only needs the semantic-release tag — the sub-module tags must publish even
-    # if GoReleaser's binary/Homebrew/Docker release fails, otherwise
+    # if GoReleaser's binary or Docker release fails, otherwise
     # `go get .../aichat` stays broken on an unrelated packaging error.
     needs: semantic-release
     if: needs.semantic-release.outputs.published == 'true'
@@ -253,11 +251,6 @@ jobs:
           echo "### Using Go:" >> announcement.txt
           echo "\`\`\`bash" >> announcement.txt
           echo "go install github.com/${{ github.repository }}/cmd/clicky@$VERSION" >> announcement.txt
-          echo "\`\`\`" >> announcement.txt
-          echo "" >> announcement.txt
-          echo "### Using Homebrew (macOS/Linux):" >> announcement.txt
-          echo "\`\`\`bash" >> announcement.txt
-          echo "brew install ${{ github.repository_owner }}/tap/clicky" >> announcement.txt
           echo "\`\`\`" >> announcement.txt
           echo "" >> announcement.txt
           echo "### Using Docker:" >> announcement.txt
