@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.123](https://github.com/flanksource/clicky/compare/v1.21.122...v1.21.123) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **release:** stop publishing to the nonexistent Homebrew tap and Scoop bucket ([c98d997](https://github.com/flanksource/clicky/commit/c98d9976ffaae77e115b7723e8fa7485610d2437))
+
 ## [1.21.122](https://github.com/flanksource/clicky/compare/v1.21.121...v1.21.122) (2026-12-14)
 
 
