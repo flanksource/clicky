@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.117](https://github.com/flanksource/clicky/compare/v1.21.116...v1.21.117) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* renderCommandError no longer takes a name argument and no longer logs failures. SSE HubOptions.Identity, when set, denies connections with an empty identity.
+
+### ✨ Features
+
+* add scoped listeners, SSE identity binding, and live viewport rendering ([3b2a9a5](https://github.com/flanksource/clicky/commit/3b2a9a57eafe8e0b335d4eb02f272bcb48102ef3))
+* **cache:** Add filesystem blob cache with coalesced fills and provider writeback ([e997509](https://github.com/flanksource/clicky/commit/e9975092d096090ec3ee024e6e15504bbcd21052))
+* **cache:** add ordered materializer with bounded replay and change feeds ([7f3e2df](https://github.com/flanksource/clicky/commit/7f3e2df6e9093252b38fdcbbd53b9da9a2d34ffe))
+* **cache:** Add partitioned change feeds with per-stream cursors and resets ([918c8c6](https://github.com/flanksource/clicky/commit/918c8c64057c853abbe2ffa2e6f5f0fa3d712102))
+* **cache:** add partitioned collections with scoped access, moves and prewarm-all ([48fc421](https://github.com/flanksource/clicky/commit/48fc4214f6b74a4ef0ee52ac6de64d06531e830c))
+* **devtools:** add debug console for entity operations and cache inspection ([ba4a8cc](https://github.com/flanksource/clicky/commit/ba4a8cc3feffbfd5be26aabbb0e6cb26f787b42f))
+* **fe:** add devtools console and team collection cache to entity demo ([000bf37](https://github.com/flanksource/clicky/commit/000bf37f7de5622d2d6ac876d85ba9c126ad287b))
+* **valkey:** publish guarded change batches atomically across multiple logs ([286138d](https://github.com/flanksource/clicky/commit/286138d1f593d3b9efb531b3dd13712e912740f3))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** protect refreshes from stale writes ([e7020d2](https://github.com/flanksource/clicky/commit/e7020d2407dff4f25590edcdfe53b4f1e5186a15))
+* **cache/swr:** drop stale root clicky go.sum entry that fails release pinning ([68889ba](https://github.com/flanksource/clicky/commit/68889ba26e864b73d1ee146603ccc62697123173))
+
+
+### 📚 Documentation
+
+* **devtools:** document debug console access and fix middleware example ([38cc129](https://github.com/flanksource/clicky/commit/38cc12906de04c030d8dda8bbcae1a3afe698d2c))
+
 ## [1.21.116](https://github.com/flanksource/clicky/compare/v1.21.115...v1.21.116) (2026-12-13)
 
 
