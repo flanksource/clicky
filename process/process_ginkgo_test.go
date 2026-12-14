@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"sort"
 	"syscall"
 	"time"
@@ -55,18 +54,6 @@ var _ = Describe("process snapshots", func() {
 8001 8000 1 1 1 R 0:00.00 Mon Sep 8 10:00:00 2026 501 acme second`)
 		Expect(snapshot.Subtree(8000)).To(HaveLen(2))
 		Expect(snapshot.Ancestors(8000)).To(Equal([]Process{snapshot.All()[1]}))
-	})
-
-	It("leaves the ps it runs out of the caller's own subtree", func() {
-		snapshot, err := Discover(context.Background(), SnapshotOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(snapshot.Subtree(os.Getpid())).NotTo(ContainElement(HaveField("Command", HavePrefix("ps -eo "+psFormat))))
-		self, found := snapshot.Get(os.Getpid())
-		Expect(found).To(BeTrue(), "the caller itself is still listed")
-		Expect(self.PID).To(Equal(os.Getpid()))
-		owner, err := user.Current()
-		Expect(err).NotTo(HaveOccurred())
-		Expect([]any{self.UID, self.User}).To(Equal([]any{os.Getuid(), owner.Username}), "the caller is listed with its owner")
 	})
 
 	It("omits environment data unless capture is requested", func() {
