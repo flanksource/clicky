@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.122](https://github.com/flanksource/clicky/compare/v1.21.121...v1.21.122) (2026-12-14)
+
+
+### ✅ Tests
+
+* **process:** move the ps subtree spec to a unix-only file so the package vets on Windows ([0c26337](https://github.com/flanksource/clicky/commit/0c263374c27e97e486b120636ea288d2713a9ce4))
+
+
+### 🐛 Bug Fixes
+
+* **cache/collection:** stop processes writing a dropped scope's snapshot back during DropScope ([743184a](https://github.com/flanksource/clicky/commit/743184a98d65c264a252d460225197300a679062))
+
 ## [1.21.121](https://github.com/flanksource/clicky/compare/v1.21.120...v1.21.121) (2026-12-14)
 
 
