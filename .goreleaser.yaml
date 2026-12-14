@@ -167,6 +167,9 @@ release:
   github:
     owner: "{{ envOrDefault \"GITHUB_OWNER\" \"flanksource\" }}"
     name: clicky
+  # semantic-release opens a draft (immutable releases forbid editing a published one);
+  # GoReleaser attaches the artifacts to that draft and then publishes it.
+  use_existing_draft: true
   draft: false
   prerelease: auto
   mode: replace
