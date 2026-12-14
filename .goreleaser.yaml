@@ -198,5 +198,3 @@ release:
     scoop bucket add {{ envOrDefault "GITHUB_OWNER" "flanksource" }} https://github.com/{{ envOrDefault "GITHUB_OWNER" "flanksource" }}/scoop-bucket.git
     scoop install clicky
     ```
-  extra_files:
-    - glob: ./examples/**/*
