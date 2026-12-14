@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.120](https://github.com/flanksource/clicky/compare/v1.21.119...v1.21.120) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **release:** stop uploading examples as loose release assets ([6572e3f](https://github.com/flanksource/clicky/commit/6572e3f7f6bc89677de3897e3131fa7b5da5f4f1))
+
 ## [1.21.119](https://github.com/flanksource/clicky/compare/v1.21.118...v1.21.119) (2026-12-14)
 
 
