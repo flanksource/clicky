@@ -70,6 +70,7 @@
     [
       "@semantic-release/github",
       {
+        "draftRelease": true,
         "successComment": "🎉 This PR is included in version ${nextRelease.version}",
         "failComment": false,
         "releasedLabels": ["released"],
