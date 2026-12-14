@@ -146,12 +146,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The release commit also carries the sub-module tags (aichat/vX, valkey/vX, …),
+      # and GoReleaser would pick one of those as the current or previous tag.
+      - name: Resolve release tags
+        id: tags
+        env:
+          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
+        run: |
+          set -euo pipefail
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "v${VERSION}^")
+          echo "current=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "previous=${previous}" >> "$GITHUB_OUTPUT"
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
-          version: latest
+          version: "~> v2"
           args: release --clean
         env:
+          GORELEASER_CURRENT_TAG: ${{ steps.tags.outputs.current }}
+          GORELEASER_PREVIOUS_TAG: ${{ steps.tags.outputs.previous }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
           SCOOP_BUCKET_GITHUB_TOKEN: ${{ secrets.SCOOP_BUCKET_GITHUB_TOKEN }}
