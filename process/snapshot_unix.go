@@ -33,6 +33,9 @@ func Discover(ctx context.Context, opts SnapshotOptions) (*Snapshot, error) {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	snapshot.remove(cmd.Process.Pid)
+	if err := snapshot.refineCPUTimes(ctx); err != nil {
+		return nil, err
+	}
 	if opts.Environment != nil {
 		snapshot.PopulateEnvironments(ctx, snapshot.pids(), *opts.Environment)
 	}

@@ -35,7 +35,8 @@ type Process struct {
 	// IntervalCPUPercent for the CPU% over a sampling interval.
 	CPUPercent float64 `json:"cpuPercent,omitempty"`
 	// CPUTime is the cumulative user+system CPU time the process has used
-	// (JSON: nanoseconds). Resolution is 1s on linux ps, 10ms on darwin ps.
+	// (JSON: nanoseconds). Resolution is a clock tick on linux (read from
+	// /proc, not ps's whole seconds), 10ms on darwin ps.
 	CPUTime       time.Duration `json:"cpuTime,omitempty"`
 	MemoryPercent float64       `json:"memoryPercent,omitempty"`
 	RSSBytes      uint64        `json:"rssBytes,omitempty"`
