@@ -275,6 +275,7 @@ func (c *Collection[T]) applyDropped(ctx context.Context, key string) error {
 	if len(ids) == 0 {
 		return c.unloadScope(ctx, scope)
 	}
+	c.markDropping(scope)
 	return c.refreshHeld(ctx, scope, ids)
 }
 
