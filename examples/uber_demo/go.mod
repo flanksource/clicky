@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/flanksource/clicky v1.21.116
-	github.com/flanksource/commons v1.64.2
+	github.com/flanksource/commons v1.66.0
 	github.com/google/uuid v1.6.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/term v0.47.0
