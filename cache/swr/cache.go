@@ -294,10 +294,7 @@ func (c *Cache[T]) readShared(ctx context.Context, heads map[string]headRecord, 
 			continue
 		}
 		result[id] = snapshotValue(data, record.head, now, Shared)
-		deadline := record.ValidatedAt.Add(c.policy.MaxLocalAge)
-		if record.ServeUntil.Before(deadline) {
-			deadline = record.ServeUntil
-		}
+		deadline := c.policy.localDeadline(record.observation)
 		if now.Before(deadline) {
 			c.local.Set(entry.Key, localValue[T]{data: data, deadline: deadline, weight: uint32(len(raw))})
 		}

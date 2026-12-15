@@ -57,6 +57,14 @@ func (p Policy) observe(now time.Time, prior observation, unchanged bool) observ
 	return next
 }
 
+func (p Policy) localDeadline(o observation) time.Time {
+	deadline := o.ValidatedAt.Add(p.MaxLocalAge)
+	if o.ServeUntil.Before(deadline) {
+		return o.ServeUntil
+	}
+	return deadline
+}
+
 func (p Policy) validate() error {
 	if p.FreshFor <= 0 || p.MaxFreshFor < p.FreshFor || p.StaleFor < 0 || p.MaxLocalAge <= 0 || p.MaxSharedAge < p.MaxFreshFor {
 		return fmt.Errorf("invalid freshness or retention limits")
