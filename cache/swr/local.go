@@ -28,6 +28,9 @@ type localCall struct {
 	data []byte
 	err  error
 }
+
+var errLocalLoadAborted = errors.New("local cache load did not complete")
+
 type localSnapshot struct {
 	key  localKey
 	data []byte
@@ -142,7 +145,7 @@ func (p *LocalPool) read(ctx context.Context, key localKey, o LocalOptions, load
 		prior = e.Value.(*localSnapshot)
 		p.order.MoveToFront(e)
 	}
-	serve := !o.Force && prior != nil && now.Before(prior.ServeUntil)
+	serve := !o.Force && prior != nil && now.Before(o.Policy.localDeadline(prior.observation))
 	call := p.running[key]
 	if serve && (now.Before(prior.FreshUntil) || now.Before(prior.retry) || call != nil) {
 		p.mu.Unlock()
@@ -161,23 +164,16 @@ func (p *LocalPool) read(ctx context.Context, key localKey, o LocalOptions, load
 	p.running[key] = call
 	p.mu.Unlock()
 	run := func(ctx context.Context) {
-		call.data, call.err = load(ctx)
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		defer close(call.done)
-		delete(p.running, key)
-		if call.err != nil {
-			if prior != nil {
-				prior.retry = o.Now().Add(min(o.Policy.FreshFor, time.Minute))
+		loaded := false
+		// Cleanup also runs when load panics, so later readers never join an abandoned flight.
+		defer func() {
+			if !loaded {
+				call.err = errLocalLoadAborted
 			}
-			return
-		}
-		var prev observation
-		if prior != nil {
-			prev = prior.observation
-		}
-		obs := o.Policy.observe(o.Now(), prev, prior != nil && bytes.Equal(call.data, prior.data))
-		p.store(&localSnapshot{key: key, data: call.data, observation: obs}, o.Limit)
+			p.finish(key, call, prior, o)
+		}()
+		call.data, call.err = load(ctx)
+		loaded = true
 	}
 	if serve {
 		go func() {
@@ -192,4 +188,23 @@ func (p *LocalPool) read(ctx context.Context, key localKey, o LocalOptions, load
 	}
 	run(ctx)
 	return call.data, call.err
+}
+
+func (p *LocalPool) finish(key localKey, call *localCall, prior *localSnapshot, o LocalOptions) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer close(call.done)
+	delete(p.running, key)
+	if call.err != nil {
+		if prior != nil {
+			prior.retry = o.Now().Add(min(o.Policy.FreshFor, time.Minute))
+		}
+		return
+	}
+	var prev observation
+	if prior != nil {
+		prev = prior.observation
+	}
+	obs := o.Policy.observe(o.Now(), prev, prior != nil && bytes.Equal(call.data, prior.data))
+	p.store(&localSnapshot{key: key, data: call.data, observation: obs}, o.Limit)
 }
