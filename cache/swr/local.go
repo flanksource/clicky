@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -80,6 +81,9 @@ func (p *LocalPool) remove(e *list.Element) {
 	delete(p.records, s.key)
 	p.used -= s.weight()
 	p.sizes[s.key.group] -= s.weight()
+	if p.sizes[s.key.group] == 0 {
+		delete(p.sizes, s.key.group)
+	}
 }
 func (p *LocalPool) store(s *localSnapshot, limit int64) {
 	if old := p.records[s.key]; old != nil {
@@ -179,10 +183,14 @@ func (p *LocalPool) read(ctx context.Context, key localKey, o LocalOptions, load
 		go func() {
 			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					o.OnError(fmt.Errorf("local cache refresh panicked: %v", recovered))
+				} else if call.err != nil {
+					o.OnError(call.err)
+				}
+			}()
 			run(bg)
-			if call.err != nil {
-				o.OnError(call.err)
-			}
 		}()
 		return prior.data, nil
 	}

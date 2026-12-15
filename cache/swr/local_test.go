@@ -9,6 +9,43 @@ import (
 )
 
 var _ = Describe("Local snapshot pool", func() {
+	It("drops group accounting only after the last snapshot is evicted", func() {
+		pool := NewLocalPool(1024)
+		first := &localSnapshot{key: localKey{"documents", "a"}, data: []byte("1")}
+		second := &localSnapshot{key: localKey{"documents", "b"}, data: []byte("2")}
+		pool.store(first, 0)
+		pool.store(second, 0)
+		pool.Resize(second.weight())
+		Expect(pool.Bytes("documents")).To(Equal(second.weight()))
+		pool.Resize(1)
+		Expect(pool.sizes).To(BeEmpty())
+		Expect(pool.Bytes("documents")).To(BeZero())
+	})
+
+	It("reports a background loader panic and releases the stale key for retry", func(ctx SpecContext) {
+		now := time.Now()
+		pool := NewLocalPool(1024)
+		reported := make(chan error, 1)
+		options := LocalOptions{
+			Group:   "documents",
+			Policy:  Policy{FreshFor: time.Second, MaxFreshFor: time.Minute, StaleFor: time.Hour, MaxLocalAge: time.Hour, MaxSharedAge: 2 * time.Hour},
+			Now:     func() time.Time { return now },
+			OnError: func(err error) { reported <- err },
+		}
+		_, err := LoadLocal(ctx, pool, options, "key", func(context.Context) (string, error) { return "old", nil })
+		Expect(err).NotTo(HaveOccurred())
+		now = now.Add(time.Minute)
+		value, err := LoadLocal(ctx, pool, options, "key", func(context.Context) (string, error) { panic("refresh failed") })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(Equal("old"))
+		Eventually(reported).Should(Receive(MatchError(ContainSubstring("refresh failed"))))
+
+		options.Force = true
+		value, err = LoadLocal(ctx, pool, options, "key", func(context.Context) (string, error) { return "new", nil })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(Equal("new"))
+	})
+
 	It("shares spare capacity, enforces ceilings and revalidates stale hits once", func(ctx SpecContext) {
 		now := time.Now()
 		pool := NewLocalPool(1024)
