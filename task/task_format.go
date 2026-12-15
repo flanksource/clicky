@@ -49,9 +49,7 @@ func (t *Task) prettyPlainDelta() api.Text {
 func (t *Task) getBufferedLogger() *logger.BufferedLogger {
 	t.loggerOnce.Do(func() {
 		t.bufferedLogger = logger.NewBufferedLogger(1000)
-		if t.ctx.Logger != nil {
-			t.bufferedLogger.SetLogLevel(t.ctx.Logger.GetLevel())
-		}
+		t.bufferedLogger.SetLogLevel(t.initialLogLevel)
 	})
 	return t.bufferedLogger
 }

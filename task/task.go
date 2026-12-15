@@ -36,13 +36,11 @@ type Task struct {
 	frozenOutput    *OutputSnapshot
 	frozenDetails   any
 
-	// Slices (24 bytes each on 64-bit)
-	// logs removed - now stored only in bufferedLogger
-
 	// Logger interface implementation
-	bufferedLogger *logger.BufferedLogger
-	logCursor      snapshotLogCursor
-	plainLogSeq    uint64 // latest buffered log sequence seen by PlainRender; guarded by mu
+	initialLogLevel logger.LogLevel
+	bufferedLogger  *logger.BufferedLogger
+	logCursor       snapshotLogCursor
+	plainLogSeq     uint64 // latest buffered log sequence seen by PlainRender; guarded by mu
 
 	// Structs
 	mu           sync.Mutex

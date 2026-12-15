@@ -423,13 +423,12 @@ func (tm *Manager) newTask(name string, opts ...Option) *Task {
 	task.flanksourceCtx.Context = context.WithValue(task.flanksourceCtx.Context, taskContextKey{}, task)
 	task.ctx = task.flanksourceCtx
 
-	// Route ctx.Logger into the task's buffered logger so context-logged
-	// lines render under the task's line (and stream in plain mode) instead
-	// of interleaving with global logger output. Set on both context copies;
-	// the timeout clone armed when the task starts inherits it.
-	taskLog := task.contextLogger()
-	task.ctx.Logger = taskLog
-	task.flanksourceCtx.Logger = taskLog
+	// Capture the inherited level before the task becomes its own context logger.
+	if task.ctx.Logger != nil {
+		task.initialLogLevel = task.ctx.Logger.GetLevel()
+	}
+	task.ctx.Logger = task
+	task.flanksourceCtx.Logger = task
 
 	if len(task.dependencies) == 0 {
 		task.priority = 0
