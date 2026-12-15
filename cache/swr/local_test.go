@@ -42,4 +42,35 @@ var _ = Describe("Local snapshot pool", func() {
 		}
 		Expect(pool.Bytes("documents")).To(BeNumerically("<=", 512))
 	})
+
+	It("stops serving a local snapshot once MaxLocalAge passes, even within ServeUntil", func(ctx SpecContext) {
+		now := time.Now()
+		pool := NewLocalPool(1024)
+		values := []string{"old", "new"}
+		var calls atomic.Int32
+		load := func(context.Context) (string, error) { return values[calls.Add(1)-1], nil }
+		options := LocalOptions{Group: "documents", Limit: 512, Policy: Policy{FreshFor: time.Second, MaxFreshFor: time.Minute, StaleFor: time.Hour, MaxLocalAge: 2 * time.Minute, MaxSharedAge: 2 * time.Hour}, Now: func() time.Time { return now }, OnError: func(err error) { GinkgoWriter.Println(err) }}
+		value, err := LoadLocal(ctx, pool, options, "key", load)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(Equal("old"))
+		now = now.Add(10 * time.Minute)
+		value, err = LoadLocal(ctx, pool, options, "key", load)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(Equal("new"))
+		Expect(calls.Load()).To(Equal(int32(2)))
+	})
+
+	It("releases a cold key when its loader panics", func(ctx SpecContext) {
+		now := time.Now()
+		pool := NewLocalPool(1024)
+		options := LocalOptions{Group: "documents", Limit: 512, Policy: Policy{FreshFor: time.Second, MaxFreshFor: time.Minute, StaleFor: time.Hour, MaxLocalAge: time.Hour, MaxSharedAge: 2 * time.Hour}, Now: func() time.Time { return now }, OnError: func(err error) { GinkgoWriter.Println(err) }}
+		Expect(func() {
+			_, _ = LoadLocal(ctx, pool, options, "key", func(context.Context) (string, error) { panic("loader failed") })
+		}).To(PanicWith("loader failed"))
+		retryCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		value, err := LoadLocal(retryCtx, pool, options, "key", func(context.Context) (string, error) { return "recovered", nil })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(value).To(Equal("recovered"))
+	})
 })
