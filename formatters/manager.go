@@ -202,7 +202,7 @@ func formatTextable(data api.Textable, opts FormatOptions) (string, error) {
 		return string(d), nil
 
 	case "markdown", "md":
-		return api.RenderMarkdown(data, api.MarkdownOptions{NoColor: opts.NoColor}), nil
+		return api.RenderMarkdown(data, api.MarkdownOptions{Platform: opts.MarkdownPlatform, NoColor: opts.NoColor}), nil
 	case "pretty":
 		return data.ANSI(), nil
 	case "html", "email":
