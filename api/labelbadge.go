@@ -69,6 +69,13 @@ func (b LabelBadge) HTML() string {
 	return fmt.Sprintf(`<span class="%s">%s</span>`, strings.Join(classes, " "), inner.String())
 }
 
+func (b LabelBadge) MarkdownWithOptions(options MarkdownOptions) string {
+	if options.Dialect == DialectGFM && options.Platform != "" {
+		return RenderMarkdown(Badge(b.String(), b.Color, b.TextColor), options)
+	}
+	return b.Markdown()
+}
+
 func (b LabelBadge) Markdown() string {
 	if b.Label == "" {
 		return b.Value

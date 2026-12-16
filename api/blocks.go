@@ -43,10 +43,6 @@ func blockTextableHTML(t Textable) string {
 	return t.HTML()
 }
 
-func blockTextableMarkdown(t Textable) string {
-	return blockTextableMarkdownWithOptions(t, MarkdownOptions{})
-}
-
 func blockTextableMarkdownWithOptions(t Textable, options MarkdownOptions) string {
 	if t == nil {
 		return ""
@@ -233,11 +229,15 @@ func (f Footnote) HTML() string {
 }
 
 func (f Footnote) Markdown() string {
+	return f.MarkdownWithOptions(MarkdownOptions{})
+}
+
+func (f Footnote) MarkdownWithOptions(options MarkdownOptions) string {
 	id := normalizedFootnoteID(f.ID)
 	if id == "" {
 		return ""
 	}
-	return footnoteDefinition(id, blockTextableMarkdown(f.Content))
+	return footnoteDefinition(id, blockTextableMarkdownWithOptions(f.Content, options))
 }
 
 // Footnotes is an ordered block of footnote definitions.
@@ -286,10 +286,14 @@ func (f Footnotes) HTML() string {
 }
 
 func (f Footnotes) Markdown() string {
+	return f.MarkdownWithOptions(MarkdownOptions{})
+}
+
+func (f Footnotes) MarkdownWithOptions(options MarkdownOptions) string {
 	items := f.validItems()
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
-		parts = append(parts, item.Markdown())
+		parts = append(parts, item.MarkdownWithOptions(options))
 	}
 	return strings.Join(parts, "\n")
 }

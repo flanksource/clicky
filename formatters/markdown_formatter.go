@@ -23,7 +23,7 @@ func (f *MarkdownFormatter) Format(data interface{}) (string, error) {
 }
 
 func (f *MarkdownFormatter) FormatWithOptions(data interface{}, opts FormatOptions) (string, error) {
-	options := api.MarkdownOptions{NoColor: f.NoColor || opts.NoColor}
+	options := api.MarkdownOptions{Platform: opts.MarkdownPlatform, NoColor: f.NoColor || opts.NoColor}
 
 	// Check if data implements Pretty interface first
 	if pretty, ok := data.(api.Pretty); ok {
@@ -49,7 +49,7 @@ func (f *MarkdownFormatter) FormatPrettyData(data *api.PrettyData, opts FormatOp
 	if data == nil {
 		return "", nil
 	}
-	options := api.MarkdownOptions{NoColor: f.NoColor || opts.NoColor}
+	options := api.MarkdownOptions{Platform: opts.MarkdownPlatform, NoColor: f.NoColor || opts.NoColor}
 	if ordered, ok := schemaOrderedMarkdown(data); ok {
 		return api.RenderMarkdown(ordered, options), nil
 	}

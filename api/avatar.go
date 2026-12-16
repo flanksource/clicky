@@ -32,6 +32,9 @@ func (a Avatar) MarkdownWithOptions(options MarkdownOptions) string {
 		return label
 	}
 	if options.Dialect == DialectGFM {
+		if options.supports("imageSize") {
+			return fmt.Sprintf(`<img src="%s" alt="" width="24" height="24"> %s`, htmlEscapeString(a.URL), label)
+		}
 		return a.HTML()
 	}
 	name := strings.NewReplacer("{", "&#123;", "}", "&#125;").Replace(htmlEscapeString(a.Name))
