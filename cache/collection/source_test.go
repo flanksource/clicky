@@ -231,6 +231,19 @@ var _ = Describe("Source read-through", func() {
 		Expect(reader.tail(ctx)).To(Equal(tail))
 	})
 
+	It("rejects a snapshot update after revalidating the record unchanged", func(ctx SpecContext) {
+		c := h.open(withSource(newOrigin(first), 0))
+		Expect(c.Put(ctx, first)).To(Succeed())
+		changes := recordChanges(c)
+		snapshot, update, err := c.UpdateSnapshot(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Refresh(ctx, key)).To(Succeed())
+		snapshot.Status = "stale"
+		Expect(update(snapshot)).To(BeFalse())
+		Expect(c.Get(ctx, key)).To(Equal(first))
+		Expect(changes()).To(BeEmpty())
+	})
+
 	It("serves the held record and refreshes it in the background after RefreshAfter", func() {
 		o := newOrigin(first)
 		c := h.open(withSource(o, 20*time.Millisecond))

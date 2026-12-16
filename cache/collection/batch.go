@@ -35,6 +35,9 @@ func (c *Collection[T]) batchOf(ms []mutation[T]) (cache.ConditionalBatch, []wri
 	for _, key := range slices.Sorted(maps.Keys(sets)) {
 		batch.ZWrites = append(batch.ZWrites, *sets[key])
 	}
+	if len(batch.Changes.Events) == 0 {
+		batch.Changes = nil
+	}
 	if c.opts.Partitioned {
 		c.addPartitionChanges(&batch, ms)
 	}
@@ -43,7 +46,11 @@ func (c *Collection[T]) batchOf(ms []mutation[T]) (cache.ConditionalBatch, []wri
 
 func (c *Collection[T]) addPartitionChanges(batch *cache.ConditionalBatch, ms []mutation[T]) {
 	logs := make(map[string]int)
-	for i, m := range ms {
+	var next int
+	for _, m := range ms {
+		if m.silent {
+			continue
+		}
 		index, exists := logs[m.key.Scope]
 		if !exists {
 			index = len(batch.ChangeBatches)
@@ -53,7 +60,8 @@ func (c *Collection[T]) addPartitionChanges(batch *cache.ConditionalBatch, ms []
 			})
 		}
 		log := &batch.ChangeBatches[index]
-		log.Events = append(log.Events, batch.Changes.Events[i])
+		log.Events = append(log.Events, batch.Changes.Events[next])
+		next++
 	}
 }
 
@@ -109,6 +117,9 @@ func (c *Collection[T]) addMutation(batch *cache.ConditionalBatch, sets map[stri
 			}
 		}
 	}
+	if !m.silent {
+		batch.Changes.Events = append(batch.Changes.Events, cache.Change{Kind: kind, Key: changeKey(m.key), Revision: string(revision), At: now})
+	}
 	return out, nil
 }
 
@@ -136,6 +147,8 @@ func joinSet(sets map[string]*cache.ZWrite, key, member string, score float64, t
 
 type batchOptions struct {
 	skipMoved bool
+	// previous pins source results to revisions captured before reading the source.
+	previous map[string]uint64
 }
 
 // writeMany stores values in L2 as write does, a guarded batch at a time:
@@ -193,10 +206,6 @@ func batchSpans(keys []Key, partitioned bool) [][2]int {
 // writeBatch writes one span of records, falling back to write per record
 // when a guard fails.
 func (c *Collection[T]) writeBatch(ctx context.Context, keys []Key, values []T, opts batchOptions) ([]stored[T], error) {
-	previous, err := c.revisionsL2(ctx, keys)
-	if err != nil {
-		return nil, err
-	}
 	ms := make([]mutation[T], len(values))
 	if opts.previous == nil {
 		previous, err := c.revisionsL2(ctx, keys)
@@ -226,7 +235,12 @@ func (c *Collection[T]) writeBatch(ctx context.Context, keys []Key, values []T, 
 	records := make([]stored[T], len(values))
 	for i := range values {
 		if !ok {
-			if records[i], err = c.write(ctx, keys[i], values[i]); err != nil {
+			if opts.previous == nil {
+				records[i], err = c.write(ctx, keys[i], values[i])
+			} else {
+				out[i], err = c.writeL2(ctx, ms[i])
+			}
+			if err != nil {
 				if opts.skipMoved && errors.Is(err, ErrMoved) {
 					continue
 				}
