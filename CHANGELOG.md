@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.125](https://github.com/flanksource/clicky/compare/v1.21.124...v1.21.125) (2026-12-16)
+
+
+### ✅ Tests
+
+* **help:** verify shortcut alignment with the Markdown platform flag ([74e469f](https://github.com/flanksource/clicky/commit/74e469f11d39425433dc03a470b95e9d575469a7))
+
+
+### ✨ Features
+
+* **markdown:** honor GitHub and Azure DevOps formatting capabilities ([2579eb1](https://github.com/flanksource/clicky/commit/2579eb1cbcc184de125f19c981df0b480259b557))
+
+
+### 🐛 Bug Fixes
+
+* **markdown:** preserve platform defaults and omit empty badges ([37efd0b](https://github.com/flanksource/clicky/commit/37efd0b8e64e3ef974a5fe87a923d2a0b2274ab8))
+
 ## [1.21.124](https://github.com/flanksource/clicky/compare/v1.21.123...v1.21.124) (2026-12-16)
 
 
