@@ -86,12 +86,12 @@ var _ = Describe("colored CLI help", func() {
 			const shortcuts = "--csv --html --json --llm --markdown --pdf --pretty --slack --yaml"
 			formatting := groupedHelpSection(document.String(), "Formatting")
 			shortcutLine := strings.Repeat(" ", indent) + "Shortcuts: " + shortcuts
-			Expect(formatting).To(MatchRegexp(`(?m)^ +--format string +Output format\.[^\n]*(?:\n {24}[^\n]+)+\n` + shortcutLine + `\n +--no-color`))
+			Expect(formatting).To(MatchRegexp(`(?m)^ +--format string +Output format\.[^\n]*(?:\n {37}[^\n]+)+\n` + shortcutLine + `\n +--markdown-platform platform +Markdown formatting`))
 			Expect(formatting).To(And(
 				ContainSubstring("--format string"),
 				ContainSubstring("--table"),
 				ContainSubstring("--tree"),
-				Not(MatchRegexp(`(?m)^ +--(?:csv|html|json|llm|markdown|pdf|pretty|slack|yaml)\b`)),
+				Not(MatchRegexp(`(?m)^ +--(?:csv|html|json|llm|markdown|pdf|pretty|slack|yaml)(?: |$)`)),
 			))
 			Expect(document.ANSI()).To(And(
 				ContainSubstring(clicky.Text(shortcuts, theme.Flag).ANSI()),
@@ -99,7 +99,7 @@ var _ = Describe("colored CLI help", func() {
 				ContainSubstring(clicky.Text("tree", theme.Value).ANSI()+")"),
 			))
 		},
-		Entry("at 120 columns, aligned with the description", 120, 24),
+		Entry("at 120 columns, aligned with the description", 120, 37),
 		Entry("at 80 columns, aligned to fit the shortcuts on one line", 80, 2),
 	)
 
