@@ -19,7 +19,11 @@ func (b badgeElement) MarkdownWithOptions(options MarkdownOptions) string {
 	if options.Dialect == DialectGFM {
 		if options.Platform != "" && (options.NoColor || !options.supports("badgeStyle")) {
 			options.NoColor = true
-			return "**" + RenderMarkdown(b.Fallback, options) + "**"
+			label := RenderMarkdown(b.Fallback, options)
+			if label == "" {
+				return ""
+			}
+			return "**" + label + "**"
 		}
 		if !options.NoColor {
 			return b.HTML()

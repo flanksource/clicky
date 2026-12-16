@@ -8,6 +8,12 @@ import (
 )
 
 var _ = Describe("Markdown platform selection", func() {
+	It("retains the platform when merging structured output defaults", func() {
+		for _, opts := range []FormatOptions{{JSON: true}, {CSV: true}, {YAML: true}} {
+			opts.MarkdownPlatform = api.MarkdownPlatformGitHub
+			Expect(MergeOptions(opts).MarkdownPlatform).To(Equal(api.MarkdownPlatformGitHub))
+		}
+	})
 	It("propagates the selected platform through format options", func() {
 		flags := pflag.NewFlagSet("review", pflag.ContinueOnError)
 		var opts FormatOptions
