@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -31,6 +32,7 @@ const (
 
 // Change describes a logical change. Consumers can refresh the record by key.
 type Change struct {
+	Data *json.RawMessage `json:"data,omitempty"`
 	// ServerTiming describes delivery through a measured feed, never the original write.
 	ServerTiming string     `json:"serverTiming,omitempty"`
 	Kind         ChangeKind `json:"kind"`
