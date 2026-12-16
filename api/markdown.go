@@ -91,7 +91,7 @@ func (t Text) markdownContent(options MarkdownOptions) string {
 		result = "~~" + result + "~~"
 	}
 
-	if options.NoColor || (style.Foreground == "" && style.Background == "") {
+	if options.NoColor || (options.Dialect == DialectGFM && options.Platform != "" && !options.supports("textColor")) || (style.Foreground == "" && style.Background == "") {
 		return result
 	}
 

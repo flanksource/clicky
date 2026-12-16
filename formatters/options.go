@@ -67,14 +67,15 @@ type FormatSink struct {
 
 // FormatOptions contains options for formatting operations
 type FormatOptions struct {
-	Context    context.Context   `json:"-" yaml:"-"`
-	Format     string            `json:"format,omitempty"`
-	NoColor    bool              `json:"no_color,omitempty"`
-	Output     string            `json:"output,omitempty"`
-	Verbose    bool              `json:"verbose,omitempty"`
-	DumpSchema bool              `json:"dump_schema,omitempty"`
-	Schema     *api.PrettyObject `json:"-"`                // Schema for schema-aware formatting
-	Filter     string            `json:"filter,omitempty"` // CEL expression for filtering table rows and tree nodes
+	MarkdownPlatform api.MarkdownPlatform `json:"markdown_platform,omitempty"`
+	Context          context.Context      `json:"-" yaml:"-"`
+	Format           string               `json:"format,omitempty"`
+	NoColor          bool                 `json:"no_color,omitempty"`
+	Output           string               `json:"output,omitempty"`
+	Verbose          bool                 `json:"verbose,omitempty"`
+	DumpSchema       bool                 `json:"dump_schema,omitempty"`
+	Schema           *api.PrettyObject    `json:"-"`                // Schema for schema-aware formatting
+	Filter           string               `json:"filter,omitempty"` // CEL expression for filtering table rows and tree nodes
 
 	// Format-specific boolean flags (mutually exclusive)
 	JSON     bool `json:"json,omitempty"`
@@ -291,6 +292,9 @@ func MergeOptions(opts ...FormatOptions) FormatOptions {
 			merged.CSV = true
 			continue // Only one format can be set
 		}
+		if opt.MarkdownPlatform != "" {
+			merged.MarkdownPlatform = opt.MarkdownPlatform
+		}
 		if opt.Markdown {
 			merged.Markdown = true
 			continue // Only one format can be set
@@ -327,6 +331,7 @@ func BindFlags(flags *flag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.JSON, "json", false, "Output in JSON format")
 	flags.BoolVar(&options.YAML, "yaml", false, "Output in YAML format")
 	flags.BoolVar(&options.CSV, "csv", false, "Output in CSV format")
+	flags.Var(&options.MarkdownPlatform, "markdown-platform", "Markdown formatting for github or azure-devops")
 	flags.BoolVar(&options.Markdown, "markdown", false, "Output in Markdown format")
 	flags.BoolVar(&options.LLM, "llm", false, "Output up to 25 rows in Markdown with paging information")
 	flags.BoolVar(&options.Pretty, "pretty", false, "Output in pretty format (default)")
@@ -351,6 +356,7 @@ func BindPFlags(flags *pflag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.JSON, "json", false, "Output in JSON format")
 	flags.BoolVar(&options.YAML, "yaml", false, "Output in YAML format")
 	flags.BoolVar(&options.CSV, "csv", false, "Output in CSV format")
+	flags.Var(&options.MarkdownPlatform, "markdown-platform", "Markdown formatting for github or azure-devops")
 	flags.BoolVar(&options.Markdown, "markdown", false, "Output in Markdown format")
 	flags.BoolVar(&options.LLM, "llm", false, "Output up to 25 rows in Markdown with paging information")
 	flags.BoolVar(&options.Pretty, "pretty", false, "Output in pretty format (default)")

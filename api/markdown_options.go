@@ -18,7 +18,19 @@ const (
 	DialectSlack
 )
 
+type MarkdownPlatform string
+
+const (
+	MarkdownPlatformGitHub      MarkdownPlatform = "github"
+	MarkdownPlatformAzureDevOps MarkdownPlatform = "azure-devops"
+)
+
+func (o MarkdownOptions) supports(feature string) bool {
+	return markdownCapabilities[o.Platform][feature]
+}
+
 type MarkdownOptions struct {
+	Platform  MarkdownPlatform
 	NoColor   bool
 	Dialect   Dialect
 	Unbounded bool
