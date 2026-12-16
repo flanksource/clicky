@@ -280,6 +280,9 @@ func MergeOptions(opts ...FormatOptions) FormatOptions {
 		if len(opt.Sinks) > 0 {
 			merged.Sinks = append(merged.Sinks, opt.Sinks...)
 		}
+		if opt.MarkdownPlatform != "" {
+			merged.MarkdownPlatform = opt.MarkdownPlatform
+		}
 		if opt.JSON {
 			merged.JSON = true
 			continue // Only one format can be set
@@ -291,9 +294,6 @@ func MergeOptions(opts ...FormatOptions) FormatOptions {
 		if opt.CSV {
 			merged.CSV = true
 			continue // Only one format can be set
-		}
-		if opt.MarkdownPlatform != "" {
-			merged.MarkdownPlatform = opt.MarkdownPlatform
 		}
 		if opt.Markdown {
 			merged.Markdown = true
@@ -369,7 +369,7 @@ func BindPFlags(flags *pflag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.Table, "table", false, "Display in table structure (additive with format)")
 	for _, name := range []string{
 		"format", "output", "no-color", "dump-schema", "filter",
-		"tree", "table",
+		"tree", "table", "markdown-platform",
 	} {
 		flagmeta.SetCategory(flags.Lookup(name), flagmeta.CategoryFormatting)
 	}
