@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.124](https://github.com/flanksource/clicky/compare/v1.21.123...v1.21.124) (2026-12-16)
+
+
+### ✨ Features
+
+* **cache:** share byte-bounded local SWR snapshots across typed loaders ([f9f5838](https://github.com/flanksource/clicky/commit/f9f5838f0bf994ce8ffa491b09377a6f490acadc))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** fix stale group accounting and unreported panics in local swr pool ([4ef64ef](https://github.com/flanksource/clicky/commit/4ef64ef7f69a8b27e38b4a275c03466b63e713a4))
+* **cache/swr:** enforce MaxLocalAge and release cold keys when loader panics ([01586ab](https://github.com/flanksource/clicky/commit/01586ab852bde5c460d71cfb9a90bcdaa9d452f8))
+
 ## [1.21.123](https://github.com/flanksource/clicky/compare/v1.21.122...v1.21.123) (2026-12-14)
 
 
