@@ -60,4 +60,10 @@ var _ = Describe("custom formatter content type", func() {
 		DeferCleanup(formatters.UnregisterFormatter, "plain-custom")
 		Expect(formatToContentType("plain-custom")).To(Equal("application/json"))
 	})
+
+	It("does not label a registered platform formatter as Markdown", func() {
+		formatters.RegisterFormatter("gfm", func(any, formatters.FormatOptions) (string, error) { return "", nil })
+		DeferCleanup(formatters.UnregisterFormatter, "gfm")
+		Expect(formatToContentType("gfm")).To(Equal("application/json"))
+	})
 })

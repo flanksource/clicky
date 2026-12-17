@@ -255,8 +255,13 @@ func formatToContentType(format string) string {
 		return "text/csv"
 	case "html", "html-react":
 		return "text/html; charset=utf-8"
-	case "markdown", "md", "gfm", "gfm-azure-devops":
+	case "markdown", "md":
 		return "text/markdown; charset=utf-8"
+	case "gfm", "gfm-azure-devops":
+		if _, registered := formatters.GetCustomFormatter(format); !registered {
+			return "text/markdown; charset=utf-8"
+		}
+		return "application/octet-stream"
 	case "pdf":
 		return "application/pdf"
 	case "excel", "xlsx":
