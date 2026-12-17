@@ -333,6 +333,15 @@ func TestFormatToContentType_RegisteredFormatDeclaredType(t *testing.T) {
 	}
 }
 
+func TestFormatToContentType_RegisteredPlatformWithoutDeclaredType(t *testing.T) {
+	clickyformatters.RegisterFormatter("gfm", func(any, clickyformatters.FormatOptions) (string, error) { return "", nil })
+	t.Cleanup(func() { clickyformatters.UnregisterFormatter("gfm") })
+
+	if got := formatToContentType("gfm"); got != "application/octet-stream" {
+		t.Fatalf("formatToContentType(gfm) = %q, want application/octet-stream", got)
+	}
+}
+
 func TestExtensionToFormat(t *testing.T) {
 	tests := []struct {
 		ext      string
