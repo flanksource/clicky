@@ -148,7 +148,7 @@ var (
 	JSON              = Icon{Unicode: "🗒️", Iconify: "vscode-icons:file-type-json", Style: "muted"}
 	Key               = Icon{Unicode: "🔑", Iconify: "ion:key", Style: "muted"}
 	Kubernetes        = Icon{Unicode: "☸️", Iconify: "devicon:kubernetes", Style: "muted"}
-	Kustomize         = Icon{Unicode: "🧩", Iconify: "vscode-icons:file-type-kustomize", Style: "muted"}
+	Kustomize         = Icon{Unicode: "🧩", Iconify: "devicon:kubernetes", Style: "muted"}
 	Lambda            = Icon{Unicode: "λ", Iconify: "ion:code-working", Style: "muted"}
 	Launch            = Icon{Unicode: "🎉", Iconify: "ion:rocket", Style: "muted"}
 	Link              = Icon{Unicode: "🔗", Iconify: "ion:link", Style: "muted"}
@@ -176,7 +176,7 @@ var (
 	Performance       = Icon{Unicode: "⚡", Iconify: "ion:speedometer", Style: "muted"}
 	Play              = Icon{Unicode: "▶", Iconify: "ion:play-circle", Style: "muted"}
 	Plugin            = Icon{Unicode: "🧩", Iconify: "ix:jigsaw-filled", Style: "muted"}
-	PowerPoint        = Icon{Unicode: "📈", Iconify: "vscode-icons:file-type-ppt", Style: "muted"}
+	PowerPoint        = Icon{Unicode: "📈", Iconify: "vscode-icons:file-type-powerpoint", Style: "muted"}
 	Powershell        = Icon{Unicode: "💻", Iconify: "vscode-icons:file-type-powershell", Style: "muted"}
 	Python            = Icon{Unicode: "🐍", Iconify: "vscode-icons:file-type-python", Style: "muted"}
 	QuestionRed       = Icon{Unicode: "❓", Iconify: "ion:help-circle", Style: "error"}
@@ -216,6 +216,8 @@ var (
 	XML               = Icon{Unicode: "📄", Iconify: "vscode-icons:file-type-xml", Style: "muted"}
 	YAML              = Icon{Unicode: "📄", Iconify: "vscode-icons:file-type-yaml", Style: "muted"}
 	Zombie            = Icon{Unicode: "💀", Iconify: "ion:skull", Style: "muted"}
+	Loading           = Icon{Unicode: "⟳", Iconify: "svg-spinners:180-ring", Style: "text-blue-500"}
+	Processing        = Icon{Unicode: "⋯", Iconify: "svg-spinners:3-dots-fade", Style: "text-blue-500"}
 	Add               = Icon{Unicode: "➕", Iconify: "ion:add-circle", Style: "text-green-500"}
 	Delete            = Icon{Unicode: "➖", Iconify: "ion:remove-circle", Style: "text-red-500"}
 	Edit              = Icon{Unicode: "✏️", Iconify: "ion:pencil", Style: "text-yellow-500"}

@@ -125,6 +125,7 @@ func (l Link) Markdown() string {
 }
 
 func (l Link) MarkdownWithOptions(options MarkdownOptions) string {
+	options.plainText = options.plainText || l.Href != ""
 	label := RenderMarkdown(l.Content, options)
 	if l.Href == "" {
 		return label
@@ -288,7 +289,11 @@ func (l LinkCommand) ANSI() string {
 }
 
 func (l LinkCommand) Markdown() string {
-	return l.Content.Markdown()
+	return l.MarkdownWithOptions(MarkdownOptions{})
+}
+
+func (l LinkCommand) MarkdownWithOptions(options MarkdownOptions) string {
+	return RenderMarkdown(l.Content, options)
 }
 
 func (l LinkCommand) HTML() string {

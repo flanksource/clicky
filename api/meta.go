@@ -342,6 +342,29 @@ func (tt TextTree) Markdown() string {
 	return n
 }
 
+// MarkdownWithOptions renders a nested list when a platform is selected, because
+// a Markdown page joins the plain indented lines into one paragraph.
+func (tt TextTree) MarkdownWithOptions(options MarkdownOptions) string {
+	if options.Dialect != DialectGFM || options.Platform == "" {
+		return tt.Markdown()
+	}
+	return strings.Join(tt.markdownItems(options, 0), "\n")
+}
+
+func (tt TextTree) markdownItems(options MarkdownOptions, depth int) []string {
+	var items []string
+	if tt.Node != nil {
+		indent := strings.Repeat("  ", depth)
+		label := strings.TrimSpace(RenderMarkdown(tt.Node, options))
+		items = append(items, indent+"- "+strings.ReplaceAll(label, "\n", "\n"+indent+"  "))
+		depth++
+	}
+	for _, child := range tt.Children {
+		items = append(items, child.markdownItems(options, depth)...)
+	}
+	return items
+}
+
 type PrettyFieldData struct {
 	Label Text
 	Value Textable

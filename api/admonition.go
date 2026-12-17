@@ -90,6 +90,33 @@ func (a Admonition) header() string {
 	return h
 }
 
+// alertTone is the GitHub alert a severity renders as. GitHub has no info or
+// danger alert; they become note and caution.
+func (s Severity) alertTone() string {
+	switch s {
+	case SeverityTip:
+		return "tip"
+	case SeverityWarning:
+		return "warning"
+	case SeverityDanger:
+		return "caution"
+	default:
+		return "note"
+	}
+}
+
+// alertBody is the title as a bold first line above the body.
+func (a Admonition) alertBody() Textable {
+	if a.Title == nil || a.Title.String() == "" {
+		return a.Body
+	}
+	title := Text{Content: a.Title.String(), Style: "font-bold"}
+	if a.Body == nil {
+		return title
+	}
+	return Text{}.Add(title).NewLine().NewLine().Add(a.Body)
+}
+
 func indentLines(s, prefix string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
@@ -130,7 +157,12 @@ func (a Admonition) Markdown() string {
 	return a.MarkdownWithOptions(MarkdownOptions{})
 }
 
+// MarkdownWithOptions renders a native callout when a platform is selected:
+// neither GitHub nor Azure DevOps understands the `!!!` block.
 func (a Admonition) MarkdownWithOptions(options MarkdownOptions) string {
+	if options.Dialect == DialectGFM && options.Platform != "" {
+		return options.Alert(a.Severity.alertTone(), a.alertBody())
+	}
 	if a.Body == nil {
 		return a.header()
 	}
