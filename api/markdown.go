@@ -48,6 +48,13 @@ func (t Text) boldMD(text string, slack bool) string {
 }
 
 func (t Text) markdown(options MarkdownOptions) string {
+	if options.latexColors() {
+		parts := []func(MarkdownOptions) string{t.markdownContent}
+		for _, child := range t.Children {
+			parts = append(parts, func(options MarkdownOptions) string { return markdownTextableWithOptions(child, options) })
+		}
+		return joinLatexSafe(parts, options)
+	}
 	result := t.markdownContent(options)
 	for _, child := range t.Children {
 		result += markdownTextableWithOptions(child, options)
@@ -81,6 +88,11 @@ func (t Text) markdownContent(options MarkdownOptions) string {
 	if result == "" {
 		return ""
 	}
+	if options.latexColors() {
+		if math := latexMarkdown(content, style); math != "" {
+			return math
+		}
+	}
 	if style.Bold {
 		result = t.boldMD(result, slack)
 	}
@@ -91,7 +103,7 @@ func (t Text) markdownContent(options MarkdownOptions) string {
 		result = "~~" + result + "~~"
 	}
 
-	if options.NoColor || (options.Dialect == DialectGFM && options.Platform != "" && !options.supports("textColor")) || (style.Foreground == "" && style.Background == "") {
+	if options.NoColor || (options.Dialect == DialectGFM && !options.cssColors()) || (style.Foreground == "" && style.Background == "") {
 		return result
 	}
 

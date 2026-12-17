@@ -3,7 +3,10 @@ package api
 import (
 	"fmt"
 	"html"
+	"slices"
 	"strings"
+
+	"github.com/flanksource/clicky/api/icons"
 )
 
 // LabelBadge is a two-part pill: a muted label followed by an emphasised
@@ -70,6 +73,13 @@ func (b LabelBadge) HTML() string {
 }
 
 func (b LabelBadge) MarkdownWithOptions(options MarkdownOptions) string {
+	if options.shieldBadges() && b.Label != "" && b.Value != "" {
+		return shieldMarkdown(b.Color+" "+b.TextColor, b.Label, b.Value)
+	}
+	if options.styledBadges() {
+		parts := slices.DeleteFunc([]string{b.Label, b.Value}, func(part string) bool { return part == "" })
+		return styledBadge(b.Color+" "+b.TextColor, icons.Icon{Iconify: b.Icon}, options, parts...)
+	}
 	if options.Dialect == DialectGFM && options.Platform != "" {
 		return RenderMarkdown(Badge(b.String(), b.Color, b.TextColor), options)
 	}

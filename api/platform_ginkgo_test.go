@@ -17,7 +17,7 @@ var _ = Describe("Markdown platforms", func() {
 		Expect(o.Alert("tip", Text{Content: "Check logs"})).To(Equal("> [!TIP]\n> Check logs"))
 		o.Platform = MarkdownPlatformAzureDevOps
 		Expect(o.Progress(75)).To(Equal("████████░░ 75%"))
-		Expect(o.Alert("tip", Text{Content: "Check logs"})).To(Equal("> **Tip**\n> Check logs"))
+		Expect(o.Alert("tip", Text{Content: "Check logs"})).To(Equal("> <span style=\"color: #15803d\">**Tip**</span>\n> Check logs"))
 	})
 	It("renders styled children without GitHub CSS", func() {
 		label := Badge("Verified", "bg-green-100 text-green-700")

@@ -28,7 +28,7 @@ func (t TextTable) plainMarkdown(options MarkdownOptions) string {
 		for i := range t.Headers {
 			if cell, ok := row[t.markdownFieldName(i)]; ok {
 				rows[r][i] = strings.TrimSpace(RenderMarkdown(cell, options))
-				if label := strings.TrimSpace(cell.String()); label != "" {
+				if label := strings.Join(strings.Fields(cell.String()), " "); label != "" {
 					labels = append(labels, label)
 				}
 			}

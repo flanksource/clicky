@@ -34,6 +34,12 @@ type MarkdownOptions struct {
 	NoColor   bool
 	Dialect   Dialect
 	Unbounded bool
+	// Shields draws badges and icons as images from img.shields.io and
+	// api.iconify.design, so badge text and icon names reach those services.
+	// It needs a Platform.
+	Shields bool
+	// plainText keeps coloured text out of LaTeX math, for places math does not render.
+	plainText bool
 }
 
 type MarkdownWithOptions interface {
@@ -43,6 +49,11 @@ type MarkdownWithOptions interface {
 func RenderMarkdown(value Textable, options MarkdownOptions) string {
 	if value == nil {
 		return ""
+	}
+	if options.externalImages() {
+		if image := iconMarkdown(value, iconSize, options); image != "" {
+			return image
+		}
 	}
 	if renderer, ok := value.(MarkdownWithOptions); ok {
 		return renderer.MarkdownWithOptions(options)

@@ -23,16 +23,7 @@ func (o MarkdownOptions) Progress(percent int) string {
 	count := (percent + 5) / 10
 	bar := strings.Repeat("█", count) + strings.Repeat("░", 10-count)
 	if o.Dialect == DialectGFM && !o.NoColor && o.supports("rule") {
-		var rules strings.Builder
-		for _, seg := range []struct {
-			size  int
-			color string
-		}{{percent, "#2563eb"}, {100 - percent, "#cbd5e1"}} {
-			if seg.size > 0 {
-				fmt.Fprintf(&rules, `\color{%s}\rule{%gpt}{8pt}`, seg.color, float64(seg.size*8)/10)
-			}
-		}
-		bar = "$" + rules.String() + "$"
+		bar = mathRules([]ruleSegment{{percent, "#2563eb"}, {100 - percent, "#cbd5e1"}})
 	}
 	return fmt.Sprintf("%s %d%%", bar, percent)
 }
@@ -44,10 +35,8 @@ func (o MarkdownOptions) Alert(tone string, body Textable) string {
 		panic("invalid alert tone: " + tone)
 	}
 	label := strings.ToUpper(tone[:1]) + tone[1:]
-	prefix := "**" + label + "**"
-	if o.Dialect == DialectSlack {
-		prefix = "*" + label + "*"
-	} else if o.Dialect == DialectGFM && o.supports("alerts") {
+	prefix := o.alertLabel(tone, label)
+	if o.Dialect == DialectGFM && o.supports("alerts") {
 		prefix = "[!" + strings.ToUpper(tone) + "]"
 	}
 	return quoteLines(prefix + "\n" + RenderMarkdown(body, o))

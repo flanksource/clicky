@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/api/tailwind"
 )
 
@@ -17,13 +18,19 @@ func (b badgeElement) Markdown() string {
 
 func (b badgeElement) MarkdownWithOptions(options MarkdownOptions) string {
 	if options.Dialect == DialectGFM {
+		label := b.Fallback.String()
+		if options.Platform != "" && label == "" {
+			return ""
+		}
+		if options.shieldBadges() {
+			return shieldMarkdown(b.Attributes["class"], label)
+		}
+		if options.styledBadges() {
+			return styledBadge(b.Attributes["class"], icons.Icon{}, options, label)
+		}
 		if options.Platform != "" && (options.NoColor || !options.supports("badgeStyle")) {
 			options.NoColor = true
-			label := RenderMarkdown(b.Fallback, options)
-			if label == "" {
-				return ""
-			}
-			return "**" + label + "**"
+			return "**" + RenderMarkdown(b.Fallback, options) + "**"
 		}
 		if !options.NoColor {
 			return b.HTML()
