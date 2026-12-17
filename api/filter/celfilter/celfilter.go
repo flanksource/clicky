@@ -4,6 +4,7 @@ package celfilter
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"cel.dev/cel-go/cel"
@@ -29,10 +30,19 @@ func Use() {
 	filter.SetAdapter(New())
 }
 
-func (a *Adapter) Validate(expression string) error {
-	env, err := cel.NewEnv(a.options...)
+// Environment declares the filter inputs for a CEL expression or script.
+func (a *Adapter) Environment(sample map[string]any) (*cel.Env, error) {
+	env, err := cel.NewEnv(slices.Concat(a.options, declarations(sample))...)
 	if err != nil {
-		return fmt.Errorf("create CEL environment: %w", err)
+		return nil, fmt.Errorf("create CEL environment: %w", err)
+	}
+	return env, nil
+}
+
+func (a *Adapter) Validate(expression string) error {
+	env, err := a.Environment(nil)
+	if err != nil {
+		return err
 	}
 	if _, issues := env.Parse(expression); issues != nil && issues.Err() != nil {
 		return fmt.Errorf("invalid CEL expression %q: %w", expression, issues.Err())
@@ -41,14 +51,19 @@ func (a *Adapter) Validate(expression string) error {
 }
 
 func (a *Adapter) Compile(expression string, sample map[string]any) (filter.Predicate, error) {
-	env, err := cel.NewEnv(append(a.options, declarations(sample)...)...)
+	env, err := a.Environment(sample)
 	if err != nil {
-		return nil, fmt.Errorf("create CEL environment: %w", err)
+		return nil, err
 	}
 	ast, issues := env.Compile(expression)
 	if issues != nil && issues.Err() != nil {
 		return nil, fmt.Errorf("compile CEL expression %q: %w", expression, issues.Err())
 	}
+	return NewPredicate(env, ast, expression)
+}
+
+// NewPredicate builds a boolean filter from a checked CEL expression.
+func NewPredicate(env *cel.Env, ast *cel.Ast, expression string) (filter.Predicate, error) {
 	if output := ast.OutputType(); output != cel.BoolType && output != cel.DynType {
 		return nil, fmt.Errorf("CEL expression %q returns %s, expected bool", expression, output)
 	}

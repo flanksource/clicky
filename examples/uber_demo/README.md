@@ -52,6 +52,18 @@ go run . column-builder     # column builder API
 go run . stack-trace        # parsed Java stack trace with source resolution
 ```
 
+### Filter rows with CEL Script
+
+The demo calls `gomplatefilter.Use()` at startup. On `column-builder` and `table-provider`, `--filter` accepts a CEL expression or a [CEL Script](https://flanksource.github.io/gomplate/?reference=cel#cel-script) that returns a boolean for each row. Columns are read-only inputs. Use `let` for local variables.
+
+```bash
+go run . column-builder --json --filter 'let pkg = name; return pkg == "webpack"'
+go run . table-provider --filter 'for candidate in ["102", "103"] {
+  if text(id) == candidate { return true }
+}
+return false'
+```
+
 ### Supported Formats
 
 | Format | Flag | Description |

@@ -9,6 +9,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/clicky/api/filter/gomplatefilter"
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/task"
 	flanksourceContext "github.com/flanksource/commons/context"
@@ -1417,6 +1418,8 @@ func showColumnBuilder(_ ColumnBuilderOptions) (any, error) {
 }
 
 func main() {
+	gomplatefilter.Use()
+
 	rootCmd := &cobra.Command{
 		Use:   "uber-demo",
 		Short: "Comprehensive demonstration of Clicky formatting capabilities",
