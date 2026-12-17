@@ -115,26 +115,26 @@ type FieldDiff struct {
 
 var fieldDiffHeaders = []string{"Value", "Before", "After"}
 
-func valueOrDash(value Textable) Textable {
-	if value == nil || value.String() == "" {
+func valueOrDash(value Textable, render func(Textable) string) Textable {
+	if value == nil || render(value) == "" {
 		return Text{Content: "—", Style: "text-muted"}
 	}
 	return value
 }
 
 // cells are the row's label, before and after, in fieldDiffHeaders order.
-func (f FieldChange) cells() []Textable {
-	after := Text{}.Add(valueOrDash(f.After))
+func (f FieldChange) cells(render func(Textable) string) []Textable {
+	after := Text{}.Add(valueOrDash(f.After, render))
 	if f.Note != "" {
 		after = after.Append(" ("+f.Note+")", "text-muted")
 	}
-	return []Textable{Text{Content: f.Label}, valueOrDash(f.Before), after}
+	return []Textable{Text{Content: f.Label}, valueOrDash(f.Before, render), after}
 }
 
 // line is the inline form. strike crosses out the replaced value, which then
 // keeps only its text.
-func (f FieldChange) line(strike bool) Text {
-	cells := f.cells()
+func (f FieldChange) line(strike bool, render func(Textable) string) Text {
+	cells := f.cells(render)
 	before := cells[1]
 	if strike && f.Before != nil && f.Before.String() != "" {
 		before = Text{Content: f.Before.String(), Style: "line-through text-muted"}
@@ -142,7 +142,7 @@ func (f FieldChange) line(strike bool) Text {
 	return Text{Content: f.Label, Style: "font-bold"}.Append(" ").Add(before).Append(" → ", "text-muted").Add(cells[2])
 }
 
-func (d FieldDiff) table() TextTable {
+func (d FieldDiff) table(render func(Textable) string) TextTable {
 	table := TextTable{}
 	for _, header := range fieldDiffHeaders {
 		table.Headers = append(table.Headers, Text{Content: header, Style: "font-bold"})
@@ -150,7 +150,7 @@ func (d FieldDiff) table() TextTable {
 	}
 	for _, row := range d.Rows {
 		cells := TableRow{}
-		for i, cell := range row.cells() {
+		for i, cell := range row.cells(render) {
 			cells[fieldDiffHeaders[i]] = NewTypedValue(cell)
 		}
 		table.Rows = append(table.Rows, cells)
@@ -161,7 +161,7 @@ func (d FieldDiff) table() TextTable {
 func (d FieldDiff) lines(strike bool, render func(Textable) string) []string {
 	lines := make([]string, len(d.Rows))
 	for i, row := range d.Rows {
-		lines[i] = render(row.line(strike))
+		lines[i] = render(row.line(strike, render))
 	}
 	return lines
 }
@@ -173,7 +173,7 @@ func (d FieldDiff) String() string {
 	case d.Inline:
 		return strings.Join(d.lines(false, Textable.String), "\n")
 	}
-	return d.table().String()
+	return d.table(Textable.String).String()
 }
 
 func (d FieldDiff) ANSI() string {
@@ -183,7 +183,7 @@ func (d FieldDiff) ANSI() string {
 	case d.Inline:
 		return strings.Join(d.lines(true, Textable.ANSI), "\n")
 	}
-	return d.table().ANSI()
+	return d.table(Textable.ANSI).ANSI()
 }
 
 func (d FieldDiff) HTML() string {
@@ -193,7 +193,7 @@ func (d FieldDiff) HTML() string {
 	case d.Inline:
 		return "<div>" + strings.Join(d.lines(true, Textable.HTML), "</div><div>") + "</div>"
 	}
-	return d.table().HTML()
+	return d.table(Textable.HTML).HTML()
 }
 
 func (d FieldDiff) Markdown() string { return d.MarkdownWithOptions(MarkdownOptions{}) }
@@ -213,7 +213,7 @@ func (d FieldDiff) MarkdownWithOptions(options MarkdownOptions) string {
 	}
 	rows := make([][]string, len(d.Rows))
 	for i, row := range d.Rows {
-		for _, cell := range row.cells() {
+		for _, cell := range row.cells(render) {
 			rows[i] = append(rows[i], render(cell))
 		}
 	}
@@ -293,7 +293,7 @@ type ChangeEntry struct {
 	Level int `json:"-"`
 }
 
-func (c ChangeEntry) identity() Text {
+func (c ChangeEntry) identity(render func(Textable) string) Text {
 	var name []Textable
 	if c.Name != "" {
 		name = append(name, Link{Href: c.URL, Content: Text{}.Add(InlineCode(c.Name))})
@@ -303,7 +303,7 @@ func (c ChangeEntry) identity() Text {
 	}
 	parts := []Textable{}
 	for _, part := range []Textable{joinText(name, " "), c.Status, c.Lines} {
-		if part.String() != "" {
+		if render(part) != "" {
 			parts = append(parts, part)
 		}
 	}
@@ -331,9 +331,9 @@ func (c ChangeEntry) blocks(render func(Textable) string) []string {
 	if level == 0 {
 		level = 3
 	}
-	parts := []Textable{Heading{Level: level, Content: c.identity()}, c.Description, c.Effects, c.Fields, c.references()}
+	parts := []Textable{Heading{Level: level, Content: c.identity(render)}, c.Description, c.Effects, c.Fields, c.references()}
 	if c.Brief {
-		line := []Textable{c.identity()}
+		line := []Textable{c.identity(render)}
 		if c.Description != nil {
 			line = append(line, c.Description)
 		}
@@ -341,10 +341,14 @@ func (c ChangeEntry) blocks(render func(Textable) string) []string {
 	}
 	var blocks []string
 	for _, part := range parts {
-		if part == nil || part.String() == "" {
+		if part == nil {
 			continue
 		}
-		blocks = append(blocks, strings.Trim(render(part), "\n"))
+		block := strings.Trim(render(part), "\n")
+		if block == "" {
+			continue
+		}
+		blocks = append(blocks, block)
 	}
 	return blocks
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/pflag"
 )
 
 type reviewRow struct {
@@ -97,7 +98,50 @@ var _ = Describe("gfm formats", func() {
 		Expect(render(FormatOptions{Format: "gfm-azure-devops"})).To(Equal("slow"))
 	})
 
-	It("streams table rows for the platform", func() {
+	It("hands a registered gfm formatter its value unwrapped", func() {
+			var received any
+			RegisterFormatter("gfm", func(data any, _ FormatOptions) (string, error) {
+				received = data
+				return "custom", nil
+			})
+			DeferCleanup(UnregisterFormatter, "gfm")
+
+			output, err := NewFormatManager().Format("gfm", document)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(Equal("custom"))
+			Expect(received).To(Equal(document))
+		})
+
+		It("accepts a registered gfm formatter with the Azure DevOps platform", func() {
+			RegisterFormatter("gfm", func(any, FormatOptions) (string, error) { return "custom", nil })
+			DeferCleanup(UnregisterFormatter, "gfm")
+
+			opts := FormatOptions{Format: "gfm=pr.md", MarkdownPlatform: api.MarkdownPlatformAzureDevOps}
+			Expect(opts.ParseFormatSpec()).To(Succeed())
+		})
+
+		It("drops platform colours when --no-color is passed on a redirected stdout", func() {
+			restore := stdoutIsTerminal
+			stdoutIsTerminal = func() bool { return false }
+			DeferCleanup(func() { stdoutIsTerminal = restore })
+			for _, name := range []string{"NO_COLOR", "COLOR", "CLICKY_FORCE_INTERACTIVE"} {
+				GinkgoT().Setenv(name, "")
+			}
+			GinkgoT().Setenv("TERM", "xterm-256color")
+
+			var opts FormatOptions
+			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			BindPFlags(flags, &opts)
+			Expect(flags.Parse([]string{"--no-color"})).To(Succeed())
+			opts.Format = "gfm-azure-devops"
+			opts.ResolveNoColor()
+
+			output, err := NewFormatManager().FormatWithOptions(MergeOptions(FormatOptions{}, opts), api.Text{Content: "slow", Style: "text-red-600"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(Equal("slow"))
+		})
+
+		It("streams table rows for the platform", func() {
 		columns := []api.ColumnDef{{Name: "state", Label: "State"}}
 		for format, cell := range map[string]string{"markdown": "**result**: passed", "gfm": "**result: passed**", "gfm-azure-devops": "**result: passed**"} {
 			var output bytes.Buffer

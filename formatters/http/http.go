@@ -239,6 +239,9 @@ func trimQuality(s string) string {
 
 // formatToContentType converts a format string to HTTP Content-Type
 func formatToContentType(format string) string {
+	if contentType, declared := formatters.CustomFormatterContentType(format); declared {
+		return contentType
+	}
 	switch format {
 	case "json":
 		return "application/json"

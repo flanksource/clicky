@@ -322,6 +322,17 @@ func TestFormatHandler_PassesRequestToFormatCallbacks(t *testing.T) {
 	}
 }
 
+func TestFormatToContentType_RegisteredFormatDeclaredType(t *testing.T) {
+	const format = "http-declared-type"
+	clickyformatters.RegisterFormatter(format, func(any, clickyformatters.FormatOptions) (string, error) { return "", nil },
+		clickyformatters.WithContentType("application/pdf"))
+	t.Cleanup(func() { clickyformatters.UnregisterFormatter(format) })
+
+	if got := formatToContentType(format); got != "application/pdf" {
+		t.Fatalf("formatToContentType(%q) = %q, want application/pdf", format, got)
+	}
+}
+
 func TestExtensionToFormat(t *testing.T) {
 	tests := []struct {
 		ext      string

@@ -4,6 +4,7 @@
 //
 //	go run change_log.go
 //	go run change_log.go --format gfm
+//	mkdir -p .tmp
 //	go run change_log.go --format gfm=.tmp/pr.md,gfm-azure-devops=.tmp/ado.md
 package main
 

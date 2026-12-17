@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -182,8 +183,10 @@ func (o *FormatOptions) ParseFormatSpec() error {
 				return fmt.Errorf("invalid --format entry %q: unknown format %q", part, name)
 			}
 		}
-		if _, err := markdownPlatformFor(name, o.MarkdownPlatform); err != nil {
-			return fmt.Errorf("invalid --format entry %q: %w", part, err)
+		if _, registered := GetCustomFormatter(name); !registered {
+			if _, err := markdownPlatformFor(name, o.MarkdownPlatform); err != nil {
+				return fmt.Errorf("invalid --format entry %q: %w", part, err)
+			}
 		}
 		if hasFile && file == "" {
 			return fmt.Errorf("invalid --format entry %q: empty file path after '='", part)
@@ -362,7 +365,8 @@ func BindFlags(flags *flag.FlagSet, options *FormatOptions) {
 func BindPFlags(flags *pflag.FlagSet, options *FormatOptions) {
 	flags.StringVar(&options.Format, "format", "", FormatSpecHelp)
 	flags.StringVar(&options.Output, "output", "", "Output file pattern (optional, uses stdout if not specified)")
-	flags.BoolVar(&options.NoColor, "no-color", false, "Disable colored output")
+	flags.Var(noColorValue{options}, "no-color", "Disable colored output")
+	flags.Lookup("no-color").NoOptDefVal = "true"
 	flags.BoolVar(&options.DumpSchema, "dump-schema", false, "Dump the schema to stderr for debugging")
 	flags.StringVar(&options.Filter, "filter", "", "CEL expression for filtering table rows and tree nodes (e.g., \"status == 'active' && age > 30\")")
 
@@ -472,6 +476,23 @@ func (options *FormatOptions) ResolveNoColor() {
 	} else if !stdoutIsTerminal() && os.Getenv("CLICKY_FORCE_INTERACTIVE") == "" {
 		options.NoColor, options.noColorFromStdout = true, true
 	}
+}
+
+// noColorValue is the pflag for --no-color. An explicit value clears the stdout
+// provenance that ResolveNoColor records.
+type noColorValue struct{ options *FormatOptions }
+
+func (v noColorValue) String() string   { return strconv.FormatBool(v.options.NoColor) }
+func (v noColorValue) Type() string     { return "bool" }
+func (v noColorValue) IsBoolFlag() bool { return true }
+
+func (v noColorValue) Set(raw string) error {
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return err
+	}
+	v.options.NoColor, v.options.noColorFromStdout = value, false
+	return nil
 }
 
 // IncreaseDepth returns a copy of FormatOptions with depth incremented by 1
