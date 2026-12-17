@@ -181,6 +181,9 @@ func isStructuredWireFormat(format string) bool {
 }
 
 func formatToContentType(format string) string {
+	if contentType, declared := formatters.CustomFormatterContentType(format); declared {
+		return contentType
+	}
 	switch format {
 	case "clicky-json":
 		return "application/json+clicky"
@@ -198,9 +201,6 @@ func formatToContentType(format string) string {
 		return "application/pdf"
 	case "pretty", "tree":
 		return "text/plain; charset=utf-8"
-	}
-	if contentType, declared := formatters.CustomFormatterContentType(format); declared {
-		return contentType
 	}
 	return "application/json"
 }

@@ -18,8 +18,7 @@ func (t TextTable) WithoutEmptyColumns() TextTable {
 			if nonEmpty[i] {
 				continue
 			}
-			cell := t.getCellValue(row, i)
-			if strings.TrimSpace(cell.String()) != "" {
+			if hasVisibleContent(t.getCellValue(row, i)) {
 				nonEmpty[i] = true
 			}
 		}
@@ -57,6 +56,16 @@ func (t TextTable) WithoutEmptyColumns() TextTable {
 		out.Rows = append(out.Rows, newRow)
 	}
 	return out
+}
+
+// hasVisibleContent keeps a cell whose text is empty but which draws something
+// else, such as an icon, in the ANSI or HTML output.
+func hasVisibleContent(cell Textable) bool {
+	text := cell.String()
+	if strings.TrimSpace(text) != "" {
+		return true
+	}
+	return text == "" && (cell.ANSI() != "" || cell.HTML() != "")
 }
 
 func (t TextTable) Markdown() string {

@@ -147,7 +147,9 @@ func formatOptional(format string, data any, options FormatOptions) (string, err
 func (f *FormatManager) Format(format string, data interface{}) (string, error) {
 	format = strings.ToLower(format)
 	if _, ok := MarkdownFormatPlatform(format); ok {
-		return f.FormatWithOptions(FormatOptions{Format: format}, data)
+		if _, registered := GetCustomFormatter(format); !registered {
+			return f.FormatWithOptions(FormatOptions{Format: format}, data)
+		}
 	}
 	switch format {
 	case "llm":

@@ -14,6 +14,13 @@ var (
 	slack       = MarkdownOptions{Dialect: DialectSlack}
 )
 
+type htmlOnly struct{ markup string }
+
+func (h htmlOnly) String() string   { return "" }
+func (h htmlOnly) ANSI() string     { return "" }
+func (h htmlOnly) HTML() string     { return h.markup }
+func (h htmlOnly) Markdown() string { return "" }
+
 var _ = Describe("Status", func() {
 	verified := Status{Label: "Verified", Tone: ToneSuccess}
 
@@ -48,7 +55,14 @@ var _ = Describe("StatusBar", func() {
 		Expect(RenderMarkdown(tests, MarkdownOptions{Platform: MarkdownPlatformGitHub, NoColor: true})).To(Equal(tests.String()))
 	})
 
-	DescribeTable("shares the cells so every segment stays visible",
+	It("draws plain text inside a link, where LaTeX does not render", func() {
+			linked := Link{Href: "https://example.test/tests", Content: Text{}.Add(tests)}
+			Expect(RenderMarkdown(linked, gitHub)).To(SatisfyAll(
+				HavePrefix("[████████"), ContainSubstring("24 passed · 6 failed"), HaveSuffix("](https://example.test/tests)"), Not(ContainSubstring("$")),
+			))
+		})
+
+		DescribeTable("shares the cells so every segment stays visible",
 		func(expected []int, counts ...int) {
 			segments := make([]StatusSegment, len(counts))
 			for i, count := range counts {
@@ -101,7 +115,15 @@ var _ = Describe("Change primitives", func() {
 		Expect(inline.String()).To(Equal("DueDay 1 → 15\nMode — → a|b (new)"))
 	})
 
-	commit := CommitRef{
+	It("keeps a value that only renders in the target format", func() {
+			icon := htmlOnly{markup: `<i class="icon"></i>`}
+			diff := FieldDiff{Rows: []FieldChange{{Label: "Status", After: icon}}}
+			Expect(diff.HTML()).To(ContainSubstring(`<i class="icon"></i>`))
+			Expect(diff.HTML()).To(ContainSubstring(`<td class="border border-gray-300 px-3 py-2"><i class="icon"></i></td>`))
+			Expect(diff.String()).To(ContainSubstring("—"))
+		})
+
+		commit := CommitRef{
 		SHA: "a1b2c3d4e5f6", URL: "https://example.test/c/a1b2c3d4e5f6", Subject: "Move due day", Author: "Alex",
 		Date: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC), PullRequest: 12, PullRequestURL: "https://example.test/pull/12",
 	}

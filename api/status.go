@@ -205,7 +205,7 @@ func (b StatusBar) Markdown() string { return b.MarkdownWithOptions(MarkdownOpti
 
 func (b StatusBar) MarkdownWithOptions(options MarkdownOptions) string {
 	segments := b.visible()
-	if len(segments) == 0 || options.Dialect != DialectGFM || options.NoColor {
+	if len(segments) == 0 || options.Dialect != DialectGFM || options.NoColor || options.plainText {
 		return RenderMarkdown(b.text(false), options)
 	}
 	if !options.supports("stackedRules") {
