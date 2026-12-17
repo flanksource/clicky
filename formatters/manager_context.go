@@ -18,6 +18,9 @@ func (f *FormatManager) FormatWithContext(ctx any, options FormatOptions, data .
 	if ctx != nil || options.Context == nil {
 		options.Context = CallerContext(ctx)
 	}
+	if err := options.resolveMarkdownFormat(); err != nil {
+		return "", err
+	}
 	options.NoColor = options.NoColor || f.noColor
 	before := collapseFormatInput(data...)
 	before = f.applyBeforeFormatCallbacks(ctx, options, before)
@@ -37,6 +40,9 @@ func (f *FormatManager) FormatWithContext(ctx any, options FormatOptions, data .
 func (f *FormatManager) FormatWithSchemaContext(ctx any, prettyData *api.PrettyData, options FormatOptions) (string, error) {
 	if ctx != nil || options.Context == nil {
 		options.Context = CallerContext(ctx)
+	}
+	if err := options.resolveMarkdownFormat(); err != nil {
+		return "", err
 	}
 	options.NoColor = options.NoColor || f.noColor
 	before := any(prettyData)

@@ -135,6 +135,8 @@ func formatSpecTable() api.TextTable {
 		{"json, yaml/yml", "Machine-readable data output."},
 		{"csv", "Flat table output for spreadsheets and shell pipelines."},
 		{"markdown/md", "Markdown tables, code fences, links, lists, and callouts."},
+		{"gfm", "Markdown for GitHub comments: native alerts, bold badges, colour bars."},
+		{"gfm-azure-devops", "Markdown for Azure DevOps comments: coloured badges, bold callout labels."},
 		{"html", "Interactive HTML output."},
 		{"html-static", "Static HTML without JavaScript dependencies."},
 		{"html-react", "React/Clicky document payload for web UI rendering."},

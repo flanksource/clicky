@@ -26,8 +26,8 @@ go install github.com/flanksource/clicky/cmd/clicky@latest  # the standalone CLI
 `clicky.Format(obj, opts)` renders any value to a chosen format; companions are `MustPrint`,
 `MustFormat`, `FormatToFile`, and `PrintAndWriteSinks` (one render → multiple sinks via a
 `"pretty,json=out.json,md=summary.md"` format spec). Supported formats: `pretty`, `json`, `yaml`,
-`csv`, `markdown`, `html`, `html-react`, `html-static`, `pdf`, `slack`, `excel`, `tree` (plus
-aliases like `md`, `yml`, `xlsx`). Plain structs render via reflection over their fields and
+`csv`, `markdown`, `gfm`, `gfm-azure-devops`, `html`, `html-react`, `html-static`, `pdf`, `slack`,
+`excel`, `tree` (plus aliases like `md`, `yml`, `xlsx`). Plain structs render via reflection over their fields and
 `pretty:` tags; no interface implementation is required for basic output.
 
 ### Render interfaces (`api` package)
@@ -42,7 +42,9 @@ To control a type's appearance, implement one of these — formatters prefer the
 
 Compose output from primitives via the top-level constructors in `format.go`/`aliases.go`:
 `clicky.Text`, `Table`, `Tree`, `Collapsed`, `CodeBlock`, `Badge`, `LabelBadge`, `Button`, `Link`,
-`Diff`, `StackTrace`, `Admonition`, `Map`, `List`. Styling uses **Tailwind-like class strings**
+`Diff`, `StackTrace`, `Admonition`, `Map`, `List`. For change logs and reviews, use the `api` types
+`Status`, `StatusBar`, `ChangeStatus`, `DiffStat`, `FieldDiff`, `CommitRef` and `ChangeEntry`; `gfm` and
+`gfm-azure-devops` render them for pull request comments on GitHub and Azure DevOps. Styling uses **Tailwind-like class strings**
 (`"text-red-600 font-bold"`) resolved against a `Theme` that auto-adapts to terminal capability.
 
 ### `pretty:` struct tags

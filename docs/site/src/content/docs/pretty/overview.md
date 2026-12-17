@@ -26,7 +26,7 @@ err = clicky.FormatToFile(report, clicky.FormatOptions{Format: "html"}, "report.
 
 ## Formats
 
-`pretty` (default), `json`, `yaml`, `csv`, `markdown` (`md`), `html`, `html-react`, `html-static`, `pdf`, `slack`, `excel` (`xlsx`), `tree`.
+`pretty` (default), `json`, `yaml`, `csv`, `markdown` (`md`), `gfm` (GitHub comments), `gfm-azure-devops` (Azure DevOps comments), `html`, `html-react`, `html-static`, `pdf`, `slack`, `excel` (`xlsx`), `tree`.
 
 Bind the standard flags to your CLI once, and every command gets `--format`, `--no-color` and a CEL `--filter` for rows and nodes:
 

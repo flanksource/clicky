@@ -269,7 +269,7 @@ func (sf *SchemaFormatter) getExtensionForFormat(format string) string {
 		return "pdf"
 	case "html-pdf":
 		return "pdf"
-	case "markdown":
+	case "markdown", "gfm", "gfm-azure-devops":
 		return "md"
 	default:
 		return "txt"

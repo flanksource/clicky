@@ -508,7 +508,7 @@ func (f *SlackFormatter) markdownTextable(textable api.Textable) string {
 	if v, ok := textable.(interface{ MarkdownSlack() string }); ok {
 		return v.MarkdownSlack()
 	}
-	return textable.Markdown()
+	return api.RenderMarkdown(textable, api.MarkdownOptions{Dialect: api.DialectSlack})
 }
 
 func (f *SlackFormatter) markdownForCell(row api.TableRow, fieldName string) string {

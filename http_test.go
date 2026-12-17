@@ -189,6 +189,8 @@ var _ = ginkgo.Describe("FormatToContentType", func() {
 		{"csv", "text/csv"},
 		{"html", "text/html; charset=utf-8"},
 		{"markdown", "text/markdown; charset=utf-8"},
+		{"gfm", "text/markdown; charset=utf-8"},
+		{"gfm-azure-devops", "text/markdown; charset=utf-8"},
 		{"pdf", "application/pdf"},
 		{"excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{"pretty", "text/plain; charset=utf-8"},
