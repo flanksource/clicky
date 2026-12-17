@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.126](https://github.com/flanksource/clicky/compare/v1.21.125...v1.21.126) (2026-12-17)
+
+
+### ✨ Features
+
+* **api:** add platform-aware markdown rendering for alerts, badges, status and changes ([2e8c0be](https://github.com/flanksource/clicky/commit/2e8c0be06c75988098eba0225826e5e6736b8b1c))
+* **formatters:** Add gfm and gfm-azure-devops Markdown formats for PR comments ([b27ee30](https://github.com/flanksource/clicky/commit/b27ee3027a52e6bfc46d5ca0cf20dbbc11451383))
+
+
+### 🐛 Bug Fixes
+
+* **formatters:** let registered custom formatters override markdown platform formats ([976b22a](https://github.com/flanksource/clicky/commit/976b22ab51c007741ccf971d9462ab2c91469714))
+* **formatters:** stop labeling registered gfm formatters as markdown ([0d693fa](https://github.com/flanksource/clicky/commit/0d693fa78ba41f70e8312092130bedb7db1fb50f))
+
 ## [1.21.125](https://github.com/flanksource/clicky/compare/v1.21.124...v1.21.125) (2026-12-16)
 
 
