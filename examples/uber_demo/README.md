@@ -20,16 +20,16 @@ The uber demo showcases:
 
 ```bash
 # Run with default (pretty) format
-go run main.go
+go run .
 
 # Specify output format
-go run main.go --format <format>
+go run . --format <format>
 
 # Save to file
-go run main.go --format json --output output.json
+go run . --format json --output output.json
 
 # Disable colors (pretty format only)
-go run main.go --no-color
+go run . --no-color
 ```
 
 ### Subcommands
@@ -47,6 +47,7 @@ go run . tasks              # task progress
 go run . task-prompt        # interactive task prompt
 go run . nil-handling       # zero/nil rendering
 go run . components         # CodeBlock, badges, buttons, collapsibles
+go run . markdown           # every render primitive in one Markdown document
 go run . collapsible-rows   # row-level detail expansion
 go run . column-builder     # column builder API
 go run . stack-trace        # parsed Java stack trace with source resolution
@@ -62,34 +63,36 @@ go run . stack-trace        # parsed Java stack trace with source resolution
 | **CSV** | `--format csv` | Comma-separated values (flattened) |
 | **HTML** | `--format html` | HTML with Tailwind CSS and Grid.js tables |
 | **Markdown** | `--format markdown` | Markdown format |
+| **GitHub Markdown** | `--format gfm` | Markdown for GitHub comments: alerts, bold badges, colour bars |
+| **Azure DevOps Markdown** | `--format gfm-azure-devops` | Markdown for Azure DevOps comments: shields.io-style badges in CSS, coloured callout labels |
 | **PDF** | `--format pdf` | PDF output (requires --output or saves to uber_demo.pdf) |
 
 ### Examples
 
 ```bash
 # Pretty format with colors
-go run main.go
+go run .
 
 # JSON output
-go run main.go --format json
+go run . --format json
 
 # YAML output
-go run main.go --format yaml
+go run . --format yaml
 
 # CSV output
-go run main.go --format csv
+go run . --format csv
 
 # HTML output to file
-go run main.go --format html --output demo.html
+go run . --format html --output demo.html
 
 # Markdown output
-go run main.go --format markdown
+go run . --format markdown
 
 # Pretty format without colors
-go run main.go --no-color
+go run . --no-color
 
 # Save JSON to file
-go run main.go --format json --output output.json
+go run . --format json --output output.json
 ```
 
 ## Data Structure
@@ -226,7 +229,12 @@ Full HTML page with:
 - Responsive layout
 
 ### Markdown Format
-Markdown with bold labels and structured data.
+Markdown with bold labels and structured data. `go run . markdown` is the kitchen sink: text, lists, badges, status bars, callouts, code, tables, trees, a change log and footnotes. Write it for both hosts at once to compare them:
+
+```bash
+go run . markdown --format gfm=github.md,gfm-azure-devops=azure.md
+go run . markdown --format gfm=shields.md --markdown-shields   # badges and icons as images
+```
 
 ## Use Cases
 

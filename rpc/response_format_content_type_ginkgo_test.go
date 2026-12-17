@@ -7,7 +7,22 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/formatters"
+)
+
+var _ = DescribeTable("serves Markdown for a platform", func(format string) {
+	w := httptest.NewRecorder()
+	(&SwaggerServer{}).writeFormattedResponse(w, httptest.NewRequest("GET", "/x?format="+format, nil),
+		api.Badge("Verified", "bg-green-100"), formatOptions{Format: format}, http.StatusOK)
+
+	Expect(w.Code).To(Equal(http.StatusOK))
+	Expect(w.Header().Get("Content-Type")).To(Equal("text/markdown; charset=utf-8"))
+	Expect(w.Body.String()).To(Equal("**Verified**"))
+	Expect(streamableExport(format, 0)).To(Succeed())
+},
+	Entry("GitHub", "gfm"),
+	Entry("Azure DevOps", "gfm-azure-devops"),
 )
 
 var _ = Describe("custom formatter content type", func() {

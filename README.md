@@ -78,7 +78,15 @@ func main() {
 }
 ```
 
-Supported formats include `pretty`, `json`, `yaml`, `csv`, `markdown`, `html`, `html-react`, `html-static`, `pdf`, `slack`, `excel`, and `tree`. Common aliases such as `md`, `yml`, and `xlsx` are accepted.
+Supported formats include `pretty`, `json`, `yaml`, `csv`, `markdown`, `gfm`, `gfm-azure-devops`, `html`, `html-react`, `html-static`, `pdf`, `slack`, `excel`, and `tree`. Common aliases such as `md`, `yml`, and `xlsx` are accepted.
+
+`gfm` and `gfm-azure-devops` write Markdown for pull request comments on GitHub and Azure DevOps. Both can be written in one run: `--format gfm=pr.md,gfm-azure-devops=ado.md`.
+
+For change logs and reviews, the `api` package has `Status`, `StatusBar`, `ChangeStatus`, `DiffStat`, `FieldDiff`, `CommitRef` and `ChangeEntry`. They keep their meaning in every format, including GitHub, which drops badge colours.
+
+GitHub also drops CSS text colours, so `gfm` writes short coloured text as LaTeX. `tailwind.ParseStyle("font-bold text-red-600").Latex("Failed")` does the same conversion for your own Markdown; it reports false for text it cannot show faithfully.
+
+Add `--markdown-shields` to draw badges as [shields.io](https://shields.io) images and icons as [Iconify](https://iconify.design) images, including animated ones such as `icons.Loading`. It is off by default because badge text becomes part of a public shields.io URL: do not use it for output with private names or values. Azure DevOps gets icons inside badges and callouts, while its badges stay CSS drawn in the shields.io style, so their text is never sent.
 
 `FormatOptions.Format` can also describe multiple sinks:
 

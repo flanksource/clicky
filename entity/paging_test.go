@@ -240,6 +240,8 @@ var _ = Describe("Export format mapping", func() {
 		Entry("yaml", "yaml", "application/yaml", ".yaml", false),
 		Entry("csv", "csv", "text/csv; charset=utf-8", ".csv", true),
 		Entry("markdown", "markdown", "text/markdown; charset=utf-8", ".md", true),
+		Entry("gfm", "gfm", "text/markdown; charset=utf-8", ".md", true),
+		Entry("gfm-azure-devops", "gfm-azure-devops", "text/markdown; charset=utf-8", ".md", true),
 		Entry("excel", "excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", true),
 		Entry("pdf", "pdf", "application/pdf", ".pdf", true),
 		Entry("an unknown format", "brotli", "application/octet-stream", ".brotli", false),

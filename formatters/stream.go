@@ -88,8 +88,9 @@ func WriteTableStream(ctx context.Context, w io.Writer, rows RowIterator, opts S
 		return writeYAMLStream(ctx, w, rows, structuredColumns, first, ok, opts)
 	case "csv":
 		return writeCSVStream(ctx, w, rows, columns, first, ok, opts)
-	case "markdown":
-		return writeMarkdownStream(ctx, w, rows, columns, first, ok, opts)
+	case "markdown", "gfm", "gfm-azure-devops":
+		platform, _ := MarkdownFormatPlatform(format)
+		return writeMarkdownStream(ctx, w, rows, columns, first, ok, platform, opts)
 	case "html":
 		return writeHTMLStream(ctx, w, rows, columns, first, ok, opts)
 	case "pdf":
@@ -375,7 +376,7 @@ func writeCSVStream(ctx context.Context, w io.Writer, rows RowIterator, columns 
 	return count, err
 }
 
-func writeMarkdownStream(ctx context.Context, w io.Writer, rows RowIterator, columns []api.ColumnDef, first map[string]any, ok bool, opts StreamOptions) (int64, error) {
+func writeMarkdownStream(ctx context.Context, w io.Writer, rows RowIterator, columns []api.ColumnDef, first map[string]any, ok bool, platform api.MarkdownPlatform, opts StreamOptions) (int64, error) {
 	headers := make([]string, len(columns))
 	separators := make([]string, len(columns))
 	for i, column := range columns {
@@ -386,10 +387,12 @@ func writeMarkdownStream(ctx context.Context, w io.Writer, rows RowIterator, col
 		return 0, err
 	}
 	flush := func() error { return flushStream(w) }
+	options := api.MarkdownOptions{Platform: platform, NoColor: true, Unbounded: true}
 	return streamRows(ctx, rows, first, ok, opts.MaxRows, flushingEmit(opts.FlushEvery, flush, func(row map[string]any) error {
 		values := make([]string, len(columns))
 		for i, column := range columns {
-			values[i] = escapeMarkdownStream(streamCell(row[column.Name], column, "markdown"))
+			cell := api.ColumnTextable(column, row[column.Name])
+			values[i] = escapeMarkdownStream(api.RenderMarkdown(cell, options))
 		}
 		_, err := fmt.Fprintf(w, "| %s |\n", strings.Join(values, " | "))
 		return err
@@ -499,8 +502,6 @@ func writePDFStream(ctx context.Context, w io.Writer, rows RowIterator, columns 
 func streamCell(value any, column api.ColumnDef, format string) string {
 	text := api.ColumnTextable(column, value)
 	switch format {
-	case "markdown":
-		return api.RenderMarkdown(text, api.MarkdownOptions{NoColor: true, Unbounded: true})
 	case "html":
 		return text.HTML()
 	default:

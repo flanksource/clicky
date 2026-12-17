@@ -146,6 +146,9 @@ func formatOptional(format string, data any, options FormatOptions) (string, err
 // Format implements a generic format method that delegates to specific formatters
 func (f *FormatManager) Format(format string, data interface{}) (string, error) {
 	format = strings.ToLower(format)
+	if _, ok := MarkdownFormatPlatform(format); ok {
+		return f.FormatWithOptions(FormatOptions{Format: format}, data)
+	}
 	switch format {
 	case "llm":
 		return formatLLM(data, FormatOptions{Format: "llm"})
@@ -202,7 +205,7 @@ func formatTextable(data api.Textable, opts FormatOptions) (string, error) {
 		return string(d), nil
 
 	case "markdown", "md":
-		return api.RenderMarkdown(data, api.MarkdownOptions{Platform: opts.MarkdownPlatform, NoColor: opts.NoColor}), nil
+		return api.RenderMarkdown(data, opts.markdownOptions(false)), nil
 	case "pretty":
 		return data.ANSI(), nil
 	case "html", "email":

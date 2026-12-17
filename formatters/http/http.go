@@ -252,7 +252,7 @@ func formatToContentType(format string) string {
 		return "text/csv"
 	case "html", "html-react":
 		return "text/html; charset=utf-8"
-	case "markdown", "md":
+	case "markdown", "md", "gfm", "gfm-azure-devops":
 		return "text/markdown; charset=utf-8"
 	case "pdf":
 		return "application/pdf"

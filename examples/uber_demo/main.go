@@ -1429,7 +1429,8 @@ func main() {
 - Tailwind color styles (9 colors × 10 shades)
 - Text transformations (uppercase, lowercase, capitalize, etc.)
 - Font weights, decorations, and combined styles
-- Multiple output formats (pretty, json, yaml, html, markdown, csv, pdf)`,
+- Markdown kitchen sink of every render primitive
+- Multiple output formats (pretty, json, yaml, html, markdown, gfm, gfm-azure-devops, csv, pdf)`,
 	}
 
 	clicky.AddCommand(rootCmd, AllOptions{}, showAll)
@@ -1444,6 +1445,7 @@ func main() {
 	clicky.AddNamedCommand("task-prompt", rootCmd, TaskPromptOptions{}, showTaskPrompt)
 	clicky.AddNamedCommand("nil-handling", rootCmd, NilHandlingOptions{}, showNilHandling)
 	clicky.AddNamedCommand("components", rootCmd, ComponentsOptions{}, showComponents)
+	clicky.AddNamedCommand("markdown", rootCmd, MarkdownOptions{}, showMarkdown)
 	clicky.AddNamedCommand("collapsible-rows", rootCmd, CollapsibleRowOptions{}, showCollapsibleRows)
 	clicky.AddNamedCommand("column-builder", rootCmd, ColumnBuilderOptions{}, showColumnBuilder)
 	clicky.AddNamedCommand("stack-trace", rootCmd, StackTraceOptions{}, showStackTrace)

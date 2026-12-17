@@ -136,7 +136,7 @@ func (s *SwaggerServer) streamExport(w http.ResponseWriter, r *http.Request, row
 // failure that genuinely arrived too late to be a status.
 func streamableExport(format string, ceiling int) error {
 	switch format {
-	case "json", "ndjson", "yaml", "csv", "markdown", "llm", "html", "excel":
+	case "json", "ndjson", "yaml", "csv", "markdown", "gfm", "gfm-azure-devops", "llm", "html", "excel":
 		return nil
 	case "pdf":
 		if ceiling <= 0 {

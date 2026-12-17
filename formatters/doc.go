@@ -206,6 +206,8 @@ All struct-based data works seamlessly across multiple output formats:
   - "yaml"/"yml": YAML formatted output
   - "csv": Comma-separated values format for tabular data
   - "markdown"/"md": Markdown tables with styling
+  - "gfm": Markdown for GitHub comments
+  - "gfm-azure-devops": Markdown for Azure DevOps pull request comments
   - "html": HTML tables with Tailwind CSS classes
   - "html-pdf": HTML-to-PDF conversion for reports
   - "excel"/"xlsx": Excel spreadsheet format

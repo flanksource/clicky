@@ -33,15 +33,18 @@ var knownFormats = map[string]bool{
 	"markdown":    true,
 	"llm":         true,
 	"md":          true,
+	"gfm":         true,
 	"pdf":         true,
 	"slack":       true,
 	"excel":       true,
 	"xlsx":        true,
 	"tree":        true,
+
+	"gfm-azure-devops": true,
 }
 
 const FormatSpecHelp = "Output format. Use one stdout format " +
-	"(pretty | json | ndjson | toon | yaml | yml | csv | markdown | md | llm | html | html-static | html-react | clicky-json | pdf | slack | excel | xlsx | tree), " +
+	"(pretty | json | ndjson | toon | yaml | yml | csv | markdown | md | gfm | gfm-azure-devops | llm | html | html-static | html-react | clicky-json | pdf | slack | excel | xlsx | tree), " +
 	"or comma-separated format=file sinks such as 'pretty,json=out.json,markdown=summary.md'."
 
 // canonicalFormat normalises common aliases (e.g. "md" -> "markdown").
@@ -68,6 +71,7 @@ type FormatSink struct {
 // FormatOptions contains options for formatting operations
 type FormatOptions struct {
 	MarkdownPlatform api.MarkdownPlatform `json:"markdown_platform,omitempty"`
+	MarkdownShields  bool                 `json:"markdown_shields,omitempty"`
 	Context          context.Context      `json:"-" yaml:"-"`
 	Format           string               `json:"format,omitempty"`
 	NoColor          bool                 `json:"no_color,omitempty"`
@@ -103,7 +107,9 @@ type FormatOptions struct {
 	Sinks []FormatSink `json:"-"`
 
 	// Internal fields (not exposed via flags)
-	depth int // Hidden field for tracking nesting depth in recursive formatting
+	// noColorFromStdout marks a NoColor set only because stdout is not a terminal.
+	noColorFromStdout bool
+	depth             int // Hidden field for tracking nesting depth in recursive formatting
 }
 
 // ParseFormatSpec parses the raw Format string into Sinks.
@@ -176,6 +182,9 @@ func (o *FormatOptions) ParseFormatSpec() error {
 				return fmt.Errorf("invalid --format entry %q: unknown format %q", part, name)
 			}
 		}
+		if _, err := markdownPlatformFor(name, o.MarkdownPlatform); err != nil {
+			return fmt.Errorf("invalid --format entry %q: %w", part, err)
+		}
 		if hasFile && file == "" {
 			return fmt.Errorf("invalid --format entry %q: empty file path after '='", part)
 		}
@@ -239,6 +248,7 @@ func MergeOptions(opts ...FormatOptions) FormatOptions {
 			merged.Format = opt.Format
 		}
 		if opt.NoColor {
+			merged.noColorFromStdout = opt.noColorFromStdout && (!merged.NoColor || merged.noColorFromStdout)
 			merged.NoColor = true
 		}
 		if opt.Output != "" {
@@ -282,6 +292,9 @@ func MergeOptions(opts ...FormatOptions) FormatOptions {
 		}
 		if opt.MarkdownPlatform != "" {
 			merged.MarkdownPlatform = opt.MarkdownPlatform
+		}
+		if opt.MarkdownShields {
+			merged.MarkdownShields = true
 		}
 		if opt.JSON {
 			merged.JSON = true
@@ -332,6 +345,7 @@ func BindFlags(flags *flag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.YAML, "yaml", false, "Output in YAML format")
 	flags.BoolVar(&options.CSV, "csv", false, "Output in CSV format")
 	flags.Var(&options.MarkdownPlatform, "markdown-platform", "Markdown formatting for github or azure-devops")
+	flags.BoolVar(&options.MarkdownShields, "markdown-shields", false, MarkdownShieldsHelp)
 	flags.BoolVar(&options.Markdown, "markdown", false, "Output in Markdown format")
 	flags.BoolVar(&options.LLM, "llm", false, "Output up to 25 rows in Markdown with paging information")
 	flags.BoolVar(&options.Pretty, "pretty", false, "Output in pretty format (default)")
@@ -357,6 +371,7 @@ func BindPFlags(flags *pflag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.YAML, "yaml", false, "Output in YAML format")
 	flags.BoolVar(&options.CSV, "csv", false, "Output in CSV format")
 	flags.Var(&options.MarkdownPlatform, "markdown-platform", "Markdown formatting for github or azure-devops")
+	flags.BoolVar(&options.MarkdownShields, "markdown-shields", false, MarkdownShieldsHelp)
 	flags.BoolVar(&options.Markdown, "markdown", false, "Output in Markdown format")
 	flags.BoolVar(&options.LLM, "llm", false, "Output up to 25 rows in Markdown with paging information")
 	flags.BoolVar(&options.Pretty, "pretty", false, "Output in pretty format (default)")
@@ -369,7 +384,7 @@ func BindPFlags(flags *pflag.FlagSet, options *FormatOptions) {
 	flags.BoolVar(&options.Table, "table", false, "Display in table structure (additive with format)")
 	for _, name := range []string{
 		"format", "output", "no-color", "dump-schema", "filter",
-		"tree", "table", "markdown-platform",
+		"tree", "table", "markdown-platform", "markdown-shields",
 	} {
 		flagmeta.SetCategory(flags.Lookup(name), flagmeta.CategoryFormatting)
 	}
@@ -444,14 +459,18 @@ var stdoutIsTerminal = func() bool { return term.IsTerminal(int(os.Stdout.Fd()))
 // Respects: NO_COLOR (https://no-color.org/), COLOR=no|false, TERM=dumb, and a
 // stdout that is not a terminal (`cmd > out.txt`, `cmd | less`) unless
 // CLICKY_FORCE_INTERACTIVE is set.
+// Markdown for a platform (gfm, gfm-azure-devops) ignores the stdout check: it is
+// written for a web page, and almost always through a pipe or redirect.
 // The --no-color CLI flag takes precedence (already set before this is called).
 func (options *FormatOptions) ResolveNoColor() {
 	if options.NoColor {
 		return
 	}
 
-	if IsNoColor() || (!stdoutIsTerminal() && os.Getenv("CLICKY_FORCE_INTERACTIVE") == "") {
+	if IsNoColor() {
 		options.NoColor = true
+	} else if !stdoutIsTerminal() && os.Getenv("CLICKY_FORCE_INTERACTIVE") == "" {
+		options.NoColor, options.noColorFromStdout = true, true
 	}
 }
 
