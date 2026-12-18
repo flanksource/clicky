@@ -1,0 +1,41 @@
+kind: EmailNotification
+brand:
+  name: Mission Control for Oracle OIPA
+  logo: https://oipa.example.test/auth/logo.svg
+  color: "#2652d9"
+title: Sam Rivera mentioned you
+context:
+  label: dev-sandbox
+  url: https://oipa.example.test/#dev-sandbox/
+topic: Group Life · ken
+card:
+  title:
+    label: Requirement GL.12
+    url: https://oipa.example.test/admin/specs?country=ken&req=GL.12&slug=group-life#dev-sandbox/
+  badge: Gap edge
+  lead: MUST
+  text: Apply a 30-day waiting period to new members before coverage starts.
+  details:
+    - label: Gap
+      value: The first day of coverage is not tested.
+  metadata:
+    - label: Step
+      value: enrollment
+    - label: Transaction
+      value: AddMember
+comment:
+  author: Sam Rivera
+  parts:
+    - text: "@Ada"
+      mention: true
+    - text: |-
+        , could you check when coverage starts?
+
+        The schedule says 30 days, but the eligibility rule still says 60.
+action:
+  label: View discussion
+  url: https://oipa.example.test/admin/specs/comments?id=review-42#dev-sandbox/
+footer: You received this notification because Sam Rivera mentioned you in
+footerLink:
+  label: dev-sandbox
+  url: https://oipa.example.test/#dev-sandbox/

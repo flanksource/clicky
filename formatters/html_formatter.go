@@ -8,6 +8,7 @@ import (
 
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/api/tailwind"
+	"github.com/flanksource/clicky/formatters/email"
 	assets "github.com/flanksource/clicky/formatters/html"
 )
 
@@ -179,6 +180,20 @@ func (f *HTMLFormatter) format(in interface{}, options FormatOptions) (string, e
 	// Unwrap single-element slices from varargs
 	if slice, ok := in.([]interface{}); ok && len(slice) == 1 {
 		in = slice[0]
+	}
+
+	if f.EmailMode {
+		n, err := email.Decode(in)
+		if err != nil {
+			return "", err
+		}
+		if n != nil {
+			body, err := n.Render()
+			if err != nil {
+				return "", err
+			}
+			return f.wrapHTMLBody(body), nil
+		}
 	}
 
 	if prettData, ok := in.(*api.PrettyData); ok {

@@ -45,7 +45,7 @@ func getOutputExtension(format string) string {
 		return ".yaml"
 	case "csv":
 		return ".csv"
-	case "html", "html-react", "html-static":
+	case "html", "html-react", "html-static", "email":
 		return ".html"
 	case "markdown", "md", "gfm", "gfm-azure-devops":
 		return ".md"

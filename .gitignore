@@ -77,6 +77,7 @@ clicky
 # Re-include tracked config/build files
 !task/testdata/tasks/*.yaml
 !examples/testdata/*.fixture.yaml
+!examples/email/notification.yaml
 !internal/clihelp/example-schema.yaml
 !schemaform/testdata/*.json
 !examples/enitity/Taskfile.yaml

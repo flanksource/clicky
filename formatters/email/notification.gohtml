@@ -1,0 +1,30 @@
+<div style="font-family:Segoe UI,Arial,sans-serif;color:#202b3d;padding:24px 0;overflow-wrap:anywhere">
+  {{if .Brand.Logo}}{{if .Context.URL}}<a href="{{.Context.URL}}">{{end}}<img src="{{.Brand.Logo}}" width="162" alt="{{.Brand.Name}}" style="display:block;border:0">{{if .Context.URL}}</a>{{end}}{{else}}<strong>{{.Brand.Name}}</strong>{{end}}
+  <h1 style="margin:22px 0 8px;font-size:24px;line-height:31px;letter-spacing:-0.5px">{{.Title}}</h1>
+  <div style="font-size:14px;line-height:22px;color:#526175">
+    {{if .Context.URL}}<a href="{{.Context.URL}}" style="color:{{$.Brand.Color}};text-decoration:underline">{{.Context.Label}}</a>{{else}}{{.Context.Label}}{{end}}
+    {{if .Topic}}{{if .Context.Label}}&nbsp; / &nbsp; {{end}}<strong>{{.Topic}}</strong>{{end}}
+  </div>
+  {{with .Card}}
+  <div style="margin:20px 0 0;border:1px solid #dce3ee;border-radius:10px;padding:17px 20px;font-size:15px;line-height:23px">
+    {{if .Title.URL}}<a href="{{.Title.URL}}" style="font-weight:700;color:{{$.Brand.Color}};text-decoration:underline">{{.Title.Label}}</a>{{else}}<strong>{{.Title.Label}}</strong>{{end}}
+    {{with .Badge}}<span style="display:inline-block;background:#e9f2ff;color:#1e469e;font-size:12px;line-height:20px;padding:1px 9px;margin-left:6px;border-radius:12px;font-weight:600">{{.}}</span>{{end}}
+    {{if .Text}}<div style="margin:10px 0 6px">{{if .Lead}}<strong>{{.Lead}}</strong> {{end}}{{.Text}}</div>{{end}}
+    {{range .Details}}<div style="font-size:14px;color:#526175;margin-bottom:6px"><strong>{{.Label}}</strong> · {{.Value}}</div>{{end}}
+    <div style="font-size:13px;color:#526175">{{range $i, $field := .Metadata}}{{if $i}} &nbsp; / &nbsp; {{end}}{{.Label}} · {{.Value}}{{end}}</div>
+  </div>
+  {{end}}
+  {{with .Comment}}
+  <div style="margin:16px 0 22px;padding:18px 20px;border-left:4px solid #2980f3;border-radius:8px;background:#f3f7ff">
+    <div style="line-height:36px;font-size:15px;font-weight:700">
+      <span style="display:inline-block;width:36px;text-align:center;border-radius:50%;background:#dae8ff;color:#2149bc;font-size:14px;margin-right:8px">{{.Initials}}</span>
+      {{.Author}}
+    </div>
+    <div style="white-space:pre-wrap;word-wrap:break-word;font-size:16px;line-height:25px;margin:12px 0 0">{{range .Parts}}{{if .Mention}}<span style="color:#2149bc;font-weight:600;background:#dae8ff;border-radius:4px;padding:1px 3px">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}</div>
+  </div>
+  {{end}}
+  {{with .Action}}<a href="{{.URL}}" style="display:inline-block;background:{{$.Brand.Color}};color:#fff;text-decoration:none;font-weight:600;font-size:15px;line-height:22px;padding:12px 21px;border-radius:7px">{{.Label}} &nbsp; →</a>{{end}}
+  {{if or .Footer .FooterLink.Label}}
+  <div style="margin-top:26px;border-top:1px solid #dce3ee;padding-top:16px;color:#526175;font-size:13px;line-height:20px">{{.Footer}}{{with .FooterLink.Label}} {{if $.FooterLink.URL}}<a href="{{$.FooterLink.URL}}" style="color:{{$.Brand.Color}}">{{.}}</a>{{else}}{{.}}{{end}}.{{end}}</div>
+  {{end}}
+</div>
