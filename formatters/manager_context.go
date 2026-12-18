@@ -77,7 +77,7 @@ func (f *FormatManager) FormatWithSchemaContext(ctx any, prettyData *api.PrettyD
 			f.slackFormatter = NewSlackFormatter()
 		}
 		output, err = f.slackFormatter.FormatPrettyData(prettyData, options)
-	case "html", "html-static":
+	case "html", "html-static", "email":
 		formatter, ok := GetCustomFormatter(options.Format)
 		if !ok {
 			return "", fmt.Errorf("%s formatter not registered, register using 'import _ github.com/flanksource/clicky/formatters/html'", options.Format)

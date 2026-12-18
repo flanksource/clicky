@@ -31,6 +31,7 @@ var knownFormats = map[string]bool{
 	"html":        true,
 	"html-react":  true,
 	"html-static": true,
+	"email":       true,
 	"markdown":    true,
 	"llm":         true,
 	"md":          true,
@@ -45,7 +46,7 @@ var knownFormats = map[string]bool{
 }
 
 const FormatSpecHelp = "Output format. Use one stdout format " +
-	"(pretty | json | ndjson | toon | yaml | yml | csv | markdown | md | gfm | gfm-azure-devops | llm | html | html-static | html-react | clicky-json | pdf | slack | excel | xlsx | tree), " +
+	"(pretty | json | ndjson | toon | yaml | yml | csv | markdown | md | gfm | gfm-azure-devops | llm | html | html-static | html-react | email | clicky-json | pdf | slack | excel | xlsx | tree), " +
 	"or comma-separated format=file sinks such as 'pretty,json=out.json,markdown=summary.md'."
 
 // canonicalFormat normalises common aliases (e.g. "md" -> "markdown").

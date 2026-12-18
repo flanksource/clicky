@@ -210,7 +210,7 @@ func formatTextable(data api.Textable, opts FormatOptions) (string, error) {
 		return api.RenderMarkdown(data, opts.markdownOptions(false)), nil
 	case "pretty":
 		return data.ANSI(), nil
-	case "html", "email":
+	case "html":
 		return data.HTML(), nil
 	case "slack":
 		slack := NewSlackFormatter()
@@ -346,7 +346,7 @@ func (f *FormatManager) formatWithOptions(options FormatOptions, data ...any) (s
 		}
 		return f.slackFormatter.FormatPrettyData(prettyData, options)
 
-	case "html", "html-static":
+	case "html", "html-static", "email":
 		if formatter, ok := GetCustomFormatter(format); ok {
 			return formatter(data, options)
 		}
