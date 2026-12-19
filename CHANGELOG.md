@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.129](https://github.com/flanksource/clicky/compare/v1.21.128...v1.21.129) (2026-12-19)
+
+
+### 🔧 Maintenance
+
+* **example:** refresh the generated entity webapp entry point ([4a0bc21](https://github.com/flanksource/clicky/commit/4a0bc2166d2c6157139e7291217336758f47b244))
+
 ## [1.21.128](https://github.com/flanksource/clicky/compare/v1.21.127...v1.21.128) (2026-12-18)
 
 
