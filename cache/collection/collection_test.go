@@ -261,6 +261,67 @@ var _ = Describe("Collection", func() {
 		Expect(got.Count).To(Equal(2 * each))
 	})
 
+	It("reads many records in one call across scopes, leaving out the missing ones", func() {
+		h := newHarness()
+		put(h.open(), runs()...)
+		c := h.open()
+
+		got, err := c.GetMany(ctx, Key{Scope: "dev", ID: "r00"}, Key{Scope: "qa", ID: "r01"}, Key{Scope: "dev", ID: "missing"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(map[Key]run{
+			{Scope: "dev", ID: "r00"}: runs()[0],
+			{Scope: "qa", ID: "r01"}:  runs()[1],
+		}))
+	})
+
+	It("refuses to update a missing record unless asked to create it", func() {
+		c := newHarness().open()
+
+		_, err := c.Update(ctx, Key{Scope: "dev", ID: "new"}, func(r *run) error { r.Count++; return nil })
+
+		Expect(err).To(MatchError(ErrNotFound))
+	})
+
+	It("creates a missing record from the zero value with CreateMissing, losing no concurrent first update", func() {
+		h := newHarness()
+		a, b := h.open(), h.open()
+		const each = 25
+		var wg sync.WaitGroup
+		for _, c := range []*Collection[run]{a, b} {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				for range each {
+					_, err := c.Update(ctx, Key{Scope: "dev", ID: "new"}, func(r *run) error {
+						r.ID, r.Environment = "new", "dev"
+						r.Count++
+						return nil
+					}, CreateMissing())
+					Expect(err).NotTo(HaveOccurred())
+				}
+			})
+		}
+		wg.Wait()
+
+		got, err := h.open().Get(ctx, Key{Scope: "dev", ID: "new"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(run{ID: "new", Environment: "dev", Count: 2 * each}))
+	})
+
+	It("re-creates a deleted record with CreateMissing over its tombstone", func() {
+		c := newHarness().open()
+		put(c, runs()[0])
+		Expect(c.Delete(ctx, Key{Scope: "dev", ID: "r00"})).To(Succeed())
+
+		got, err := c.Update(ctx, Key{Scope: "dev", ID: "r00"}, func(r *run) error {
+			r.ID, r.Environment, r.Count = "r00", "dev", 1
+			return nil
+		}, CreateMissing())
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(run{ID: "r00", Environment: "dev", Count: 1}))
+	})
+
 	It("brings another process's index and listeners up to date through the changelog", func() {
 		h := newHarness()
 		a, b := h.open(), h.open()
