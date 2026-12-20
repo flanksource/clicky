@@ -141,6 +141,27 @@ func (c *Collection[T]) Get(ctx context.Context, k Key) (T, error) {
 	return value, err
 }
 
+// GetMany returns the records keys name, from L0 and L1 where held and the
+// rest in one L2 pass; a key no tier holds is left out. Unlike Get it never
+// reads through to a Source and does not raise last_ref.
+func (c *Collection[T]) GetMany(ctx context.Context, keys ...Key) (map[Key]T, error) {
+	candidates := make([]candidate[T], len(keys))
+	for i, k := range keys {
+		candidates[i] = candidate[T]{key: k}
+	}
+	values, err := c.resolveValues(ctx, candidates)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[Key]T, len(keys))
+	for i, v := range values {
+		if v != nil {
+			out[keys[i]] = *v
+		}
+	}
+	return out, nil
+}
+
 // get serves k and counts the tier that served it.
 func (c *Collection[T]) get(ctx context.Context, k Key) (T, error) {
 	defer rpchttp.TrackUnmeasured(ctx, "cache.record")()
@@ -307,10 +328,25 @@ func (c *Collection[T]) retry(ctx context.Context, k Key, attempt func() (bool, 
 	return fmt.Errorf("%w: %s/%s", ErrConflict, k.Scope, k.ID)
 }
 
+// UpdateOption adjusts Update.
+type UpdateOption func(*updateOptions)
+
+type updateOptions struct{ createMissing bool }
+
+// CreateMissing makes Update apply change to the zero value when the record is
+// missing, so a first write and its concurrent rivals fold into one record.
+// change must then set the fields that make up the record's key.
+func CreateMissing() UpdateOption { return func(o *updateOptions) { o.createMissing = true } }
+
 // Update applies change to the record's current value and stores the result,
 // retrying on a concurrent write so no update is lost. A missing record is
-// ErrNotFound; change may not move the record to another key.
-func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error) (T, error) {
+// ErrNotFound unless CreateMissing; change may not move the record to another
+// key.
+func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error, options ...UpdateOption) (T, error) {
+	var opts updateOptions
+	for _, option := range options {
+		option(&opts)
+	}
 	var updated T
 	err := c.retry(ctx, k, func() (bool, error) {
 		current, err := c.readL2(ctx, k)
@@ -318,7 +354,14 @@ func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error
 			return false, err
 		}
 		if !current.found {
-			return false, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
+			if !opts.createMissing {
+				return false, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
+			}
+			// A deleted record leaves its revision as a tombstone; the create
+			// must guard on it, as Put does.
+			if current.revision, err = c.revisionL2(ctx, k); err != nil {
+				return false, err
+			}
 		}
 		value := current.value
 		if err := change(&value); err != nil {
