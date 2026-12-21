@@ -39,6 +39,17 @@ var _ = Describe("HTMLReactFormatter", func() {
 			Expect(data).To(MatchJSON("[1,2]"))
 		})
 
+		It("renders htmlapp options passed through the format manager", func() {
+			app := htmlapp.Options{Global: "__DATA__", JS: []byte("export {}"), Data: []int{3}}
+			for _, input := range []any{app, &app} {
+				output, err := NewFormatManager().Format("html-react", input)
+				Expect(err).NotTo(HaveOccurred())
+				data, err := htmlapp.Extract([]byte(output), app.Global)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(data).To(MatchJSON("[3]"))
+			}
+		})
+
 		It("should contain the clicky-ui shell", func() {
 			table := api.TextTable{
 				Headers: api.TextList{api.Text{Content: "Name"}},

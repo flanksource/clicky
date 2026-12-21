@@ -171,8 +171,24 @@ type ClickyNode struct {
 	ExecutionRoots any `json:"executionRoots,omitempty"`
 }
 
+// htmlAppOptions unwraps the single-element []any that FormatManager passes to custom formatters.
+func htmlAppOptions(data any) (htmlapp.Options, bool) {
+	if values, ok := data.([]any); ok && len(values) == 1 {
+		data = values[0]
+	}
+	switch v := data.(type) {
+	case htmlapp.Options:
+		return v, true
+	case *htmlapp.Options:
+		if v != nil {
+			return *v, true
+		}
+	}
+	return htmlapp.Options{}, false
+}
+
 func (f *HTMLReactFormatter) Format(data any, opts FormatOptions) (string, error) {
-	if app, ok := data.(htmlapp.Options); ok {
+	if app, ok := htmlAppOptions(data); ok {
 		doc, err := htmlapp.Render(app)
 		return string(doc), err
 	}
