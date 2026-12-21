@@ -35,7 +35,7 @@ var _ = Describe("Render", func() {
 		s := string(doc)
 		Expect(s).To(ContainSubstring("<title>Report &lt;1&gt;</title>"))
 		Expect(s).To(ContainSubstring("<style>body{margin:0}</style>"))
-		Expect(s).To(ContainSubstring("<script>window.__REPORT__ = {"))
+		Expect(s).To(ContainSubstring(`<script>window.__REPORT__ = JSON.parse("{`))
 		Expect(s).To(ContainSubstring(`<script type="module" id="module">console.log("app")</script>`))
 		Expect(s).To(ContainSubstring("Unable to load"))
 		Expect(s).NotTo(ContainSubstring("importmap"))
@@ -55,6 +55,7 @@ var _ = Describe("Render", func() {
 			"empty global":      func(o *htmlapp.Options) { o.Global = "" },
 			"bad global":        func(o *htmlapp.Options) { o.Global = "a;alert(1)" },
 			"empty js":          func(o *htmlapp.Options) { o.JS = nil },
+			"double escape":     func(o *htmlapp.Options) { o.JS = []byte(`const s = "<!--<script>";`) },
 			"script in js":      func(o *htmlapp.Options) { o.JS = []byte("x='</SCRIPT>'") },
 			"style in css":      func(o *htmlapp.Options) { o.CSS = []byte("</style>") },
 			"bad import map":    func(o *htmlapp.Options) { o.ImportMap = json.RawMessage(`{`) },
@@ -80,6 +81,28 @@ var _ = Describe("Extract", func() {
 		var got map[string]string
 		Expect(json.Unmarshal(raw, &got)).To(Succeed())
 		Expect(got).To(Equal(o.Data))
+	})
+
+	It("ignores assignment-like text in CSS and the import map", func() {
+		o := base()
+		o.Data = map[string]int{"real": 1}
+		o.CSS = []byte(`/* <script>window.__REPORT__ = JSON.parse("{\"fake\":9}"); */`)
+		o.ImportMap = json.RawMessage(`{"imports":{"<script>window.__REPORT__ = ":"x"}}`)
+		doc, err := htmlapp.Render(o)
+		Expect(err).NotTo(HaveOccurred())
+		raw, err := htmlapp.Extract(doc, "__REPORT__")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(Equal(`{"real":1}`))
+	})
+
+	It("keeps __proto__ as JSON data", func() {
+		o := base()
+		o.Data = json.RawMessage(`{"__proto__":{"admin":true}}`)
+		doc, err := htmlapp.Render(o)
+		Expect(err).NotTo(HaveOccurred())
+		raw, err := htmlapp.Extract(doc, "__REPORT__")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(Equal(`{"__proto__":{"admin":true}}`))
 	})
 
 	It("fails on missing assignment or bad global", func() {
@@ -115,6 +138,15 @@ var _ = Describe("versioned payloads", func() {
 		Expect(err).To(HaveOccurred())
 		_, err = htmlapp.ParseEnvelope(json.RawMessage(`{"version":1,"kind":"","revision":"x"}`))
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("treats only exact lowercase keys as metadata", func() {
+		env, err := htmlapp.NewEnvelope(1, "sales", "r", map[string]any{"Version": "v1"})
+		Expect(err).NotTo(HaveOccurred())
+		raw, _ := json.Marshal(env)
+		meta, err := htmlapp.ParseEnvelope(raw)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta).To(Equal(htmlapp.Meta{Version: 1, Kind: "sales", Revision: "r"}))
 	})
 
 	It("composes saved reports by key without running their scripts", func() {
