@@ -7,6 +7,7 @@ import (
 
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/api/icons"
+	"github.com/flanksource/clicky/formatters/htmlapp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -27,6 +28,17 @@ var _ = Describe("HTMLReactFormatter", func() {
 	})
 
 	Describe("HTML structure", func() {
+		It("renders an explicitly supplied HTML application through the registered formatter", func() {
+			format, ok := GetCustomFormatter("html-react")
+			Expect(ok).To(BeTrue())
+			app := htmlapp.Options{Global: "__DATA__", Title: "Example", JS: []byte("export {}"), Data: []int{1, 2}}
+			output, err := format(app, FormatOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			data, err := htmlapp.Extract([]byte(output), app.Global)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(data).To(MatchJSON("[1,2]"))
+		})
+
 		It("should contain the clicky-ui shell", func() {
 			table := api.TextTable{
 				Headers: api.TextList{api.Text{Content: "Name"}},
