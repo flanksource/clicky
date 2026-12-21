@@ -67,6 +67,7 @@ func ObserveTasks(deliver func(TaskEvent)) (release func()) {
 // publishStatus delivers a status event when the task's status differs from
 // the last one published. It must be called without t.mu held.
 func (t *Task) publishStatus() {
+	markActivity()
 	if taskObservers.count.Load() == 0 {
 		return
 	}
@@ -81,6 +82,7 @@ func (t *Task) publishStatus() {
 }
 
 func (t *Task) publishProgress() {
+	markActivity()
 	if taskObservers.count.Load() == 0 {
 		return
 	}
