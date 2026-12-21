@@ -239,6 +239,7 @@ func (t *Task) Warnf(format string, args ...interface{}) {
 // Debug/Trace lines stay batched.
 func (t *Task) markLogForStreaming() {
 	t.dirty.Store(true)
+	markActivity()
 }
 
 // SetName sets the task name
