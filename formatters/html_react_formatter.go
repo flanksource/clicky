@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	apiicons "github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/api/tailwind"
+	"github.com/flanksource/clicky/formatters/htmlapp"
 )
 
 func init() {
@@ -171,6 +172,10 @@ type ClickyNode struct {
 }
 
 func (f *HTMLReactFormatter) Format(data any, opts FormatOptions) (string, error) {
+	if app, ok := data.(htmlapp.Options); ok {
+		doc, err := htmlapp.Render(app)
+		return string(doc), err
+	}
 	jsonBytes, err := clickyDocumentJSON(data, opts, false)
 	if err != nil || jsonBytes == nil {
 		return "", err
