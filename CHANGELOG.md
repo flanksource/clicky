@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.131](https://github.com/flanksource/clicky/compare/v1.21.130...v1.21.131) (2026-12-21)
+
+
+### ✨ Features
+
+* **formatters:** package standalone HTML reports and compose saved exports ([197fe71](https://github.com/flanksource/clicky/commit/197fe713f01b7a2d0273a517b7bc80632be4f820))
+
 ## [1.21.130](https://github.com/flanksource/clicky/compare/v1.21.129...v1.21.130) (2026-12-20)
 
 
