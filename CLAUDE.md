@@ -63,7 +63,8 @@ can also format data against an external YAML schema (`PrettyObject`/`PrettyFiel
 
 The interactive renderer **owns the terminal** while tasks run, redrawing the task tree in place.
 Emit logs through `clicky.Infof/Errorf/Warnf/Debugf` (which route via a gated, secret-redacting
-writer) rather than `fmt.Println`, so log lines never corrupt a live frame. For a browser view,
+writer). While tasks run, bare `fmt.Println` and `os.Stderr` writes are printed above the live frame when
+the stream is a terminal; a writer that captured `os.Stdout` before the first task started still bypasses it. For a browser view,
 mount `task.RegisterHandlers(router, prefix)` behind the shared `sse.Hub` and render it with
 clicky-ui's `TaskManager` / `useTaskRun` over `createEventHub`; clicky embeds no task web UI.
 

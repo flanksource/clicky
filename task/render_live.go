@@ -28,10 +28,31 @@ func (v viewport) fit(out string) string {
 	lines := strings.SplitN(out, "\n", v.height+1)
 	lines = lines[:min(len(lines), v.height)]
 	for i, line := range lines {
-		line = strings.ReplaceAll(strings.TrimRight(line, " \r"), "\t", "    ")
-		lines[i] = ansi.Truncate(line, v.width, "…")
+		lines[i] = ansi.Truncate(displayLine(line), v.width, "…")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// displayLine keeps the text and colours of a line and drops what would move the
+// cursor or erase inside the frame. Like a terminal, it shows only what a
+// progress bar wrote after its last carriage return.
+func displayLine(line string) string {
+	line = strings.ReplaceAll(strings.TrimRight(line, " \r"), "\t", "    ")
+	if at := strings.LastIndexByte(line, '\r'); at >= 0 {
+		indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+		line = indent + line[at+1:]
+	}
+	var b strings.Builder
+	var state byte
+	for len(line) > 0 {
+		seq, width, n, next := ansi.DecodeSequence(line, state, nil)
+		colour := strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m")
+		if width > 0 || colour || strings.HasPrefix(seq, "\x1b]8;") {
+			b.WriteString(seq)
+		}
+		line, state = line[n:], next
+	}
+	return b.String()
 }
 
 type liveRow struct {

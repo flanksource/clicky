@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -63,6 +64,12 @@ type Manager struct {
 	// mu (see get/setLiveRenderer).
 	liveRenderer LiveRenderer
 
+	// outputAbove holds stream output for the next tick to print above the
+	// frame, when the logger's queue goes elsewhere. Guarded by bufferMutex.
+	outputAbove bytes.Buffer
+	// frameSize is the terminal size of the last frame. Render loop only.
+	frameSize viewport
+
 	// Priority queue for task scheduling
 	taskQueue     *collections.Queue[*Task]
 	workers       []*worker
@@ -81,6 +88,7 @@ type Manager struct {
 	// are guarded by mu.
 	stopRenderCh   chan struct{}
 	renderDone     chan struct{}
+	flushFrame     chan chan struct{} // asks the loop for a frame now
 	renderStopDone chan struct{}
 	renderState    renderLifecycleState
 	renderOwnsTTY  bool
@@ -467,6 +475,9 @@ func (tm *Manager) enqueueClaimed(task *Task) {
 	tm.tasks = append(tm.tasks, task)
 	tm.finalRendered = false
 	tm.mu.Unlock()
+	if tm.isInteractive.Load() {
+		tm.takeStreams()
+	}
 
 	if task.groupSem() != nil {
 		task.parent.admission.enlist(task)

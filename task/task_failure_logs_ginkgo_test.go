@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/flanksource/commons/logger"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,7 +43,7 @@ var _ = Describe("Task failure logs", func() {
 		task.SetStatus(status)
 		tm.interactiveRender(-1, true)
 
-		lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+		lines := strings.Split(strings.TrimSpace(ansi.Strip(output.String())), "\n")
 		for i := range lines {
 			lines[i] = strings.TrimSpace(lines[i])
 		}

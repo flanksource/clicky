@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/flanksource/clicky/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -113,7 +114,8 @@ var _ = Describe("Empty task rendering", func() {
 		clearingTick := output.String()[firstTickBytes:]
 
 		Expect(lastLines).To(Equal(-1))
-		Expect(clearingTick).To(Equal("\x1b[2K\r"))
+		Expect(ansi.Strip(clearingTick)).To(Equal("\r"))
+		Expect(clearingTick).To(ContainSubstring(ansi.EraseScreenBelow))
 
 		bytesAfterClear := len(output.String())
 		lastLines = tm.interactiveRender(lastLines, false)
