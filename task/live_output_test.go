@@ -122,12 +122,16 @@ var _ = Describe("Stdout and stderr while tasks are live", Serial, func() {
 		Expect(os.Stdout).To(BeIdenticalTo(out))
 	})
 
-	It("bounds oversized terminal dimensions without wrapping", func() {
-		resizeStream(tty, viewport{width: math.MaxUint16 + 1, height: math.MaxUint16 + 2})
+	DescribeTable("bounds terminal dimensions without wrapping", func(v viewport, want pty.Winsize) {
+		resizeStream(tty, v)
 		size, err := pty.GetsizeFull(tty)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(size).To(Equal(&pty.Winsize{Rows: math.MaxUint16, Cols: math.MaxUint16}))
-	})
+		Expect(*size).To(Equal(want))
+	},
+		Entry("oversized", viewport{width: math.MaxUint16 + 1, height: math.MaxUint16 + 2}, pty.Winsize{Rows: math.MaxUint16, Cols: math.MaxUint16}),
+		Entry("negative", viewport{width: -1, height: 24}, pty.Winsize{Rows: 24, Cols: 0}),
+		Entry("at the limits", viewport{width: math.MaxUint16, height: 0}, pty.Winsize{Rows: 0, Cols: math.MaxUint16}),
+	)
 
 	It("prints every line once above the frame and leaves no stale rows", func() {
 		var printed, names []string

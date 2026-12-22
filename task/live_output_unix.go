@@ -27,7 +27,17 @@ func openStreamPair() (output, input *os.File, err error) {
 
 func resizeStream(input *os.File, size viewport) {
 	_ = pty.Setsize(input, &pty.Winsize{
-		Rows: uint16(min(max(size.height, 0), math.MaxUint16)),
-		Cols: uint16(min(max(size.width, 0), math.MaxUint16)),
+		Rows: ptyDimension(size.height),
+		Cols: ptyDimension(size.width),
 	})
+}
+
+func ptyDimension(n int) uint16 {
+	if n < 0 {
+		return 0
+	}
+	if n > math.MaxUint16 {
+		return math.MaxUint16
+	}
+	return uint16(n)
 }
