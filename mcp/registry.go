@@ -29,6 +29,9 @@ type ToolDefinition struct {
 	Meta         map[string]any           `json:"_meta,omitempty"`
 	Command      entity.ExecutableCommand `json:"-"` // Internal reference
 	Operation    *rpc.RPCOperation        `json:"-"`
+
+	// takesScript is set when InputSchema offers rpc.ScriptParam.
+	takesScript bool
 }
 
 // ToolAnnotations are the well-known MCP tool annotations.
@@ -189,6 +192,9 @@ func EffectiveToolHints(rpcOp *rpc.RPCOperation) entity.MCPToolHints {
 		if hints.Strict == nil {
 			hints.Strict = clickyHints.Strict
 		}
+		if hints.CELScript == nil {
+			hints.CELScript = clickyHints.CELScript
+		}
 		if hints.Group == "" {
 			hints.Group = rpcOp.Clicky.Group
 		}
@@ -287,14 +293,55 @@ func (r *ToolRegistry) RegisterCommand(cmd *cobra.Command) error {
 		return fmt.Errorf("failed to convert command to RPC operation: %w", err)
 	}
 
+	return r.registerOperation(rpcOp)
+}
+
+func (r *ToolRegistry) registerOperation(rpcOp *rpc.RPCOperation) error {
 	// Create MCP tool from RPC operation with config overrides
 	tool := r.NewMcpToolWithConfig(rpcOp)
+	if err := r.offerScript(tool); err != nil {
+		return err
+	}
 
 	if existing, taken := r.tools[tool.Name]; taken {
 		return fmt.Errorf("duplicate MCP tool name %q: command %s collides with command %s",
 			tool.Name, describeToolCommand(existing.Operation), describeToolCommand(rpcOp))
 	}
 	r.tools[tool.Name] = tool
+	return nil
+}
+
+// offerScript adds the script argument to a tool that can take one. A host
+// withholds it from a tool as it does any parameter, with IgnoredParams.
+func (r *ToolRegistry) offerScript(tool *ToolDefinition) error {
+	if r.config.Tools.Scripts == nil {
+		return nil
+	}
+	scriptable, err := rpc.Scriptable(tool.Operation, EffectiveToolHints(tool.Operation))
+	if err != nil || !scriptable {
+		return err
+	}
+	if err := rpc.AddScriptProperty(tool.Operation, tool.InputSchema.Properties); err != nil {
+		return err
+	}
+	applyIgnoredParams(tool, r.config.Tools.IgnoredParams)
+	_, tool.takesScript = tool.InputSchema.Properties[rpc.ScriptParam]
+	return nil
+}
+
+// registerScriptTools registers the script engine's own tools, unless excluded by name.
+func (r *ToolRegistry) registerScriptTools() error {
+	if r.config.Tools.Scripts == nil {
+		return nil
+	}
+	for _, op := range r.config.Tools.Scripts.Operations() {
+		if r.excluded(op.Name) {
+			continue
+		}
+		if err := r.registerOperation(&op); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -311,8 +358,16 @@ func describeToolCommand(op *rpc.RPCOperation) string {
 	return fmt.Sprintf("%q (%s)", path, op.Description)
 }
 
-// RegisterCommandTree recursively registers a command and its subcommands
+// RegisterCommandTree recursively registers a command and its subcommands, and
+// the script tools when scripts are enabled.
 func (r *ToolRegistry) RegisterCommandTree(cmd *cobra.Command) error {
+	if err := r.registerCommands(cmd); err != nil {
+		return err
+	}
+	return r.registerScriptTools()
+}
+
+func (r *ToolRegistry) registerCommands(cmd *cobra.Command) error {
 	// Register the command itself
 	if err := r.RegisterCommand(cmd); err != nil {
 		return err
@@ -320,7 +375,7 @@ func (r *ToolRegistry) RegisterCommandTree(cmd *cobra.Command) error {
 
 	// Register subcommands
 	for _, subCmd := range cmd.Commands() {
-		if err := r.RegisterCommandTree(subCmd); err != nil {
+		if err := r.registerCommands(subCmd); err != nil {
 			return err
 		}
 	}
@@ -362,10 +417,8 @@ func (r *ToolRegistry) shouldExposeCommand(cmd *cobra.Command) bool {
 	}
 
 	// Check blocked commands
-	for _, blocked := range r.config.Tools.Exclude {
-		if matched, _ := regexp.MatchString(blocked, cmdPath); matched {
-			return false
-		}
+	if r.excluded(cmdPath) {
+		return false
 	}
 
 	// If auto-expose is enabled, expose all non-blocked commands
@@ -380,6 +433,15 @@ func (r *ToolRegistry) shouldExposeCommand(cmd *cobra.Command) bool {
 		}
 	}
 
+	return false
+}
+
+func (r *ToolRegistry) excluded(name string) bool {
+	for _, blocked := range r.config.Tools.Exclude {
+		if matched, _ := regexp.MatchString(blocked, name); matched {
+			return true
+		}
+	}
 	return false
 }
 

@@ -2,7 +2,6 @@ package aichat
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -35,6 +34,11 @@ type CobraToolProviderOptions struct {
 	WorkingDirFlag string
 	// WorkingDirRoot is the trusted absolute root required for WorkingDirFlag.
 	WorkingDirRoot string
+	// Scripts lets the model send a CEL Script with a read-only tool call, to
+	// total, filter or reshape the full result instead of paging through it, and
+	// adds the celscript_help and celscript_eval tools. Pass
+	// celscript.New(celscript.Options{}); scripts are off when it is nil.
+	Scripts rpc.ToolScriptEngine
 }
 
 // CobraToolProvider projects Clicky RPC operations into Captain's provider-
@@ -46,6 +50,7 @@ type CobraToolProvider struct {
 	policy     api.PermissionPolicy
 	strategies []api.PermissionStrategy
 	workingDir string
+	scripts    rpc.ToolScriptEngine
 }
 
 // ToolPolicy and Strategies are the permission model this provider was built
@@ -76,6 +81,7 @@ func NewCobraToolProvider(options CobraToolProviderOptions) (*CobraToolProvider,
 		policy:     options.Policy,
 		strategies: options.Strategies,
 		workingDir: options.WorkingDirFlag,
+		scripts:    options.Scripts,
 	}, nil
 }
 
@@ -91,11 +97,7 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 	}
 	set := capchat.ToolSet{}
 	seen := map[string]bool{}
-	for i := range p.service.Operations {
-		op := &p.service.Operations[i]
-		if !toolableOperation(op) {
-			continue
-		}
+	for _, op := range p.toolOperations() {
 		name := toolName(op.Name)
 		if name == "" {
 			return capchat.ToolSet{}, fmt.Errorf("operation %q has no provider-safe tool name", op.Name)
@@ -111,7 +113,17 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 		if p.filter != nil && !p.filter(info) {
 			continue
 		}
-		schema := jsonSchema(rpc.ToolInputSchema(op))
+		scriptable, err := p.takesScript(op)
+		if err != nil {
+			return capchat.ToolSet{}, err
+		}
+		inputSchema := rpc.ToolInputSchema(op)
+		if scriptable {
+			if err := rpc.AddScriptProperty(op, inputSchema.Properties); err != nil {
+				return capchat.ToolSet{}, err
+			}
+		}
+		schema := jsonSchema(inputSchema)
 		if idOnlyBulkAction(op) {
 			properties := schema["properties"].(map[string]any)
 			delete(properties, op.Clicky.IDParam)
@@ -143,14 +155,40 @@ func (p *CobraToolProvider) ToolSet(ctx context.Context) (capchat.ToolSet, error
 		if rpc.IsListOperation(op) {
 			outputSchema = map[string]any{"type": "string", "description": "Markdown list preview, up to 25 full rows, with paging information"}
 		}
+		if scriptable {
+			outputSchema = rpc.ScriptOutputSchema(outputSchema)
+		}
 		set.Definitions = append(set.Definitions, definition)
 		set.Catalog = append(set.Catalog, catalogEntry(definition, outputSchema))
 	}
 	return set, nil
 }
 
+// toolOperations are the commands offered as tools, then the script engine's own tools.
+func (p *CobraToolProvider) toolOperations() []*rpc.RPCOperation {
+	var operations []*rpc.RPCOperation
+	for i := range p.service.Operations {
+		if op := &p.service.Operations[i]; toolableOperation(op) {
+			operations = append(operations, op)
+		}
+	}
+	if p.scripts != nil {
+		for _, op := range p.scripts.Operations() {
+			operations = append(operations, &op)
+		}
+	}
+	return operations
+}
+
+func (p *CobraToolProvider) takesScript(op *rpc.RPCOperation) (bool, error) {
+	if p.scripts == nil {
+		return false, nil
+	}
+	return rpc.Scriptable(op, clickymcp.EffectiveToolHints(op))
+}
+
 func (p *CobraToolProvider) addWorkingDirProperty(op *rpc.RPCOperation, schema map[string]any) error {
-	if p.workingDir == "" || !rpc.TakesWorkingDir(op) {
+	if p.workingDir == "" || op.Command == nil || !rpc.TakesWorkingDir(op) {
 		return nil
 	}
 	properties := schema["properties"].(map[string]any)
@@ -253,8 +291,17 @@ func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Conte
 	// ending without its deadline cutting the tool call short.
 	values := context.WithoutCancel(scope)
 	return func(ctx context.Context, input map[string]any) (any, error) {
+		scriptable, err := p.takesScript(op)
+		if err != nil {
+			return nil, err
+		}
+		script := ""
+		if scriptable {
+			if script, input, err = rpc.TakeScript(input); err != nil {
+				return nil, err
+			}
+		}
 		var request *rpc.ExecutionRequest
-		var err error
 		if idOnlyBulkAction(op) {
 			ids, err := requiredBulkIDs(op, input, p.workingDir)
 			if err != nil {
@@ -277,12 +324,19 @@ func (p *CobraToolProvider) handlerFor(op *rpc.RPCOperation, scope context.Conte
 			}
 		}
 		request.Context = entity.ContextWithOperationSurface(scopedContext{Context: ctx, values: values}, "mcp")
+		if script != "" {
+			result, err := p.executor.ExecuteToolScript(op, request, rpc.ToolScript{Engine: p.scripts, Source: script})
+			if err != nil {
+				return nil, err // not a nil *ToolScriptResult in a non-nil any
+			}
+			return result, nil
+		}
 		if rpc.IsListOperation(op) {
 			request.Flags["format"] = "llm"
 		}
 		data, response, err := p.executor.ExecuteCommand(op, request)
 		if err != nil {
-			return nil, fmt.Errorf("execute %s: %w%s", op.Name, err, findings(data, response))
+			return nil, fmt.Errorf("execute %s: %w%s", op.Name, err, rpc.FailureDetail(data, response))
 		}
 		if response != nil && !response.Success {
 			return nil, fmt.Errorf("operation %s failed (exit %d): %s", op.Name, response.ExitCode, response.Error)
@@ -350,33 +404,6 @@ func requiredBulkIDs(op *rpc.RPCOperation, input map[string]any, workingDirFlag 
 		}
 	}
 	return cleaned, nil
-}
-
-// maxFindingsBytes caps what a failure appends to its message. A validator's
-// diagnostics are a few hundred bytes; a listing that fails after producing a
-// page of rows is not a finding and must not become the error.
-const maxFindingsBytes = 8 << 10
-
-// findings renders what the command produced alongside its error, as a suffix
-// for the error message. A failed tool call reaches the model as a single
-// string, so a command that fails *by* reporting findings — a validator, a
-// linter, a check — loses all of them unless they travel in that string.
-//
-// The executor echoes its own ExecutionResponse in the data slot when the
-// command returned nothing of its own; that is bookkeeping, and appending it
-// would bury the message in a JSON envelope.
-func findings(data any, response *rpc.ExecutionResponse) string {
-	if data == nil || (response != nil && data == any(response)) {
-		return ""
-	}
-	body, err := json.Marshal(data)
-	if err != nil || len(body) == 0 || string(body) == "null" {
-		return ""
-	}
-	if len(body) > maxFindingsBytes {
-		return fmt.Sprintf(": %s… (%d bytes truncated)", body[:maxFindingsBytes], len(body)-maxFindingsBytes)
-	}
-	return ": " + string(body)
 }
 
 func toolableOperation(op *rpc.RPCOperation) bool {

@@ -312,6 +312,9 @@ func mergeInitialConfig(config *Config, initial *Config) {
 	if initial.Tools.Format != nil {
 		config.Tools.Format = initial.Tools.Format
 	}
+	if initial.Tools.Scripts != nil {
+		config.Tools.Scripts = initial.Tools.Scripts
+	}
 	for name, desc := range initial.Tools.Descriptions {
 		if config.Tools.Descriptions == nil {
 			config.Tools.Descriptions = map[string]string{}
