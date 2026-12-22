@@ -189,6 +189,19 @@ var _ = Describe("ExecuteToolScript", func() {
 		}, "connection reset"),
 	)
 
+	It("checks the offset of the first page too", func() {
+		var offsets []string
+		op := orderPages(250, 100, &offsets)
+		got, err := runToolScript(op, "count", map[string]string{"offset": "200"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(result("50", "")))
+
+		first := op.DataFunc
+		op.DataFunc = func(map[string]string, []string) (any, error) { return first(map[string]string{}, nil) }
+		_, err = runToolScript(op, "count", map[string]string{"offset": "200"})
+		Expect(err).To(MatchError(ContainSubstring("asked for rows from offset 200 but answered from 0")))
+	})
+
 	It("reads an unpaged list, and warns when it is as long as the tool's own limit", func() {
 		op := &RPCOperation{Name: "files list", Clicky: &entity.ClickyOperationMeta{Verb: "list"},
 			DataFunc: func(map[string]string, []string) (any, error) { return []string{"a", "b"}, nil }}
