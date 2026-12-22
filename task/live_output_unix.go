@@ -4,6 +4,7 @@ package task
 
 import (
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/creack/pty"
@@ -25,5 +26,8 @@ func openStreamPair() (output, input *os.File, err error) {
 }
 
 func resizeStream(input *os.File, size viewport) {
-	_ = pty.Setsize(input, &pty.Winsize{Rows: uint16(size.height), Cols: uint16(size.width)})
+	_ = pty.Setsize(input, &pty.Winsize{
+		Rows: uint16(min(max(size.height, 0), math.MaxUint16)),
+		Cols: uint16(min(max(size.width, 0), math.MaxUint16)),
+	})
 }

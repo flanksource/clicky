@@ -41,19 +41,22 @@ func (s *vtScreen) blankRow() []string {
 
 func (s *vtScreen) Write(p []byte) (int, error) {
 	var state byte
+	var captured bool
 	for rest := p; len(rest) > 0; {
+		captured = false
 		seq, width, n, next := ansi.DecodeSequence(rest, state, s.parser)
 		rest, state = rest[n:], next
 		if width > 0 {
 			s.put(string(seq), width)
 		} else {
 			s.control(string(seq))
-			if s.unsynchronized {
+			captured = s.unsynchronized || string(seq) == ansi.ResetModeSynchronizedOutput
+			if captured {
 				s.frames = append(s.frames, s.lines())
 			}
 		}
 	}
-	if !s.synchronized {
+	if !s.synchronized && !captured {
 		s.frames = append(s.frames, s.lines())
 	}
 	return len(p), nil
@@ -156,6 +159,13 @@ func (s *vtScreen) history() string {
 }
 
 var _ = Describe("vtScreen", func() {
+	It("records each synchronized update in a single write exactly once", func() {
+		s := newVTScreen(4, 1)
+		fmt.Fprint(s, ansi.SetModeSynchronizedOutput, "a", ansi.ResetModeSynchronizedOutput,
+			ansi.SetModeSynchronizedOutput, "\rb", ansi.ResetModeSynchronizedOutput)
+		Expect(s.frames).To(Equal([][]string{{"a"}, {"b"}}))
+	})
+
 	It("wraps, scrolls, moves and erases like a terminal", func() {
 		s := newVTScreen(4, 3)
 		fmt.Fprint(s, "abcdef\n界界x")
