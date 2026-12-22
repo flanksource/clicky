@@ -110,7 +110,7 @@ $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)/golangci-lint:
 
 
 # Go module directories (each has its own go.mod)
-GO_MODULES := . aichat cache/swr valkey examples examples/enitity examples/uber_demo
+GO_MODULES := . aichat cache/swr telltale valkey examples examples/enitity examples/uber_demo
 
 # Run go mod tidy in every module
 .PHONY: tidy
