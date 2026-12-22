@@ -48,12 +48,13 @@ func (tm *Manager) startRenderLoop() {
 	tm.renderState = renderRunning
 	tm.stopRenderCh = make(chan struct{})
 	tm.renderDone = make(chan struct{})
+	tm.flushFrame = make(chan chan struct{})
 	tm.renderOwnsTTY = acquiredTTY
 
 	// Route flanksource/commons/logger output through a writer that
 	// serializes against tick renders. Without this, a logger.Infof between
 	// two ticks shifts the cursor without updating lastLines, so the next
-	// tick's ClearLines undercounts and leaves stale frame lines behind.
+	// tick starts too low and leaves stale frame lines behind.
 	// Restored in stopRender.
 	tm.installLogSerializer()
 	tm.mu.Unlock()
@@ -66,6 +67,9 @@ func (tm *Manager) startRenderLoop() {
 // with uninstallLogSerializer (done by stopRender).
 func (tm *Manager) installLogSerializer() {
 	prev := logger.GetOutput()
+	if f, ok := prev.(*os.File); ok {
+		prev = underlyingStream(f)
+	}
 	tm.savedLogOutput = prev
 	ser := newLogSerializingWriter(&tm.bufferMutex, prev, tm.isInteractive.Load())
 	tm.logSerializer = ser
@@ -89,7 +93,7 @@ func (tm *Manager) uninstallLogSerializer() {
 }
 
 // renderLoop is the unified loop for both interactive and non-interactive modes.
-// Interactive: hides cursor, uses ClearLines for in-place updates.
+// Interactive: hides cursor, redraws the frame in place.
 // Non-interactive: delegates to PlainRender().
 func (tm *Manager) renderLoop() {
 	defer close(tm.renderDone)
@@ -122,8 +126,8 @@ func (tm *Manager) renderLoop() {
 			if tm.isInteractive.Load() {
 				// Final in-place render so the visible frame reflects
 				// completed task states even if stop fired between ticks.
-				// interactiveRender atomically ClearLines(lastLines) then
-				// writes the fresh content, avoiding the double-emit that
+				// interactiveRender replaces the last frame in one write,
+				// avoiding the double-emit that
 				// would occur if we cleared here and also called
 				// renderFinal below in stopRender. final=true lifts the
 				// terminal-height cap so problem tasks are never clipped
@@ -133,6 +137,9 @@ func (tm *Manager) renderLoop() {
 				tm.PlainRender()
 			}
 			return
+		case done := <-tm.flushFrame:
+			lastLines = tm.interactiveRender(lastLines, false)
+			close(done)
 		case <-initialFrame:
 			lastLines = tm.interactiveRender(lastLines, false)
 		case <-ticker.C:
@@ -158,6 +165,8 @@ func (tm *Manager) stopRender() {
 		tm.renderStopDone = stopped
 		tm.mu.Unlock()
 
+		// Before the final frame, so what was printed so far lands above it.
+		tm.releaseStreams(false)
 		close(ch)
 		<-done
 		tm.finishRenderTeardown(true)
@@ -189,7 +198,7 @@ func (tm *Manager) stopRender() {
 func (tm *Manager) finishRenderTeardown(loopWasRunning bool) {
 	// In interactive mode the stop branch of renderLoop already emitted
 	// the authoritative final frame (via interactiveRender, which
-	// ClearLines(lastLines)+writes atomically). Calling renderFinal
+	// replaces the last frame atomically). Calling renderFinal
 	// here would append a second copy of the summary below the live
 	// frame, doubling every summary line. PlainRender-based mode gets its
 	// closing output from renderFinal: the loop's stop branch already
@@ -230,8 +239,11 @@ func (tm *Manager) cleanupTerminal() {
 	output.Reset()
 	tm.bufferMutex.Unlock()
 	if tm.originalTermState != nil {
-		if err := term.Restore(int(os.Stderr.Fd()), tm.originalTermState); err != nil {
-			logger.Debugf("failed to restore terminal state: %v", err)
+		// Not os.Stderr: it may be a liveStream stand-in.
+		if f, ok := output.Writer().(*os.File); ok {
+			if err := term.Restore(int(f.Fd()), tm.originalTermState); err != nil {
+				logger.Debugf("failed to restore terminal state: %v", err)
+			}
 		}
 	}
 }

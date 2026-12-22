@@ -10,8 +10,7 @@ import (
 // writer while a task renderer owns the terminal. It solves two problems:
 //
 //  1. Interleaving — every Write holds the manager's output mutex so log
-//     lines cannot land mid-frame between a ClearLines and the fresh
-//     content that follows.
+//     lines cannot land in the middle of a frame.
 //  2. Persistence — in interactive mode (buffered), log lines written
 //     between ticks are held in pending and emitted by the next tick after
 //     it clears the old frame and before it paints the new one, so they

@@ -138,6 +138,8 @@ func (w *worker) finishTask(task *Task, reserved bool) {
 
 	w.manager.releaseIdentity(task)
 
+	w.manager.releaseStreamsWhenIdle()
+
 	// Signal done channel for compatibility
 	task.signalDone()
 

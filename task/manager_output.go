@@ -209,8 +209,8 @@ func (tm *Manager) StopCapturingOutput() {
 	<-tm.stderrDone
 
 	// Restore original stdout/stderr
-	os.Stdout = tm.originalStdout
-	os.Stderr = tm.originalStderr
+	os.Stdout = underlyingStream(tm.originalStdout)
+	os.Stderr = underlyingStream(tm.originalStderr)
 
 	// Close readers after restoring original fds
 	if tm.stdoutReader != nil {

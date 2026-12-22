@@ -234,7 +234,7 @@ func TestInteractiveRenderUsesCustomFinalContent(t *testing.T) {
 	if !strings.Contains(output, "FINAL-SUMMARY") {
 		t.Fatalf("final render must use RenderFinal content, got %q", output)
 	}
-	if !strings.Contains(output, "\x1b[2K\rFINAL-SUMMARY") {
+	if !strings.Contains(output, "\r\x1b[JFINAL-SUMMARY") {
 		t.Fatalf("final render must restart at the first terminal column, got %q", output)
 	}
 }

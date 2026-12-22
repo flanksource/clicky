@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -279,10 +280,9 @@ func plainSummaryText(tasks []*Task) api.Text {
 	return api.Text{Content: summary, Style: "text-gray-400"}
 }
 
-// interactiveRender renders tasks in-place using ANSI clear lines.
-// Returns the ClearLines argument for the next cycle, or -1 when no frame was
-// rendered. ClearLines(0) clears one terminal row, so zero cannot represent an
-// absent frame.
+// interactiveRender renders tasks in place over the previous frame.
+// Returns how many rows the cursor must move up to reach the top of the frame,
+// or -1 when no frame was rendered: zero is a frame of one row.
 // Live ticks are capped to the terminal height so the in-place redraw fits
 // the screen; the final frame (final=true) is uncapped — rendering has
 // stopped, scrollback can hold everything, and clipping failed tasks at
@@ -318,53 +318,102 @@ func (tm *Manager) interactiveRender(lastLines int, final bool) int {
 	}
 	out = strings.Join(lines, "\n")
 
-	output := tm.renderer.Output()
-	// Hold bufferMutex for the full clear+write sequence so a concurrent
-	// logger write routed through the installed log serializer cannot
-	// land between the ClearLines and the new content. Both sides acquire
-	// the same mutex; the render side holds it for the brief duration of
-	// the clear + Fprint, well under a 250ms tick.
-	tm.bufferMutex.Lock()
-	// Clear only the previous frame, then emit log lines the serializer
-	// buffered since the last tick before painting the new frame below
-	// them. The log lines land above the frame and stay in scrollback
-	// (bubbletea's tea.Println pattern) instead of being erased by the
-	// next tick's clear.
-	if lastLines >= 0 {
-		output.ClearLines(lastLines)
-		fmt.Fprint(output, "\r")
+	if size != tm.frameSize {
+		tm.frameSize = size
+		resizeStreams(size)
 	}
-	reserve := lastLines < 0
-	if tm.logSerializer != nil {
-		reserve = reserve || tm.logSerializer.pending.Len() > 0
-		tm.logSerializer.FlushPending()
-	}
-	// Write content through the renderer's Output, which holds the original
-	// stderr captured at manager init. Routing through bare os.Stderr here
-	// would split writes across two sinks — the ClearLines bytes go direct
-	// to the terminal while the content goes into StartCapturingOutput's
-	// buffer and gets flushed at shutdown, stripping the clears from the
-	// content and leaving every rendered frame stacked in the final output.
-	if out != "" {
-		if reserve && !final {
-			// Scroll prior output into history before homing. Clearing the
-			// screen or entering the alternate buffer would hide it.
-			fmt.Fprint(output, strings.Repeat("\n", size.height-1), ansi.CursorHomePosition)
-		}
-		fmt.Fprint(output, out)
-	}
-	tm.bufferMutex.Unlock()
+	tm.writeFrame(lines, size, lastLines, final)
 	if out == "" {
 		return -1
 	}
 
 	// Return PHYSICAL rows, not logical lines. A line wider than the terminal
 	// soft-wraps onto multiple rows; counting newlines (strings.Count) would
-	// undercount, so the next tick's ClearLines moves the cursor up too few
-	// rows and frames stack/smear. ClearLines(n) clears the current row plus n
-	// rows above, so the count to return is physicalRows-1 — which equals the
-	// old newline count exactly when nothing wraps.
+	// undercount, so the next tick would move the cursor up too few rows and
+	// frames would stack.
 	return physicalRows(out, size.width) - 1
+}
+
+// writeFrame replaces the previous frame, whose top is lastLines rows up, with
+// lines. The terminal may repaint between any two writes, so the whole tick is
+// one synchronized update sent in one write. Terminals without synchronized
+// output can still repaint halfway through it, so rows are overwritten rather
+// than erased first.
+//
+// Queued log and stream output is printed where the frame was and stays in
+// scrollback above the new one.
+func (tm *Manager) writeFrame(lines []string, size viewport, lastLines int, final bool) {
+	tm.bufferMutex.Lock()
+	defer tm.bufferMutex.Unlock()
+	output := tm.renderer.Output()
+	above := tm.takeAbove()
+	logs := tm.logSerializer != nil && tm.logSerializer.pending.Len() > 0
+	empty := len(lines) == 1 && lines[0] == ""
+	if empty && lastLines < 0 && above == "" && !logs {
+		return
+	}
+
+	var b strings.Builder
+	b.WriteString(ansi.SetModeSynchronizedOutput)
+	if lastLines >= 0 {
+		b.WriteString(strings.Repeat("\x1b[1A", lastLines) + "\r")
+	}
+	if empty || final || logs || above != "" {
+		b.WriteString(ansi.EraseScreenBelow)
+	}
+	b.WriteString(above)
+	if logs {
+		// The logger targets a writer other than this terminal, so it gets its
+		// own write, still inside the synchronized update.
+		_, _ = output.WriteString(b.String())
+		b.Reset()
+		tm.logSerializer.FlushPending()
+	}
+	if !empty {
+		if !final && (lastLines < 0 || logs || above != "") {
+			// Scroll prior output into history before homing. Clearing the
+			// screen or entering the alternate buffer would hide it.
+			b.WriteString(strings.Repeat("\n", size.height-1) + ansi.CursorHomePosition)
+		}
+		for i, line := range lines {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(line)
+			// Erasing after a full row would erase its last cell: the cursor
+			// is still on it until the next character wraps.
+			if !final && lipgloss.Width(line) < size.width {
+				b.WriteString(ansi.EraseLineRight)
+			}
+		}
+		if !final && lastLines >= len(lines) {
+			b.WriteString("\n" + ansi.EraseScreenBelow + "\x1b[1A")
+		}
+	}
+	b.WriteString(ansi.ResetModeSynchronizedOutput)
+	_, _ = output.WriteString(b.String())
+}
+
+// takeAbove drains the output bound for the renderer's own terminal: stream
+// output, and log lines when the logger writes to the same terminal. Caller
+// holds bufferMutex.
+func (tm *Manager) takeAbove() string {
+	var above strings.Builder
+	queues := []*bytes.Buffer{&tm.outputAbove}
+	if ser := tm.logSerializer; ser != nil && sameTerminal(ser.next, tm.renderer.Output().Writer()) {
+		queues = append(queues, &ser.pending)
+	}
+	for _, queue := range queues {
+		if queue.Len() == 0 {
+			continue
+		}
+		above.Write(queue.Bytes())
+		if queue.Bytes()[queue.Len()-1] != '\n' {
+			above.WriteByte('\n')
+		}
+		queue.Reset()
+	}
+	return above.String()
 }
 
 // physicalRows returns how many terminal rows out occupies when printed at the

@@ -42,7 +42,7 @@ var _ = Describe("Interactive task viewport", func() {
 		}
 		rows := tm.interactiveRender(-1, false)
 		first := output.String()
-		Expect(first).To(HavePrefix(strings.Repeat("\n", 11) + ansi.CursorHomePosition))
+		Expect(first).To(HavePrefix(ansi.SetModeSynchronizedOutput + strings.Repeat("\n", 11) + ansi.CursorHomePosition))
 		Expect(first).NotTo(ContainSubstring("\x1b[2J"))
 		Expect(strings.Count(first, StatusPending.Icon())).To(Equal(10))
 		Expect(rows).To(Equal(9))
