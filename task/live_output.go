@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"runtime"
 	"sync"
 
 	"github.com/flanksource/commons/logger"
@@ -90,8 +91,7 @@ func (s *liveStream) deliver(p []byte) {
 	}
 }
 
-// takeStreams routes os.Stdout and os.Stderr through the live renderer. Only a
-// stream that is a terminal is taken: a redirected one cannot disturb the frame.
+// takeStreams routes only streams that can disturb the renderer's terminal.
 func (tm *Manager) takeStreams() {
 	liveStreams.mu.Lock()
 	defer liveStreams.mu.Unlock()
@@ -112,14 +112,13 @@ func (tm *Manager) takeStreams() {
 	}
 	size := tm.viewport()
 	for _, s := range liveStreams.opened {
-		if *s.slot != s.input && !term.IsTerminal(int((*s.slot).Fd())) {
-			continue
-		}
 		s.mu.Lock()
-		if s.owner == nil {
-			if *s.slot != s.input {
-				s.real = *s.slot
-			}
+		target := *s.slot
+		if target == s.input {
+			target = s.real
+		}
+		if s.owner == nil && term.IsTerminal(int(target.Fd())) && sameTerminal(target, tm.renderer.Output().Writer()) {
+			s.real = target
 			s.owner, s.released = tm, make(chan struct{})
 			resizeStream(s.input, size)
 			*s.slot = s.input
@@ -225,7 +224,19 @@ func sameTerminal(a, b io.Writer) bool {
 	fa, aIsFile := a.(*os.File)
 	fb, bIsFile := b.(*os.File)
 	if aIsFile && bIsFile {
-		return fa == fb || term.IsTerminal(int(fa.Fd())) && term.IsTerminal(int(fb.Fd()))
+		if fa == fb {
+			return true
+		}
+		if !term.IsTerminal(int(fa.Fd())) || !term.IsTerminal(int(fb.Fd())) {
+			return false
+		}
+		// Windows console handles share the process console and lack file IDs.
+		if runtime.GOOS == "windows" {
+			return true
+		}
+		left, errA := fa.Stat()
+		right, errB := fb.Stat()
+		return errA == nil && errB == nil && os.SameFile(left, right)
 	}
 	return reflect.TypeOf(a).Comparable() && a == b
 }
