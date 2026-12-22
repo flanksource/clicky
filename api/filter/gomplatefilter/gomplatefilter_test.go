@@ -21,6 +21,20 @@ var _ = ginkgo.Describe("gomplatefilter", func() {
 		Expect(filtered).To(Equal(rows[:1]))
 	})
 
+	ginkgo.It("includes the Kubernetes functions, which gomplate leaves opt-in", func() {
+		pod := func(phase string) map[string]any {
+			return map[string]any{"Resource": map[string]any{
+				"apiVersion": "v1", "kind": "Pod",
+				"metadata": map[string]any{"name": "example"}, "status": map[string]any{"phase": phase},
+			}}
+		}
+		pods := []map[string]any{pod("Succeeded"), pod("Failed")}
+		gomplatefilter.Use()
+		filtered, err := filter.MapRows(pods, "k8s.isHealthy(Resource)")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filtered).To(Equal(pods[:1]))
+	})
+
 	ginkgo.It("the plain CEL adapter rejects gomplate functions", func() {
 		celfilter.Use()
 		_, err := filter.MapRows(rows, gomplateOnly)
