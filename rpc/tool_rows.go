@@ -198,7 +198,7 @@ func (r *walkedRows) load() error {
 	rows := data
 	if paged, ok := data.(api.Paged); ok {
 		meta := paged.PageMetadata()
-		if r.fetched && meta.Offset != position {
+		if meta.Offset != position {
 			return fmt.Errorf("%s was asked for rows from offset %d but answered from %d", r.operation, position, meta.Offset)
 		}
 		if !r.fetched {
