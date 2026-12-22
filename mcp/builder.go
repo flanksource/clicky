@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"github.com/flanksource/clicky/formatters"
+	"github.com/flanksource/clicky/rpc"
 	"github.com/spf13/cobra"
 )
 
@@ -88,6 +89,14 @@ func (b *Builder) IgnoreParams(toolGlob string, params ...string) *Builder {
 // are left untouched.
 func (b *Builder) WithFormat(opts formatters.FormatOptions) *Builder {
 	b.cfg.Tools.Format = &opts
+	return b
+}
+
+// WithScripts lets a client send a CEL Script with a read-only tool call, to
+// total, filter or reshape the full result instead of paging through it.
+// Pass celscript.New(celscript.Options{}); scripts are off without it.
+func (b *Builder) WithScripts(engine rpc.ToolScriptEngine) *Builder {
+	b.cfg.Tools.Scripts = engine
 	return b
 }
 

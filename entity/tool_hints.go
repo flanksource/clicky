@@ -24,6 +24,10 @@ type MCPToolHints struct {
 	Parent            string         `json:"parent,omitempty"`
 	DefaultPermission ToolPermission `json:"defaultPermission,omitempty"`
 	Strict            *bool          `json:"strict,omitempty"`
+	// CELScript overrides whether the tool takes a celscript argument when the
+	// host enables scripts (rpc.ToolScriptEngine). Unset leaves the default:
+	// read-only tools that return structured data take one.
+	CELScript *bool `json:"celScript,omitempty"`
 }
 
 func (h MCPToolHints) isZero() bool {
@@ -36,7 +40,8 @@ func (h MCPToolHints) isZero() bool {
 		h.Group == "" &&
 		h.Parent == "" &&
 		h.DefaultPermission == "" &&
-		h.Strict == nil
+		h.Strict == nil &&
+		h.CELScript == nil
 }
 
 // IsZero reports whether no tool metadata or MCP annotations are set.
@@ -74,6 +79,9 @@ func (h MCPToolHints) merge(override MCPToolHints) MCPToolHints {
 	}
 	if override.Strict != nil {
 		h.Strict = override.Strict
+	}
+	if override.CELScript != nil {
+		h.CELScript = override.CELScript
 	}
 	return h
 }

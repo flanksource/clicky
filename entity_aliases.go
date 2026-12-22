@@ -134,6 +134,7 @@ const (
 	AnnotationClickyToolOpenWorldHint     = entity.AnnotationClickyToolOpenWorldHint
 	AnnotationClickyToolDefaultPermission = entity.AnnotationClickyToolDefaultPermission
 	AnnotationClickyToolStrict            = entity.AnnotationClickyToolStrict
+	AnnotationClickyToolCELScript         = entity.AnnotationClickyToolCELScript
 )
 
 // --- generic function wrappers (a generic func cannot be a var alias) ---

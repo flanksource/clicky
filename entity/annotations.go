@@ -37,6 +37,7 @@ const (
 	annotationClickyToolOpenWorld      = "clicky/tool-open-world-hint"
 	annotationClickyToolPermission     = "clicky/tool-default-permission"
 	annotationClickyToolStrict         = "clicky/tool-strict"
+	annotationClickyToolCELScript      = "clicky/tool-cel-script"
 	annotationClickyLocalOnly          = "clicky/local-only"
 	annotationClickyPlain              = "clicky/plain"
 	annotationClickyServedOnly         = "clicky/served-only"
@@ -131,6 +132,7 @@ const (
 	AnnotationClickyToolOpenWorldHint     = annotationClickyToolOpenWorld
 	AnnotationClickyToolDefaultPermission = annotationClickyToolPermission
 	AnnotationClickyToolStrict            = annotationClickyToolStrict
+	AnnotationClickyToolCELScript         = annotationClickyToolCELScript
 )
 
 // CommandOpenAPIMeta is the clicky-specific metadata attached to generated
@@ -206,6 +208,7 @@ func GetCommandOpenAPIMeta(cmd *cobra.Command) *CommandOpenAPIMeta {
 		Parent:            toolParent,
 		DefaultPermission: normalizeToolPermission(ToolPermission(cmd.Annotations[annotationClickyToolPermission])),
 		Strict:            parseAnnotationBoolPtr(cmd.Annotations[annotationClickyToolStrict]),
+		CELScript:         parseAnnotationBoolPtr(cmd.Annotations[annotationClickyToolCELScript]),
 	}
 
 	meta := &CommandOpenAPIMeta{
@@ -366,6 +369,9 @@ func AnnotateTool(cmd *cobra.Command, hints MCPToolHints) {
 	setCommandAnnotation(cmd, annotationClickyToolPermission, string(normalizeToolPermission(hints.DefaultPermission)))
 	if hints.Strict != nil {
 		setCommandAnnotation(cmd, annotationClickyToolStrict, strconv.FormatBool(*hints.Strict))
+	}
+	if hints.CELScript != nil {
+		setCommandAnnotation(cmd, annotationClickyToolCELScript, strconv.FormatBool(*hints.CELScript))
 	}
 }
 

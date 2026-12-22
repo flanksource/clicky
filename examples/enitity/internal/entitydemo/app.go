@@ -4,6 +4,7 @@ import (
 	"io/fs"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/clicky/celscript"
 	"github.com/flanksource/clicky/docs"
 	"github.com/flanksource/clicky/extensions"
 	"github.com/flanksource/clicky/formatters"
@@ -57,6 +58,7 @@ and the executor-backed OpenAPI serve mode from the same registrations.`,
 			WithExclude("serve", "serve-ui").
 			IgnoreParams("*", "--host", "--port").
 			WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).
+			WithScripts(celscript.New(celscript.Options{})).
 			Command(),
 	)
 	// Any command can now collect its flags and args in a form: `stack list -i`.

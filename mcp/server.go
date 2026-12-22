@@ -555,9 +555,23 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 			// Run through the transport-neutral handle, which serializes the
 			// global stdout/stderr capture, resets state, and applies the
 			// arguments + server-wide format overrides.
+			script, args, err := takeToolScript(tool, args)
+			if err != nil {
+				return nil, err
+			}
 			request, err := rpc.ToolExecutionRequest(tool.Operation, args)
 			if err != nil {
 				return nil, err
+			}
+			// Scripts and the engine's own tools answer with data, not printed output.
+			if script != "" || (tool.Command == nil && tool.Operation != nil && tool.Operation.ContextDataFunc != nil) {
+				request.Context = entity.ContextWithOperationSurface(ctx, "mcp")
+				text, err := executeData(tool.Operation, request, rpc.ToolScript{Engine: s.config.Tools.Scripts, Source: script})
+				if err != nil {
+					return nil, err
+				}
+				output.WriteString(text)
+				return nil, nil
 			}
 			flags, posArgs := request.Flags, request.Args
 			overrides := formatOverrides(s.config.Tools.Format)
@@ -652,6 +666,35 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 		Content: content,
 		IsError: isError,
 	}, nil
+}
+
+// takeToolScript splits the script from the arguments of a tool that offers one.
+func takeToolScript(tool *ToolDefinition, args map[string]any) (string, map[string]any, error) {
+	if !tool.takesScript {
+		return "", args, nil
+	}
+	return rpc.TakeScript(args)
+}
+
+// executeData runs an operation for its structured data, through a script when
+// one was sent, and returns it as text: a string as it is, anything else as JSON.
+func executeData(op *rpc.RPCOperation, request *rpc.ExecutionRequest, script rpc.ToolScript) (string, error) {
+	executor := rpc.NewCommandExecutor(&rpc.RPCService{}, &rpc.ExecutorConfig{Enabled: true})
+	var data any
+	var err error
+	if script.Source != "" {
+		data, err = executor.ExecuteToolScript(op, request, script)
+	} else {
+		data, _, err = executor.ExecuteCommand(op, request)
+	}
+	if err != nil {
+		return "", err
+	}
+	if text, ok := data.(string); ok {
+		return text, nil
+	}
+	encoded, err := json.Marshal(data)
+	return string(encoded), err
 }
 
 // confirmToolExecution prompts for user confirmation

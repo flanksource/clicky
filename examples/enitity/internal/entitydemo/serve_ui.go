@@ -22,6 +22,7 @@ import (
 	clickyaichat "github.com/flanksource/clicky/aichat"
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/clicky/cache/registry"
+	"github.com/flanksource/clicky/celscript"
 	"github.com/flanksource/clicky/devtools"
 	"github.com/flanksource/clicky/formatters/excel"
 	"github.com/flanksource/clicky/markdown"
@@ -96,7 +97,7 @@ available and ` + "`pnpm install`" + ` already run in webapp/.`,
 			// AI chat backend: the demo's own entity operations become tools.
 			// Requires a provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY /
 			// GOOGLE_API_KEY); it fails loud on the first request otherwise.
-			chatTools, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{Root: rootCmd})
+			chatTools, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{Root: rootCmd, Scripts: celscript.New(celscript.Options{})})
 			if err != nil {
 				return err
 			}

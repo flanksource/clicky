@@ -41,6 +41,15 @@ type entityWithID struct {
 	Inner EntityItem
 }
 
+// UnwrapRow returns the entity behind a list row that carries its _id, and any
+// other value unchanged.
+func UnwrapRow(row any) any {
+	if wrapped, ok := row.(entityWithID); ok {
+		return wrapped.Inner
+	}
+	return row
+}
+
 func (e entityWithID) GetID() string   { return e.ID }
 func (e entityWithID) GetName() string { return e.Inner.GetName() }
 

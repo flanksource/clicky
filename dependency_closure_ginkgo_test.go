@@ -10,7 +10,7 @@ import (
 )
 
 // Library consumers compile these packages' full import closure. Heavy engines
-// live behind opt-in packages (api/filter/celfilter, api/filter/gomplatefilter,
+// live behind opt-in packages (api/filter/celfilter, api/filter/gomplatefilter, celscript,
 // cache/registry, flags/urlfetch, formatters/excel, formatters/pdf) so they only reach
 // binaries that ask for them.
 var _ = Describe("dependency closure", func() {
@@ -59,7 +59,7 @@ var _ = Describe("dependency closure", func() {
 		})).To(BeEmpty())
 	})
 
-	for _, pkg := range []string{".", "./api", "./api/filter", "./cache", "./flags", "./formatters", "./schemaform", "./task", "./exec", "./entity", "./rpc"} {
+	for _, pkg := range []string{".", "./api", "./api/filter", "./cache", "./flags", "./formatters", "./schemaform", "./task", "./exec", "./entity", "./rpc", "./mcp"} {
 		It(pkg+" does not compile heavy optional dependencies", func() {
 			Expect(matching(nonStandardDeps(pkg), heavy)).To(BeEmpty())
 		})

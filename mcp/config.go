@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/flanksource/clicky/formatters"
+	"github.com/flanksource/clicky/rpc"
 )
 
 // Config holds MCP server configuration
@@ -76,6 +77,11 @@ type ToolsConfig struct {
 	// by setting the corresponding cobra flags on the command before it
 	// runs. Useful for forcing Markdown without ANSI for AI clients.
 	Format *formatters.FormatOptions `json:"format,omitempty"`
+
+	// Scripts, when set, gives read-only tools that return structured data a
+	// celscript argument and adds the celscript_help and celscript_eval tools.
+	// See package celscript. It is host code, so it is never persisted.
+	Scripts rpc.ToolScriptEngine `json:"-"`
 }
 
 // IgnoredParamRule describes a per-tool parameter exclusion. ToolGlob
