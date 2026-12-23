@@ -5,6 +5,7 @@ package exec
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"syscall"
 )
 
@@ -59,12 +60,12 @@ func killTree(pid int, hasProcessGroup bool) error {
 			return err
 		}
 		var failures []error
-		nodes, err := collectDescendants(int32(pid))
+		processes, err := collectDescendants(pid)
 		if err != nil {
 			failures = append(failures, err)
 		}
-		for i := len(nodes) - 1; i >= 0; i-- {
-			child := int(nodes[i].pid)
+		for _, item := range slices.Backward(processes) {
+			child := item.PID
 			if child == pid {
 				continue
 			}

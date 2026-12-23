@@ -1,11 +1,13 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
+	clickyprocess "github.com/flanksource/clicky/process"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
@@ -16,16 +18,15 @@ import (
 func killTreeByWalk(root int) error {
 	var failures []error
 	for pass := 0; pass < 2; pass++ {
-		nodes, err := collectDescendants(int32(root))
+		processes, err := collectDescendants(root)
 		if err != nil {
 			failures = append(failures, err)
-			nodes = []treeNode{{pid: int32(root)}}
+			processes = []clickyprocess.Process{{PID: root}}
 		}
 		// Kill deepest first so short-lived parents can't respawn their
 		// children before we reach the leaves.
-		sort.Slice(nodes, func(i, j int) bool { return nodes[i].depth > nodes[j].depth })
-		for _, n := range nodes {
-			if proc, err := process.NewProcess(n.pid); err == nil {
+		for _, item := range slices.Backward(processes) {
+			if proc, err := process.NewProcess(int32(item.PID)); err == nil {
 				_ = proc.Kill()
 			}
 		}
@@ -36,38 +37,12 @@ func killTreeByWalk(root int) error {
 	return errors.Join(failures...)
 }
 
-type treeNode struct {
-	pid   int32
-	depth int
-}
-
-func collectDescendants(root int32) ([]treeNode, error) {
-	pids, err := process.Pids()
+// collectDescendants is root and every process under it, parents before their
+// children, from one read of the process table.
+func collectDescendants(root int) ([]clickyprocess.Process, error) {
+	table, err := clickyprocess.Table(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("enumerate descendants of %d: %w", root, err)
 	}
-	children := make(map[int32][]int32)
-	for _, pid := range pids {
-		proc, err := process.NewProcess(pid)
-		if err != nil {
-			continue
-		}
-		parent, err := proc.Ppid()
-		if err == nil {
-			children[parent] = append(children[parent], pid)
-		}
-	}
-
-	out := []treeNode{{pid: root, depth: 0}}
-	seen := map[int32]bool{root: true}
-	for i := 0; i < len(out); i++ {
-		for _, child := range children[out[i].pid] {
-			if seen[child] {
-				continue
-			}
-			seen[child] = true
-			out = append(out, treeNode{pid: child, depth: out[i].depth + 1})
-		}
-	}
-	return out, nil
+	return table.Subtree(root), nil
 }

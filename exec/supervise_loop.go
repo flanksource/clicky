@@ -38,7 +38,11 @@ type compilationDetector func(pid int32) (bool, error)
 // detectGroupPorts is the production detector: the listening ports across the
 // supervised process's whole group/tree.
 func detectGroupPorts(pid int32) ([]int, error) {
-	return listeningPortsForPids(collectPids(pid))
+	processes, err := collectProcesses(pid)
+	if err != nil {
+		return nil, err
+	}
+	return listeningPortsForPids(processPids(processes))
 }
 
 // Start begins (or resumes) supervising in the background. It is idempotent
@@ -59,7 +63,7 @@ func (s *SupervisedProcess) Start() {
 	s.limitError = nil
 	s.expectsPort = false
 	s.status = StatusStarting
-	clear(s.handles) // reset CPU-delta cache for the fresh run streak
+	clear(s.cpuSamples) // reset CPU-delta cache for the fresh run streak
 	s.done = make(chan struct{})
 	s.wake = make(chan struct{}, 1)
 	done := s.done
@@ -212,7 +216,7 @@ func (s *SupervisedProcess) runLoop() {
 			s.current = proc
 			s.started = &now
 			s.highCPU = 0
-			clear(s.handles)
+			clear(s.cpuSamples)
 			if s.opts.DetectPorts {
 				s.status = StatusStarting
 			} else {

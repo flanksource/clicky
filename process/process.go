@@ -25,8 +25,12 @@ type SnapshotOptions struct {
 }
 
 type Process struct {
-	PID    int    `json:"pid"`
-	PPID   int    `json:"ppid,omitempty"`
+	PID  int `json:"pid"`
+	PPID int `json:"ppid,omitempty"`
+	// PGID is its process group and Name its program's short name, which the
+	// kernel cuts to 15 or 16 characters. Only Table reads them.
+	PGID   int    `json:"pgid,omitempty"`
+	Name   string `json:"name,omitempty"`
 	Status string `json:"status,omitempty"`
 	Active bool   `json:"active"`
 	// CPUPercent is the OS-reported figure, not current load: a lifetime
@@ -155,6 +159,17 @@ func (s *Snapshot) Subtree(pid int) []Process {
 		}
 	}
 	return processes
+}
+
+// Group is every process of the process group pgid, by pid.
+func (s *Snapshot) Group(pgid int) []Process {
+	var members []Process
+	for _, process := range s.All() {
+		if process.PGID == pgid {
+			members = append(members, process)
+		}
+	}
+	return members
 }
 
 func (s *Snapshot) Ancestors(pid int) []Process {

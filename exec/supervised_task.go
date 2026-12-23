@@ -224,7 +224,7 @@ func (s *SupervisedProcess) resetTaskMetrics() {
 	s.highCPU = 0
 	s.killed = false
 	s.limitError = nil
-	clear(s.handles)
+	clear(s.cpuSamples)
 	s.mu.Unlock()
 }
 

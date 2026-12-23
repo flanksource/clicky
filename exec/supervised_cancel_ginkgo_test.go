@@ -67,9 +67,9 @@ var _ = Describe("Supervised cancellation", func() {
 			return child
 		}, 5*time.Second).Should(BeNumerically(">", 0))
 		DeferCleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
-		descendants, err := collectDescendants(int32(parent))
+		descendants, err := collectDescendants(parent)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(descendants).To(ContainElement(treeNode{pid: int32(child), depth: 1}))
+		Expect(descendants).To(ContainElement(And(HaveField("PID", child), HaveField("PPID", parent))))
 		Expect(task.SnapshotByID(group.ID())[1].Controls).To(ContainElements(task.ControlStop, task.ControlRestart))
 		started := time.Now()
 		cancel(context.DeadlineExceeded)

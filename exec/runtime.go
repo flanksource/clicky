@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	clickyprocess "github.com/flanksource/clicky/process"
 	gops "github.com/shirou/gopsutil/v4/process"
 )
 
@@ -152,7 +153,7 @@ func (p *Process) waitRuntime(result <-chan error, timeout <-chan time.Time, can
 	if limits.CPUSampleCount <= 0 {
 		limits.CPUSampleCount = defaultCPUSampleCount
 	}
-	monitor := &SupervisedProcess{current: p, template: p, opts: SuperviseOptions{Limits: limits}, handles: make(map[int32]*gops.Process)}
+	monitor := &SupervisedProcess{current: p, template: p, opts: SuperviseOptions{Limits: limits}, cpuSamples: make(map[int32]clickyprocess.CPUSample)}
 	var samples <-chan time.Time
 	if limits.enabled() {
 		ticker := time.NewTicker(limits.Interval)

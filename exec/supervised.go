@@ -1,13 +1,14 @@
 package exec
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
+	clickyprocess "github.com/flanksource/clicky/process"
 	"github.com/flanksource/clicky/task"
 	gops "github.com/shirou/gopsutil/v4/process"
 )
@@ -44,6 +45,9 @@ type ProcessSample struct {
 	RSSBytes   uint64  `json:"rssBytes"`
 	VMSBytes   uint64  `json:"vmsBytes"`
 	OpenFiles  int     `json:"openFiles"`
+	// UsageError is why its CPU and memory could not be read, such as it
+	// belonging to another user: they are then unknown, not zero.
+	UsageError string `json:"usageError,omitempty"`
 }
 
 // ResourceLimits optionally bounds a supervised process. A zero value in any
@@ -135,12 +139,12 @@ type SupervisedProcess struct {
 	highCPU    int
 	killed     bool
 	limitError *ResourceLimitError
-	// handles caches one gopsutil Process per pid so Percent(0) yields the CPU
-	// delta since the previous sample rather than the lifetime average.
-	handles   map[int32]*gops.Process
-	taskRun   *task.ManagedRun
-	boundTask *task.Task
-	result    *ExecResult
+	// cpuSamples is each process's CPU time at the previous sample, by pid, so
+	// CPU% is the rate since then rather than the lifetime average.
+	cpuSamples map[int32]clickyprocess.CPUSample
+	taskRun    *task.ManagedRun
+	boundTask  *task.Task
+	result     *ExecResult
 	// history is the output the task snapshot reads. Every generation tees into
 	// it, so the stream a viewer follows survives a restart that replaces the
 	// child (and its own, freshly-empty, capture). It has its own mutex.
@@ -185,11 +189,11 @@ func (p *Process) Supervise(opts SuperviseOptions) *SupervisedProcess {
 	}
 	p.captureOutput.teeAlso(history.GetStdoutWriter(), history.GetStderrWriter())
 	return &SupervisedProcess{
-		template: p,
-		opts:     opts,
-		status:   StatusStopped,
-		handles:  map[int32]*gops.Process{},
-		history:  history,
+		template:   p,
+		opts:       opts,
+		status:     StatusStopped,
+		cpuSamples: map[int32]clickyprocess.CPUSample{},
+		history:    history,
 	}
 }
 
@@ -337,39 +341,47 @@ func (s *SupervisedProcess) sample() {
 	if pid <= 0 {
 		return
 	}
-	pids := collectPids(int32(pid))
-	fds := openFilesByPid(pids) // nil when the platform can't report fds
+	processes, err := collectProcesses(int32(pid))
+	if err != nil {
+		log.Warnf("sample %s: %v", s.Name(), err)
+		return
+	}
+	fds := openFilesByPid(processPids(processes)) // nil when the platform can't report fds
 
 	var cpu float64
 	var rss, vms uint64
 	openTotal := 0
-	tree := make([]ProcessSample, 0, len(pids))
-	for _, p := range pids {
-		h := s.handle(p)
-		if h == nil {
-			continue
+	tree := make([]ProcessSample, 0, len(processes))
+	measured := make(map[int32]clickyprocess.CPUSample, len(processes))
+	for _, item := range processes {
+		p := int32(item.PID)
+		node := ProcessSample{PID: p, PPID: int32(item.PPID), Command: item.Name, OpenFiles: -1, IsRoot: item.PID == pid}
+		usage, err := clickyprocess.ReadUsage(context.Background(), item.PID)
+		switch {
+		case item.Status == "zombie":
+			node.Status = gops.Zombie
+		case err == nil:
+			node.Status = usage.State
+			node.RSSBytes, node.VMSBytes = usage.RSSBytes, usage.VMSBytes
+			rss += usage.RSSBytes
+			vms += usage.VMSBytes
+			item.CPUTime = usage.CPUTime
+			measured[p] = clickyprocess.CPUSample{Process: item, At: time.Now()}
+			node.CPUPercent, err = s.cpuPercent(measured[p])
+			if err != nil {
+				node.UsageError = err.Error()
+			}
+			cpu += node.CPUPercent
+		case !processRunning(p):
+			continue // exited since it was listed
+		default:
+			node.UsageError = err.Error()
 		}
-		node := ProcessSample{PID: p, OpenFiles: -1, IsRoot: p == int32(pid)}
-		if ppid, err := h.Ppid(); err == nil {
-			node.PPID = ppid
+		if item.Status == "stopped" {
+			node.Status = gops.Stop
 		}
-		if command, err := h.Cmdline(); err == nil && command != "" {
+		if command, err := (&gops.Process{Pid: p}).Cmdline(); err == nil && command != "" {
 			node.Command = command
-		} else if name, err := h.Name(); err == nil {
-			node.Command = name
-		}
-		if statuses, err := h.Status(); err == nil {
-			node.Status = strings.Join(statuses, ",")
-		}
-		if pct, err := h.Percent(0); err == nil {
-			node.CPUPercent = pct
-			cpu += pct
-		}
-		if mi, err := h.MemoryInfo(); err == nil && mi != nil {
-			node.RSSBytes = mi.RSS
-			node.VMSBytes = mi.VMS
-			rss += mi.RSS
-			vms += mi.VMS
 		}
 		if fds != nil {
 			node.OpenFiles = fds[p]
@@ -377,7 +389,9 @@ func (s *SupervisedProcess) sample() {
 		}
 		tree = append(tree, node)
 	}
-	s.prune(pids)
+	s.mu.Lock()
+	s.cpuSamples = measured
+	s.mu.Unlock()
 
 	openAgg := -1 // sentinel: platform can't report open files
 	if fds != nil {
@@ -395,83 +409,64 @@ func (s *SupervisedProcess) sample() {
 	s.enforce(snap)
 }
 
-// collectPids returns the pids whose resource usage is attributed to this
-// process. When the process leads its own group (started WithProcessGroup,
-// pgid == root) every member of that process group is included — this captures
-// children that reparent away from the process (double-fork) but stay in the
-// group, which a parent→child walk would miss. Otherwise it falls back to a
-// descendant walk, which never over-counts unrelated processes that merely
-// share the caller's group.
-func collectPids(root int32) []int32 {
-	if pids, ok := groupPids(root); ok {
-		seen := make(map[int32]bool, len(pids))
-		for _, pid := range pids {
-			seen[pid] = true
-		}
-		for _, pid := range treePids(root) {
-			if !seen[pid] {
-				pids = append(pids, pid)
-				seen[pid] = true
+// cpuPercent is the CPU% a process used since its previous sample, 0 at its
+// first.
+func (s *SupervisedProcess) cpuPercent(current clickyprocess.CPUSample) (float64, error) {
+	s.mu.RLock()
+	previous, ok := s.cpuSamples[int32(current.Process.PID)]
+	s.mu.RUnlock()
+	if !ok {
+		return 0, nil
+	}
+	percent, err := clickyprocess.IntervalCPUPercent(&previous, current)
+	if err != nil || percent == nil {
+		return 0, err
+	}
+	return *percent, nil
+}
+
+func processRunning(pid int32) bool {
+	running, err := gops.PidExists(pid)
+	return err != nil || running
+}
+
+// collectProcesses returns the processes whose resource usage is attributed to
+// root: root and all its descendants, plus, when root leads its own group
+// (started WithProcessGroup, pgid == root), every member of that group. The
+// group holds children that reparent away from root (double-fork) and the
+// descent those that left the group. A root that does not lead a group shares
+// its caller's, whose other members are unrelated. One read of the process
+// table serves both; a root that is gone has no processes.
+func collectProcesses(root int32) ([]clickyprocess.Process, error) {
+	table, err := clickyprocess.Table(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	processes := table.Subtree(int(root))
+	if len(processes) == 0 || processes[0].PGID != int(root) {
+		return processes, nil
+	}
+	seen := make(map[int]bool, len(processes))
+	for _, item := range processes {
+		seen[item.PID] = true
+	}
+	for _, leader := range table.Group(int(root)) {
+		for _, item := range table.Subtree(leader.PID) {
+			if !seen[item.PID] {
+				seen[item.PID] = true
+				processes = append(processes, item)
 			}
 		}
-		return pids
 	}
-	return treePids(root)
+	return processes, nil
 }
 
-// treePids returns root and every descendant pid via the parent→child tree. It
-// is the fallback for collectPids when group enumeration is unavailable (the
-// process is not a group leader, or off-unix). A failure to enumerate children
-// (e.g. the process just exited) degrades to the pids found so far.
-func treePids(root int32) []int32 {
-	out := []int32{root}
-	proc, err := gops.NewProcess(root)
-	if err != nil {
-		return out
+func processPids(processes []clickyprocess.Process) []int32 {
+	pids := make([]int32, 0, len(processes))
+	for _, item := range processes {
+		pids = append(pids, int32(item.PID))
 	}
-	var walk func(p *gops.Process)
-	walk = func(p *gops.Process) {
-		kids, err := p.Children()
-		if err != nil {
-			return
-		}
-		for _, k := range kids {
-			out = append(out, k.Pid)
-			walk(k)
-		}
-	}
-	walk(proc)
-	return out
-}
-
-func (s *SupervisedProcess) handle(pid int32) *gops.Process {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if h, ok := s.handles[pid]; ok {
-		return h
-	}
-	h, err := gops.NewProcess(pid)
-	if err != nil {
-		return nil
-	}
-	s.handles[pid] = h
-	return h
-}
-
-// prune drops cached handles for pids no longer in the tree so Percent deltas
-// stay accurate and the map doesn't grow unbounded across many short children.
-func (s *SupervisedProcess) prune(live []int32) {
-	set := make(map[int32]struct{}, len(live))
-	for _, p := range live {
-		set[p] = struct{}{}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for pid := range s.handles {
-		if _, ok := set[pid]; !ok {
-			delete(s.handles, pid)
-		}
-	}
+	return pids
 }
 
 // SuperviseOptions configures the supervision loop.
@@ -606,8 +601,13 @@ type processIdentity struct {
 }
 
 func snapshotDescendants(root int32) []processIdentity {
+	processes, err := collectProcesses(root)
+	if err != nil {
+		log.Warnf("list descendants of %d: %v", root, err)
+		return nil
+	}
 	var out []processIdentity
-	for _, pid := range collectPids(root) {
+	for _, pid := range processPids(processes) {
 		if pid == root {
 			continue
 		}
