@@ -84,7 +84,7 @@ func (c *Collection[T]) l2Candidates(ctx context.Context, scope string, filters 
 		}
 	}
 	st := &scopeState{}
-	st.install(members)
+	st.install(members, nil)
 	out := make([]candidate[T], 0, len(st.members))
 	for _, id := range st.selected(filters, skip) {
 		record := records[id]

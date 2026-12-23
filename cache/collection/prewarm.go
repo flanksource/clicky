@@ -42,8 +42,9 @@ const (
 // alone L0 keeps its effective count, with MinSince alone its effective age.
 type Prewarm struct {
 	// All loads a scope's retained records from L2 synchronously and keeps
-	// them in L0 until explicitly removed. Use for finite catalogs populated
-	// by writes. L2 TTL limits what can be recovered after a restart.
+	// them in L0 until explicitly removed. Use for finite catalogs, populated
+	// by writes or by SourceAll. L2 TTL limits what can be recovered after a
+	// restart, which SourceAll reads again.
 	All bool
 	// Count bounds how many records L0 holds; with MinCount, the most its
 	// effective count grows to.

@@ -26,7 +26,15 @@ type Query[T any] struct {
 	// Scopes limits the scopes read; nil reads every scope L2 knows.
 	Scopes  []string
 	Filters map[string][]string
-	Match   func(T) bool
+	// Text searches the records' text fields (see TextOptions and
+	// textindex.Text) and orders the page by how they match, not by the sort
+	// index. A text too short to search matches nothing. It combines with
+	// Scopes, Filters, Offset and Limit only. The Total of a page a database
+	// answered is a lower bound while HasMore is set.
+	Text string
+	// Approximate also matches misspelled words of Text.
+	Approximate bool
+	Match       func(T) bool
 	// Since and Until bound the records' expiry anchor, or without one their
 	// time sort index, to [Since, Until) at millisecond precision; a zero
 	// value leaves that end open. A Since inside the anchor's L1 window is
@@ -85,7 +93,11 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 	if err != nil {
 		return Page[T]{}, err
 	}
-	page, by, err := c.answer(ctx, q, scopes)
+	ask := c.answer
+	if q.Text != "" {
+		ask = c.queryText
+	}
+	page, by, err := ask(ctx, q, scopes)
 	if err == nil {
 		c.countQuery(scopes, by)
 	}
@@ -96,6 +108,9 @@ func (c *Collection[T]) Query(ctx context.Context, q Query[T]) (Page[T], error) 
 func (c *Collection[T]) Stored(ctx context.Context, q Query[T]) (Page[T], error) {
 	if q.Offset < 0 || q.Limit < 0 {
 		return Page[T]{}, fmt.Errorf("collection %s: offset and limit cannot be negative", c.opts.Namespace)
+	}
+	if q.Text != "" {
+		return Page[T]{}, fmt.Errorf("collection %s: Stored does not search text", c.opts.Namespace)
 	}
 	q.stored = true
 	return c.residentQuery(ctx, q)
@@ -200,6 +215,9 @@ func (c *Collection[T]) residentQuery(ctx context.Context, q Query[T]) (Page[T],
 func (c *Collection[T]) Counts(ctx context.Context, q Query[T], index string) (map[string]int, error) {
 	if !c.indexes.has(index) {
 		return nil, fmt.Errorf("collection %s: no index %q", c.opts.Namespace, index)
+	}
+	if q.Text != "" {
+		return nil, fmt.Errorf("collection %s: Counts does not search text", c.opts.Namespace)
 	}
 	scopes, err := c.queryScopes(ctx, q)
 	if err != nil {

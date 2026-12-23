@@ -82,6 +82,8 @@ type Options[T any] struct {
 	Equal func(T, T) bool
 	// Indexes add derived indexes to the ones `index:` tags declare.
 	Indexes []Index[T]
+	// Text declares what Query.Text searches, and how.
+	Text TextOptions[T]
 	// ChangeRetention is how many changelog events L2 keeps.
 	ChangeRetention int
 	// Memory bounds the L1 value cache.
@@ -126,6 +128,9 @@ type Options[T any] struct {
 	// SourceChanged reads every record of the scope changed since a
 	// watermark in one scan. It warms and fully refreshes L0.
 	SourceChanged SourceChanged[T]
+	// SourceAll reads a whole scope. It populates and reconciles a finite
+	// catalog kept with Prewarm.All.
+	SourceAll SourceAll[T]
 	// QuerySource answers a Query that L0 does not cover, with Limit and
 	// Offset pushed down; its rows are returned, not stored. It requires
 	// Prewarm.
@@ -178,6 +183,9 @@ func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	indexes, err := buildIndexes(opts.Indexes, opts.Expiry)
 	if err == nil && opts.Ref != nil {
 		err = indexes.declareRefs(opts.Ref)
+	}
+	if err == nil {
+		err = indexes.declareText(opts.Text)
 	}
 	if err != nil {
 		return nil, err
@@ -292,6 +300,8 @@ func (o Options[T]) validatePrewarm(ranked bool) error {
 	}
 	enabled := o.Prewarm.enabled()
 	switch {
+	case o.SourceAll != nil && !o.Prewarm.All:
+		return fmt.Errorf("collection %s: SourceAll populates a complete scope, which needs Prewarm.All", o.Namespace)
 	case o.Prewarm.All && o.QuerySource != nil:
 		return fmt.Errorf("collection %s: prewarm All cannot be combined with QuerySource", o.Namespace)
 	case enabled && !o.Prewarm.All && !ranked:
@@ -462,6 +472,11 @@ func (c *Collection[T]) Close(ctx context.Context) error {
 	}
 	if c.writeBack != nil {
 		errs = append(errs, c.writeBack.close(ctx))
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, st := range c.scopes {
+		errs = append(errs, st.closeText())
 	}
 	return errors.Join(errs...)
 }
