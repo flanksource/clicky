@@ -9,6 +9,11 @@ import (
 func (c *Collection[T]) loadComplete(ctx context.Context, scope string) (map[string]member, error) {
 	finish := measureWithCounters(ctx, "collection.prewarm")
 	start := c.now()
+	if c.opts.SourceAll != nil {
+		if err := c.populate(ctx, scope); err != nil {
+			return nil, err
+		}
+	}
 	w := c.startWarmScope(scope)
 	ids, err := c.store.ZRevRange(ctx, c.membersKey(scope), 0, -1)
 	if err != nil {

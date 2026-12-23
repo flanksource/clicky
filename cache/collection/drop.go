@@ -83,7 +83,7 @@ func (c *Collection[T]) detachScope(ctx context.Context, scope string) ([]string
 		return nil, fmt.Errorf("collection %s: list scope %q: %w", c.opts.Namespace, scope, err)
 	}
 	keys := []string{c.membersKey(scope), c.refKey(scope), c.snapshotKey(scope, ""), c.snapshotKey(scope, ":cursor"),
-		c.snapshotKey(scope, ":writer"), c.refreshLeaseKey(scope), c.watermarkKey(scope)}
+		c.snapshotKey(scope, ":writer"), c.refreshLeaseKey(scope), c.watermarkKey(scope), c.completeKey(scope)}
 	if c.tracksViews() {
 		keys = append(keys, c.accessKey(scope))
 	}
@@ -209,8 +209,14 @@ func (c *Collection[T]) unloadScope(ctx context.Context, scope string) error {
 		w.cancel()
 		delete(c.warm, scope)
 	}
+	forgotten := c.scopes[scope]
 	delete(c.scopes, scope)
 	c.mu.Unlock()
+	if forgotten != nil {
+		if err := forgotten.closeText(); err != nil {
+			return err
+		}
+	}
 	prefix := c.key("r", Key{Scope: scope})
 	c.clearRefreshScope(scope)
 	var keys []string

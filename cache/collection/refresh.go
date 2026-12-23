@@ -362,15 +362,17 @@ func (c *Collection[T]) holdLease(ctx context.Context, key string) (bool, error)
 
 // releaseLeases frees the refresh leases this process holds.
 func (c *Collection[T]) releaseLeases(ctx context.Context, scopes []string) error {
-	token := []byte(c.loops.token)
 	var errs []error
 	for _, scope := range scopes {
-		key := c.refreshLeaseKey(scope)
-		_, err := c.opts.Store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{{Key: key, Value: token}},
-			Writes: []cache.Write{{Key: key, Delete: true}}})
-		errs = append(errs, err)
+		errs = append(errs, c.releaseLease(ctx, c.refreshLeaseKey(scope)))
 	}
 	return errors.Join(errs...)
+}
+
+func (c *Collection[T]) releaseLease(ctx context.Context, key string) error {
+	_, err := c.opts.Store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{{Key: key, Value: []byte(c.loops.token)}},
+		Writes: []cache.Write{{Key: key, Delete: true}}})
+	return err
 }
 
 func leaseToken() (string, error) {

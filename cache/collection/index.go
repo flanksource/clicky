@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/flanksource/clicky/cache/collection/textindex"
 )
 
 // Index is a derived index: Values are the strings a record is filed under,
@@ -42,6 +44,8 @@ type indexSet[T any] struct {
 	sort     *Index[T]
 	anchor   *Anchor[T]
 	ref      *Reference[T]
+	text     []TextField[T]
+	adapters []textindex.Adapter
 	// sortPath and refPath are the struct fields tags declared them on.
 	sortPath, refPath []int
 	hash              string
@@ -83,7 +87,7 @@ func buildIndexes[T any](explicit []Index[T], expiry *Anchor[T]) (indexSet[T], e
 			set.equality = append(set.equality, index)
 		}
 	}
-	set.sortPath = tags.sortPath
+	set.sortPath, set.text = tags.sortPath, tags.text
 	if err := set.declareRefs(tags.refs...); err != nil {
 		return indexSet[T]{}, err
 	}
@@ -127,6 +131,9 @@ func (s indexSet[T]) schemaHash() string {
 	if s.ref != nil {
 		parts = append(parts, "ref:"+s.ref.name)
 	}
+	for _, field := range s.text {
+		parts = append(parts, fmt.Sprintf("text:%s@%s,%t,%t", field.Name, field.Version, field.Title, field.Whole))
+	}
 	slices.Sort(parts)
 	parts = append(parts, reflect.TypeFor[T]().String())
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
@@ -166,16 +173,17 @@ func (s indexSet[T]) has(name string) bool {
 	return slices.ContainsFunc(s.equality, func(index Index[T]) bool { return index.Name == name })
 }
 
-// tagged is what a record type's `index:` and `cache:` tags declare.
+// tagged is what a record type's `index:`, `cache:` and `search:` tags declare.
 type tagged[T any] struct {
 	indexes  []Index[T]
 	anchors  []*Anchor[T]
 	refs     []*Reference[T]
+	text     []TextField[T]
 	sortPath []int
 }
 
-// taggedFields reads the indexes `index:` tags declare and the expiry anchors
-// and ref `cache:` tags declare.
+// taggedFields reads the indexes `index:` tags declare, the expiry anchors
+// and ref `cache:` tags declare and the texts `search:` tags declare.
 func taggedFields[T any]() (tagged[T], error) {
 	root := reflect.TypeFor[T]()
 	for root.Kind() == reflect.Pointer {
@@ -191,6 +199,14 @@ func taggedFields[T any]() (tagged[T], error) {
 		}
 		indexSpec, indexed := field.Tag.Lookup(indexTag)
 		cacheSpec, cached := field.Tag.Lookup(cacheTag)
+		searchSpec, searched := field.Tag.Lookup(searchTag)
+		if searched {
+			text, err := tagText[T](field, path, searchSpec)
+			if err != nil {
+				return true, err
+			}
+			out.text = append(out.text, text)
+		}
 		if indexed {
 			index, err := tagIndex[T](field, path, indexSpec)
 			if err != nil {
@@ -213,7 +229,7 @@ func taggedFields[T any]() (tagged[T], error) {
 				out.refs = append(out.refs, ref)
 			}
 		}
-		return indexed || cached, nil
+		return indexed || cached || searched, nil
 	})
 	return out, err
 }
@@ -268,6 +284,16 @@ func tagIndex[T any](field reflect.StructField, path []int, tag string) (Index[T
 		return Index[T]{}, fmt.Errorf("collection: multi index %q on field %s needs a slice", name, field.Name)
 	}
 	return Index[T]{Name: name, Values: func(value T) []string { return filedValues(read(value), multi) }}, nil
+}
+
+func tagText[T any](field reflect.StructField, path []int, tag string) (TextField[T], error) {
+	if tag != "title" && tag != "text" {
+		return TextField[T]{}, fmt.Errorf("collection: field %s has search tag %q, not title or text", field.Name, tag)
+	}
+	return TextField[T]{Name: jsonName(field), Title: tag == "title", Value: func(value T) string {
+		text, _ := filedString(fieldAt(reflect.ValueOf(value), path))
+		return text
+	}}, nil
 }
 
 func jsonName(field reflect.StructField) string {

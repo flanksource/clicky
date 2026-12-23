@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/cache"
+	"github.com/flanksource/clicky/cache/collection/textindex"
 	"github.com/flanksource/clicky/cache/memory"
 )
 
@@ -18,6 +19,7 @@ type member struct {
 	Revision uint64              `json:"revision"`
 	Values   map[string][]string `json:"values,omitempty"`
 	Sort     float64             `json:"sort,omitempty"`
+	Text     []textindex.Field   `json:"text,omitempty"`
 	// Anchor is the record's expiry anchor in unix milliseconds.
 	Anchor int64 `json:"anchor,omitempty"`
 	// LastRef is the record's last_ref in unix milliseconds: the later of its
@@ -29,13 +31,16 @@ type member struct {
 // rest. While a load runs, the changes the follower or a writer sees are
 // queued in pending and re-read once the load installs.
 type scopeState struct {
-	publish  sync.Mutex
-	load     sync.Mutex
-	mu       sync.RWMutex
-	loaded   bool
-	loading  bool
-	members  map[string]member
-	postings map[string]map[string]map[string]struct{}
+	publish sync.Mutex
+	// reconcile serializes this process's reconciles of the scope.
+	reconcile sync.Mutex
+	load      sync.Mutex
+	mu        sync.RWMutex
+	loaded    bool
+	loading   bool
+	text      *scopeText
+	members   map[string]member
+	postings  map[string]map[string]map[string]struct{}
 	// pending are the ids changed while loading, by the revision a change
 	// named ("" when it must be re-read whatever is held).
 	pending map[string]string
@@ -87,11 +92,15 @@ func (c *Collection[T]) ensure(ctx context.Context, name string) (*scopeState, e
 	st.loading, st.pending = true, map[string]string{}
 	st.mu.Unlock()
 	loaded, err := c.loadMembers(ctx, name)
+	var text *scopeText
+	if err == nil {
+		text, err = c.openText(name)
+	}
 	st.mu.Lock()
 	pending := st.pending
 	st.loading, st.pending = false, nil
 	if err == nil {
-		st.install(loaded.members)
+		st.install(loaded.members, text)
 	}
 	st.mu.Unlock()
 	if err != nil {
@@ -253,7 +262,7 @@ func (c *Collection[T]) readScope(ctx context.Context, scope string, ids []strin
 }
 
 func (c *Collection[T]) member(value T, revision uint64) member {
-	m := member{Revision: revision, Values: c.indexes.values(value), Sort: c.indexes.score(value), LastRef: c.refAt(value)}
+	m := member{Revision: revision, Values: c.indexes.values(value), Sort: c.indexes.score(value), Text: c.indexes.textOf(value), LastRef: c.refAt(value)}
 	if a := c.indexes.anchor; a != nil {
 		m.Anchor = a.at(value).UnixMilli()
 	}
@@ -312,15 +321,27 @@ func changedIDs(scope string, change cache.Change) ([]string, error) {
 	return []string{k.ID}, nil
 }
 
-func (st *scopeState) install(members map[string]member) {
-	st.loaded, st.members, st.postings = true, map[string]member{}, map[string]map[string]map[string]struct{}{}
+func (st *scopeState) install(members map[string]member, text *scopeText) {
+	st.loaded, st.members, st.postings, st.text = true, map[string]member{}, map[string]map[string]map[string]struct{}{}, text
 	for id, m := range members {
-		st.put(id, m)
+		st.file(id, m)
 	}
+	st.text.install(members)
 }
 
 func (st *scopeState) put(id string, m member) {
-	st.drop(id)
+	st.unfile(id)
+	st.file(id, m)
+	st.text.put(id, m)
+}
+
+func (st *scopeState) drop(id string) {
+	if st.unfile(id) {
+		st.text.drop(id)
+	}
+}
+
+func (st *scopeState) file(id string, m member) {
 	st.members[id] = m
 	for index, values := range m.Values {
 		byValue := st.postings[index]
@@ -337,10 +358,10 @@ func (st *scopeState) put(id string, m member) {
 	}
 }
 
-func (st *scopeState) drop(id string) {
+func (st *scopeState) unfile(id string) bool {
 	old, ok := st.members[id]
 	if !ok {
-		return
+		return false
 	}
 	delete(st.members, id)
 	for index, values := range old.Values {
@@ -351,6 +372,7 @@ func (st *scopeState) drop(id string) {
 			}
 		}
 	}
+	return true
 }
 
 // index files a record in its scope's index when the scope is loaded, and
@@ -409,8 +431,14 @@ func (c *Collection[T]) indexedRevision(k Key) (revision uint64, indexed, loaded
 func (c *Collection[T]) unload(ctx context.Context) error {
 	c.dropWarm()
 	c.mu.Lock()
+	forgotten := c.scopes
 	c.scopes = map[string]*scopeState{}
 	c.mu.Unlock()
+	for _, st := range forgotten {
+		if err := st.closeText(); err != nil {
+			return err
+		}
+	}
 	for e, err := range c.values.Range(ctx, memory.RangeRequest{Prefix: "{" + c.opts.Namespace + "}:r:"}) {
 		if err != nil {
 			return err
