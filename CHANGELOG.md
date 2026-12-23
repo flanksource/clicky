@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.132](https://github.com/flanksource/clicky/compare/v1.21.131...v1.21.132) (2026-12-23)
+
+
+### ♻️ Code Refactoring
+
+* **task:** extract pty dimension clamping into helper and test edge cases ([68337c5](https://github.com/flanksource/clicky/commit/68337c5759e3df9c87f29913599782116ef9100d))
+
+
+### ✅ Tests
+
+* **exec:** allow for Linux's process start time precision ([93c0782](https://github.com/flanksource/clicky/commit/93c0782dea4a3f445cd99abf5d31bc5dd7dda562))
+
+
+### ✨ Features
+
+* **celscript:** let tool calls run a CEL Script over the full result ([9ac7c2d](https://github.com/flanksource/clicky/commit/9ac7c2d57dbc829a79b731a0630d029716a85ed8))
+
+
+### 🐛 Bug Fixes
+
+* **cache/collection:** keep a rival's record when CreateMissing races its creation ([b9b4445](https://github.com/flanksource/clicky/commit/b9b44456d2b37953a90e0c9c100e495d44c0cf66))
+* **celscript:** reject a first page that ignored the requested offset ([1fa7ae4](https://github.com/flanksource/clicky/commit/1fa7ae4d96c20ed3a5bf41ca84a34aed33ababf8))
+* **release:** let make tidy recreate a missing nested go.sum ([d7758e6](https://github.com/flanksource/clicky/commit/d7758e6c9927f1106d36c87086da920607fb5796))
+* **release:** tidy cache/swr and check nested modules on pull requests ([7ab1c86](https://github.com/flanksource/clicky/commit/7ab1c866aa3ea0f0998a233b9f9c5afd9a03906b))
+* **task:** fix live output terminal detection and clamp terminal size ([00e8701](https://github.com/flanksource/clicky/commit/00e8701bf6f09e1e141dd244c5cc75b20d514ac4))
+* **task:** stop live task display flicker and stdout corruption ([d93b933](https://github.com/flanksource/clicky/commit/d93b933a61382f44803955487cd17da29cf38842))
+
+
+### 📦 Build System
+
+* include the telltale module in make tidy ([65eb450](https://github.com/flanksource/clicky/commit/65eb45043fef29c323f256f2d9ad8cf8f6f1f85a))
+* **cache/swr:** move the workspace to go 1.27.5 ([7364e81](https://github.com/flanksource/clicky/commit/7364e816e2dd2ac3c6bdab3cf57682920bfba07e))
+
+
+### 🔧 Maintenance
+
+* **deps:** bump gomplate to v4.0.15 and keep Kubernetes filter functions ([1b8f8cc](https://github.com/flanksource/clicky/commit/1b8f8cc2c3990a2f98caf2487610c1e1e153133e))
+
 ## [1.21.131](https://github.com/flanksource/clicky/compare/v1.21.130...v1.21.131) (2026-12-21)
 
 
