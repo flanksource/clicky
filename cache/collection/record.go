@@ -358,7 +358,8 @@ func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error
 				return false, fmt.Errorf("%w: %s/%s", ErrNotFound, k.Scope, k.ID)
 			}
 			// A deleted record leaves its revision as a tombstone; the create
-			// must guard on it, as Put does.
+			// must guard on it, as Put does. A rival may create the record
+			// before this read, so the write also requires it still absent.
 			if current.revision, err = c.revisionL2(ctx, k); err != nil {
 				return false, err
 			}
@@ -370,7 +371,7 @@ func (c *Collection[T]) Update(ctx context.Context, k Key, change func(*T) error
 		if moved, err := c.keyOf(value); err != nil || moved != k {
 			return false, errors.Join(err, fmt.Errorf("collection %s: update of %s/%s moved it to %s/%s", c.opts.Namespace, k.Scope, k.ID, moved.Scope, moved.ID))
 		}
-		out, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: current.revision})
+		out, err := c.writeL2(ctx, mutation[T]{key: k, value: &value, previous: current.revision, requireAbsent: !current.found})
 		if err != nil || !out.ok {
 			return out.ok, err
 		}

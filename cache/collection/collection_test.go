@@ -71,6 +71,21 @@ func (h *harness) open(opts ...func(*Options[run])) *Collection[run] {
 	return c
 }
 
+// rivalStore runs create once, just before the first read of key.
+type rivalStore struct {
+	cache.ChangeStore
+	key    string
+	create func()
+}
+
+func (s *rivalStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if create := s.create; key == s.key && create != nil {
+		s.create = nil
+		create()
+	}
+	return s.ChangeStore.Get(ctx, key)
+}
+
 func ids(rs []run) []string {
 	out := make([]string, 0, len(rs))
 	for _, r := range rs {
@@ -306,6 +321,29 @@ var _ = Describe("Collection", func() {
 		got, err := h.open().Get(ctx, Key{Scope: "dev", ID: "new"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(Equal(run{ID: "new", Environment: "dev", Count: 2 * each}))
+	})
+
+	It("keeps a rival's record created while CreateMissing found none", func() {
+		h := newHarness()
+		rival := h.open()
+		store := &rivalStore{ChangeStore: h.store, key: "{runs}:v:dev:new"}
+		h.store = store
+		c := h.open()
+		count := func(r *run) error {
+			r.ID, r.Environment = "new", "dev"
+			r.Count++
+			return nil
+		}
+		store.create = func() {
+			_, err := rival.Update(ctx, Key{Scope: "dev", ID: "new"}, count, CreateMissing())
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		got, err := c.Update(ctx, Key{Scope: "dev", ID: "new"}, count, CreateMissing())
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.create).To(BeNil(), "the rival wrote between the two reads")
+		Expect(got).To(Equal(run{ID: "new", Environment: "dev", Count: 2}))
 	})
 
 	It("re-creates a deleted record with CreateMissing over its tombstone", func() {
