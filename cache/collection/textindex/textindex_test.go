@@ -75,3 +75,15 @@ var _ = It("reads a whole field as one word", func() {
 	}
 	Expect(found).To(Equal(map[string]bool{"8f14e45f-ea1d": true, "8F14": true, "group 8f14": true, "%ea1d": true, "14": false, "ea1d": false}))
 })
+
+var _ = DescribeTable("Misspelled",
+	func(typed, held string, want bool) { Expect(textindex.Misspelled(typed, held)).To(Equal(want)) },
+	Entry("a letter missing", "comission", "commission", true),
+	Entry("letters swapped", "ivnoice", "invoice", true),
+	Entry("the word itself", "premium", "premium", true),
+	Entry("another word", "premium", "invoice", false),
+	Entry("a word too short to misspell", "txa", "tax", false),
+	Entry("a number", "1234", "1235", false),
+	Entry("nothing typed", "", "premium", false),
+	Entry("nothing held", "premium", "", false),
+)

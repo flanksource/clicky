@@ -204,13 +204,18 @@ func (m matcher) isNear(part, held string) bool {
 	key := [2]string{part, held}
 	near, known := m.near[key]
 	if !known {
-		near = misspelled(part, held)
+		near = Misspelled(part, held)
 		m.near[key] = near
 	}
 	return near
 }
 
-func misspelled(typed, held string) bool {
+// Misspelled reports whether typed is held but for the mistakes Approximate
+// allows; both are lowercase words.
+func Misspelled(typed, held string) bool {
+	if typed == "" || held == "" {
+		return false
+	}
 	a, b := []rune(typed), []rune(held)
 	edits := 0
 	switch {
