@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.133](https://github.com/flanksource/clicky/compare/v1.21.132...v1.21.133) (2026-12-23)
+
+
+### 📚 Documentation
+
+* **skills:** add a guide to CEL Scripts for tools ([0cead10](https://github.com/flanksource/clicky/commit/0cead10a50c61d014f186897f10bcc9081f430f5))
+
 ## [1.21.132](https://github.com/flanksource/clicky/compare/v1.21.131...v1.21.132) (2026-12-23)
 
 
