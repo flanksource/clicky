@@ -3,7 +3,7 @@ module github.com/flanksource/clicky/examples/uber_demo
 go 1.27.5
 
 require (
-	github.com/flanksource/clicky v1.21.136
+	github.com/flanksource/clicky v1.21.137
 	github.com/flanksource/commons v1.64.2
 	github.com/google/uuid v1.6.0
 	github.com/spf13/cobra v1.10.2

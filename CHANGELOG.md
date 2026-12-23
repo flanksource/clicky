@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.137](https://github.com/flanksource/clicky/compare/v1.21.136...v1.21.137) (2026-12-23)
+
+
+### ✨ Features
+
+* **task:** Track task activity and declared expected waits for stall detection ([9cbc6e8](https://github.com/flanksource/clicky/commit/9cbc6e81ee50c3dd18493e2b1252c4acb4d10a7f))
+
+
+### 🐛 Bug Fixes
+
+* **task:** fix stall watchdog activity tracking for task logging and status ([89b253e](https://github.com/flanksource/clicky/commit/89b253ee75f5ada919c21a1d1fe192e48d74f611))
+
 ## [1.21.136](https://github.com/flanksource/clicky/compare/v1.21.135...v1.21.136) (2026-12-23)
 
 
