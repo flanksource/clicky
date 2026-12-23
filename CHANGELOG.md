@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.135](https://github.com/flanksource/clicky/compare/v1.21.134...v1.21.135) (2026-12-23)
+
+
+### ⚡ Performance Improvements
+
+* **exec:** sample supervised processes from one process table read ([2d92d4e](https://github.com/flanksource/clicky/commit/2d92d4e96ad8ab659048116c9ab5be6ad0d0991a))
+* **process:** read open files and sockets without lsof ([10af692](https://github.com/flanksource/clicky/commit/10af692de98dfffc785682888bb0fc5a232dfaa1))
+
+
+### 🐛 Bug Fixes
+
+* **exec:** keep watching ports after a failed read ([92c50d0](https://github.com/flanksource/clicky/commit/92c50d05a3319fa9039ef3120f2b5774567034c7))
+
 ## [1.21.134](https://github.com/flanksource/clicky/compare/v1.21.133...v1.21.134) (2026-12-23)
 
 
