@@ -13,15 +13,23 @@
 #   submodules.sh tags <version>   print the tags to publish, failing unless each
 #                                  published module's pin is already v<version>
 #                                  (release-submodules job, on the release tag)
+#   submodules.sh check            fail if any pinned module is untidy against this
+#                                  checkout, as the release would (PR CI)
+#   submodules.sh tidy             tidy every pinned module against this checkout
+#                                  (make tidy)
 set -euo pipefail
 
-usage="usage: submodules.sh pin|tags <version>"
+usage="usage: submodules.sh pin|tags <version> | check | tidy"
 cmd=${1:?$usage}
-if [[ ! ${2:?$usage} =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-  echo "submodules.sh: version must be bare semver (e.g. 1.2.3), got '$2'" >&2
-  exit 2
-fi
-version=v$2
+case $cmd in
+  pin | tags)
+    if [[ ! ${2:?$usage} =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+      echo "submodules.sh: version must be bare semver (e.g. 1.2.3), got '$2'" >&2
+      exit 2
+    fi
+    version=v$2
+    ;;
+esac
 root=github.com/flanksource/clicky
 
 top=$(git rev-parse --show-toplevel)
@@ -80,14 +88,36 @@ pin() {
   # module tidy instead of failing the next unrelated PR.
   for i in "${pinned[@]}"; do
     echo "go mod tidy -diff: ${dirs[$i]}"
+    tidy_pinned "$i" -diff
+  done
+}
+
+check() {
+  local i untidy=()
+  for i in "${pinned[@]}"; do
+    echo "go mod tidy -diff: ${dirs[$i]}"
+    tidy_pinned "$i" -diff || untidy+=("${dirs[$i]}")
+  done
+  if [ ${#untidy[@]} -gt 0 ]; then
+    echo "::error::not tidy, which would fail the next release: ${untidy[*]}; run 'make tidy' and commit the result" >&2
+    exit 1
+  fi
+}
+
+tidy() {
+  local i
+  for i in "${pinned[@]}"; do
+    echo "go mod tidy: ${dirs[$i]}"
     tidy_pinned "$i"
   done
 }
 
+# tidy_pinned <index> [-diff]: with -diff, report instead of writing.
 tidy_pinned() (
   local i=$1 scratch snapshot
+  shift
   if printf '%s' "${jsons[$i]}" | jq -e --arg p "$root" 'any(.Replace[]?; .Old.Path == $p)' >/dev/null; then
-    GOWORK=off go -C "${dirs[$i]}" mod tidy -diff
+    GOWORK=off go -C "${dirs[$i]}" mod tidy "$@"
     return
   fi
   # The root tag does not exist during preparation. Resolve this checkout using
@@ -99,7 +129,12 @@ tidy_pinned() (
   cp "${dirs[$i]}/go.mod" "$snapshot"
   cp "${dirs[$i]}/go.sum" "$scratch/go.sum"
   GOWORK=off go -C "${dirs[$i]}" mod edit -modfile="$snapshot" -replace="$root=$top"
-  GOWORK=off go -C "${dirs[$i]}" mod tidy -diff -modfile="$snapshot"
+  GOWORK=off go -C "${dirs[$i]}" mod tidy "$@" -modfile="$snapshot" || return
+  if [ $# -eq 0 ]; then
+    go mod edit -dropreplace="$root" "$snapshot"
+    cp "$snapshot" "${dirs[$i]}/go.mod"
+    cp "$scratch/go.sum" "${dirs[$i]}/go.sum"
+  fi
 )
 
 tags() {
@@ -117,6 +152,8 @@ tags() {
 case $cmd in
   pin) pin ;;
   tags) tags ;;
+  check) check ;;
+  tidy) tidy ;;
   *)
     echo "$usage" >&2
     exit 2

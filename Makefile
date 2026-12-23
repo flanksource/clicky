@@ -110,15 +110,12 @@ $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)/golangci-lint:
 
 
 # Go module directories (each has its own go.mod)
-GO_MODULES := . aichat cache/swr telltale valkey examples examples/enitity examples/uber_demo
-
-# Run go mod tidy in every module
+# Run go mod tidy in every module. The nested ones are tidied against this
+# checkout, the way the release checks them, not against the last published tag.
 .PHONY: tidy
 tidy:
-	@for dir in $(GO_MODULES); do \
-		echo "go mod tidy: $$dir"; \
-		(cd $$dir && go mod tidy) || exit 1; \
-	done
+	go mod tidy
+	@bash .github/scripts/submodules.sh tidy
 
 # Format code and tidy all modules
 .PHONY: fmt
