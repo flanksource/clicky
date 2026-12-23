@@ -73,8 +73,20 @@ var _ = Describe("ReadUsage", func() {
 		self, _ := listed.Get(os.Getpid())
 		Expect(usage.CPUTime).To(And(BeNumerically(">", 100*time.Millisecond), BeNumerically("~", self.CPUTime, 500*time.Millisecond)))
 		Expect(float64(usage.RSSBytes)).To(BeNumerically("~", float64(self.RSSBytes), float64(self.RSSBytes)/4))
-		Expect(usage.State).To(Equal("running"))
 	})
+
+	DescribeTable("tells a busy process from an idle one", func(script, state string) {
+		cmd := exec.Command("sh", "-c", script)
+		Expect(cmd.Start()).To(Succeed())
+		DeferCleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		Eventually(func() (string, error) {
+			usage, err := ReadUsage(context.Background(), cmd.Process.Pid)
+			return usage.State, err
+		}, 5*time.Second, 20*time.Millisecond).Should(Equal(state))
+	},
+		Entry("busy", "while :; do :; done", "running"),
+		Entry("idle", "exec sleep 30", "sleep"),
+	)
 
 	It("fails for a process that is gone, rather than reading zero", func() {
 		cmd := exec.Command("true")
