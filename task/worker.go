@@ -295,7 +295,7 @@ func (w *worker) executeWithRetry(task *Task) {
 				task.flanksourceCtx.Context = next
 				task.ctx = task.flanksourceCtx
 				task.mu.Unlock()
-				task.getBufferedLogger().Warnf("Attempt %d failed, retrying: %v", task.retryCount, err)
+				task.Warnf("Attempt %d failed, retrying: %v", task.retryCount, err)
 				continue
 			}
 			if task.ctx.Err() != nil {

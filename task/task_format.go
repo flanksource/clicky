@@ -67,9 +67,11 @@ func (t *Task) Fatalf(format string, args ...interface{}) {
 	t.markLogForStreaming()
 }
 
-// WithValues returns a logger with additional key-value pairs (implements Logger interface)
-func (t *Task) WithValues(keysAndValues ...interface{}) logger.Logger {
-	return t.getBufferedLogger().WithValues(keysAndValues...)
+// WithValues returns the task itself (implements Logger interface - noop). The
+// buffered logger ignores values and names, and returning it instead would
+// skip markLogForStreaming.
+func (t *Task) WithValues(_ ...interface{}) logger.Logger {
+	return t
 }
 
 // IsTraceEnabled checks if trace level is enabled (implements Logger interface)
@@ -112,29 +114,35 @@ func (t *Task) SetMinLogLevel(level any) {
 	t.getBufferedLogger().SetMinLogLevel(level)
 }
 
-// V returns a verbose logger (implements Logger interface)
+// V returns a verbose logger (implements Logger interface). Like Debugf and
+// Tracef, levels above Info stay batched and do not count as activity.
 func (t *Task) V(level any) logger.Verbose {
-	return t.getBufferedLogger().V(level)
+	parsed := logger.ParseLevel(t, level)
+	verbose := t.getBufferedLogger().V(parsed)
+	if parsed > logger.Info {
+		return verbose
+	}
+	return taskVerbose{Verbose: verbose, task: t}
 }
 
-// WithV returns a logger with verbosity level (implements Logger interface)
-func (t *Task) WithV(level any) logger.Logger {
-	return t.getBufferedLogger().WithV(level)
+// WithV returns the task itself (implements Logger interface - noop)
+func (t *Task) WithV(_ any) logger.Logger {
+	return t
 }
 
-// Named returns a named logger (implements Logger interface - noop)
-func (t *Task) Named(name string) logger.Logger {
-	return t.getBufferedLogger().Named(name)
+// Named returns the task itself (implements Logger interface - noop)
+func (t *Task) Named(_ string) logger.Logger {
+	return t
 }
 
-// WithoutName returns a logger without name (implements Logger interface - noop)
+// WithoutName returns the task itself (implements Logger interface - noop)
 func (t *Task) WithoutName() logger.Logger {
-	return t.getBufferedLogger().WithoutName()
+	return t
 }
 
-// WithSkipReportLevel returns a logger with skip report level (implements Logger interface - noop)
-func (t *Task) WithSkipReportLevel(i int) logger.Logger {
-	return t.getBufferedLogger().WithSkipReportLevel(i)
+// WithSkipReportLevel returns the task itself (implements Logger interface - noop)
+func (t *Task) WithSkipReportLevel(_ int) logger.Logger {
+	return t
 }
 
 // GetSlogLogger returns the slog logger (implements Logger interface - unsupported)

@@ -70,7 +70,9 @@ type Task struct {
 	prompt      string
 	identity    string // Unique identifier for task deduplication
 
-	observedStatus Status // last status delivered to task observers
+	observedStatus    Status // last status delivered to task observers
+	activityStatus    Status // last status counted as activity; guarded by mu
+	activityCompleted bool   // completion already counted as activity; guarded by mu
 
 	// 4-byte types
 	progress        int
@@ -385,8 +387,7 @@ func (t *Task) Failed() *Task {
 
 // FailedWithError marks the task as failed with an error
 func (t *Task) FailedWithError(err error) (*Task, error) {
-	// Log to bufferedLogger
-	t.getBufferedLogger().Errorf("%s", err.Error())
+	t.Errorf("%s", err.Error())
 
 	t.SetStatus(StatusFailed)
 	return nil, nil
@@ -433,7 +434,11 @@ func (t *Task) IsOk() bool {
 func (t *Task) Status() Status {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.statusLocked()
+}
 
+// statusLocked is Status for a caller that holds t.mu.
+func (t *Task) statusLocked() Status {
 	if t.completed.Load() && t.status != StatusCancelled {
 		health, ok := t.result.(HealthMixin)
 		if !ok {

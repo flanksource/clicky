@@ -64,10 +64,24 @@ func ObserveTasks(deliver func(TaskEvent)) (release func()) {
 	}
 }
 
+// markStatusActivity counts a status change or the task's completion as
+// activity. Setting the same status again is not: a hung task could do that
+// forever. It must be called without t.mu held.
+func (t *Task) markStatusActivity() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	status, completed := t.statusLocked(), t.completed.Load()
+	if status == t.activityStatus && completed == t.activityCompleted {
+		return
+	}
+	t.activityStatus, t.activityCompleted = status, completed
+	markActivity()
+}
+
 // publishStatus delivers a status event when the task's status differs from
 // the last one published. It must be called without t.mu held.
 func (t *Task) publishStatus() {
-	markActivity()
+	t.markStatusActivity()
 	if taskObservers.count.Load() == 0 {
 		return
 	}

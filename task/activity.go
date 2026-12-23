@@ -3,24 +3,31 @@ package task
 import (
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-// lastActivity is the UnixNano time a task last changed visibly in this
-// process. A stall watchdog reads it to tell a hung run from a busy one.
-var lastActivity atomic.Int64
+// lastActivity is when a task last changed visibly in this process. A stall
+// watchdog reads it to tell a hung run from a busy one.
+var lastActivity struct {
+	mu sync.Mutex
+	at time.Time
+}
 
-func markActivity() { lastActivity.Store(time.Now().UnixNano()) }
+// markActivity reads the clock under the lock, so concurrent callers cannot
+// replace a newer time with an older one.
+func markActivity() {
+	lastActivity.mu.Lock()
+	defer lastActivity.mu.Unlock()
+	lastActivity.at = time.Now()
+}
 
-// LastActivity is when any task in the process last changed status, progress
-// or description, or logged at Info or above; zero before the first change.
+// LastActivity is when any task in the process last changed status, completed,
+// updated its progress or description, or logged at Info or above; zero before
+// the first change.
 func LastActivity() time.Time {
-	nanos := lastActivity.Load()
-	if nanos == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, nanos)
+	lastActivity.mu.Lock()
+	defer lastActivity.mu.Unlock()
+	return lastActivity.at
 }
 
 // ExpectedWait is idle time declared on purpose, such as polling a readiness
@@ -49,8 +56,10 @@ func ExpectWait(reason string, until time.Time) (done func()) {
 	return func() {
 		once.Do(func() {
 			expectedWaits.mu.Lock()
+			defer expectedWaits.mu.Unlock()
 			delete(expectedWaits.waits, id)
-			expectedWaits.mu.Unlock()
+			// Marked under the lock: whoever sees the wait gone also sees the
+			// activity that ended it.
 			markActivity()
 		})
 	}

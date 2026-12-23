@@ -413,6 +413,7 @@ func (tm *Manager) newTask(name string, opts ...Option) *Task {
 		name:           name,
 		id:             uuid.NewString(),
 		status:         StatusPending,
+		activityStatus: StatusPending,
 		manager:        tm,
 		cancel:         cancel,
 		ctx:            flanksourceCtx,
