@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,6 +220,22 @@ var _ = Describe("SupervisedProcess", func() {
 
 			Eventually(s.Ports, 2*time.Second, 20*time.Millisecond).Should(Equal([]int{4321}))
 			Expect(s.Status()).To(Equal(StatusRunning))
+		})
+
+		It("keeps watching after a failed read, and still finds the port", func() {
+			s, proc, gen := startWatched()
+			var failed atomic.Bool
+			detect := func(int32) ([]int, error) {
+				if s.Status() != StatusRunning {
+					failed.Store(true)
+					return nil, errors.New("process table unavailable")
+				}
+				return []int{4321}, nil
+			}
+			go s.watchPorts(proc, gen, detect, nil)
+
+			Eventually(s.Ports, 2*time.Second, 20*time.Millisecond).Should(Equal([]int{4321}))
+			Expect(failed.Load()).To(BeTrue())
 		})
 
 		It("promotes a port-less process to running after the grace, not the full window", func() {

@@ -363,6 +363,7 @@ func (s *SupervisedProcess) watchPorts(proc *Process, gen int, detect portDetect
 	start := time.Now()
 	waitingSince := start
 	fastUntil := start.Add(portFastWindow)
+	failing := false
 	for {
 		s.mu.RLock()
 		current := s.gen == gen && s.current == proc && !s.stopping
@@ -373,11 +374,12 @@ func (s *SupervisedProcess) watchPorts(proc *Process, gen int, detect portDetect
 		}
 
 		ports, err := detect(int32(pid))
-		if err != nil {
+		// A failed read is no ports seen this time: the next may succeed, and the
+		// grace still promotes a run that cannot be inspected at all.
+		if err != nil && !failing {
 			log.Warnf("detect ports for %s: %v", s.Name(), err)
-			s.promoteIfStarting(gen, proc)
-			return
 		}
+		failing = err != nil
 		compiling := false
 		if status != StatusRunning && len(ports) == 0 && detectCompile != nil {
 			if active, err := detectCompile(int32(pid)); err != nil {
@@ -427,18 +429,6 @@ func (s *SupervisedProcess) watchPorts(proc *Process, gen int, detect portDetect
 		case <-done:
 			return
 		}
-	}
-}
-
-// promoteIfStarting flips a startup-phase current run to "running" — used when
-// port detection can't continue so a known server isn't left
-// wedged in "starting" or "compiling". The gen/proc guard ignores a stale prior
-// run.
-func (s *SupervisedProcess) promoteIfStarting(gen int, proc *Process) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.gen == gen && s.current == proc && (s.status == StatusStarting || s.status == StatusCompiling) {
-		s.status = StatusRunning
 	}
 }
 
