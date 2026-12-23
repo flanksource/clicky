@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -45,7 +46,14 @@ func detectCompilers(root int32) (bool, error) {
 			firstErr = err
 		}
 	}
-	for _, pid := range collectPids(root) {
+	processes, err := collectProcesses(root)
+	if err != nil {
+		return false, err
+	}
+	if len(processes) == 0 {
+		return false, fmt.Errorf("process %d is not running", root)
+	}
+	for _, pid := range processPids(processes) {
 		proc, err := gops.NewProcess(pid)
 		if err != nil {
 			noteErr(err)

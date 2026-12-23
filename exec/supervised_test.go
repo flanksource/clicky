@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -57,15 +58,51 @@ var _ = Describe("SupervisedProcess", func() {
 				return len(strings.Fields(string(data)))
 			}, 3*time.Second, 50*time.Millisecond).Should(Equal(2))
 
-			if len(collectPids(int32(s.Pid()))) < 3 {
-				Skip("process-group enumeration is unavailable in this environment")
-			}
+			processes, err := collectProcesses(int32(s.Pid()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(len(processes)).To(BeNumerically(">=", 3))
 			Eventually(func() int { return len(s.Tree()) }, 5*time.Second, 100*time.Millisecond).
 				Should(BeNumerically(">=", 3))
 			for _, n := range s.Tree() {
 				Expect(n.PID).To(BeNumerically(">", 0))
 				Expect(n.RSSBytes).To(BeNumerically(">", uint64(0)))
 			}
+		})
+	})
+
+	Describe("collectProcesses", func() {
+		It("finds a descendant that left the group and a member that left the tree", func() {
+			dir := GinkgoT().TempDir()
+			left, orphan := filepath.Join(dir, "left"), filepath.Join(dir, "orphan")
+			// set -m gives a background job its own group; the subshell that
+			// starts the orphan exits, so it reparents but keeps the group.
+			script := fmt.Sprintf("(sleep 300 & echo $! > %s); set -m; sleep 300 & echo $! > %s; wait", shellQuote(orphan), shellQuote(left))
+			s := NewExec(script).WithProcessGroup().Supervise(SuperviseOptions{Limits: fast})
+			s.Start()
+			DeferCleanup(s.Stop)
+			var pids []int
+			Eventually(func() int {
+				pids = nil
+				for _, path := range []string{left, orphan} {
+					data, err := os.ReadFile(path)
+					if err != nil {
+						continue
+					}
+					var pid int
+					if _, err := fmt.Sscan(string(data), &pid); err == nil {
+						pids = append(pids, pid)
+					}
+				}
+				return len(pids)
+			}, 5*time.Second, 50*time.Millisecond).Should(Equal(2))
+			DeferCleanup(func() { _ = syscall.Kill(pids[0], syscall.SIGKILL) })
+
+			processes, err := collectProcesses(int32(s.Pid()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(processes).To(ContainElements(
+				And(HaveField("PID", pids[0]), HaveField("PGID", pids[0]), HaveField("PPID", s.Pid())),
+				And(HaveField("PID", pids[1]), HaveField("PGID", s.Pid()), HaveField("PPID", Not(Equal(s.Pid())))),
+			))
 		})
 	})
 
