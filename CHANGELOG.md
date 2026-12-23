@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.138](https://github.com/flanksource/clicky/compare/v1.21.137...v1.21.138) (2026-12-23)
+
+
+### 🔧 Maintenance
+
+* **deps:** bump postcss-selector-parser ([edb66bd](https://github.com/flanksource/clicky/commit/edb66bd6f5cc35dea4da4ceb5def1d7420fe7816))
+
 ## [1.21.137](https://github.com/flanksource/clicky/compare/v1.21.136...v1.21.137) (2026-12-23)
 
 
