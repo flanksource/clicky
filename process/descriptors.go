@@ -1,25 +1,46 @@
 package process
 
 import (
-	"bufio"
-	"bytes"
 	"context"
+	"net/netip"
 	"strconv"
-	"strings"
 )
 
-// Descriptor is one file a process holds open, as lsof reports it: a regular
+// What a descriptor was opened for, in lsof's letters.
+const (
+	AccessRead      = "r"
+	AccessWrite     = "w"
+	AccessReadWrite = "u"
+)
+
+// Descriptor is one file a process holds open, in lsof's words: a regular
 // file, directory, device, pipe or socket. Internet sockets carry their
-// protocol, TCP state and endpoints.
+// protocol, TCP state and endpoints. Access is what it was opened for, empty
+// when that is unknown.
 type Descriptor struct {
 	FD         string `json:"fd"`
 	Type       string `json:"type"`
 	Name       string `json:"name"`
+	Access     string `json:"access,omitempty"`
 	Protocol   string `json:"protocol,omitempty"`
 	State      string `json:"state,omitempty"`
 	LocalAddr  string `json:"localAddr,omitempty"`
 	RemoteAddr string `json:"remoteAddr,omitempty"`
 	Port       int    `json:"port,omitempty"`
+}
+
+// Holder is a process and the descriptor it was found by.
+type Holder struct {
+	Process    Process    `json:"process"`
+	Descriptor Descriptor `json:"descriptor"`
+}
+
+// Search is what looking through every process on the host found. Unreadable
+// are those this user may not inspect: any of them may match too. A process
+// the system does not even list, as linux does under hidepid=2, is in neither.
+type Search struct {
+	Holders    []Holder  `json:"holders,omitempty"`
+	Unreadable []Process `json:"unreadable,omitempty"`
 }
 
 // IsSocket reports whether d is an internet or unix-domain socket.
@@ -58,63 +79,28 @@ func Environment(ctx context.Context, pid int, options EnvironmentOptions) (map[
 	return filterEnvironment(entries, options), nil
 }
 
-// parseLsof reads lsof -F pftPnT output, by pid: one field per line, keyed by
-// its first byte, where a p field starts the next process and an f field the
-// next descriptor of it.
-func parseLsof(output []byte) map[int][]Descriptor {
-	byPID := map[int][]Descriptor{}
-	pid := 0
-	scanner := bufio.NewScanner(bytes.NewReader(output))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
-		field, value := line[0], line[1:]
-		switch {
-		case field == 'p':
-			pid, _ = strconv.Atoi(value)
-			continue
-		case pid == 0:
-			continue
-		case field == 'f':
-			byPID[pid] = append(byPID[pid], Descriptor{FD: value})
-			continue
-		case len(byPID[pid]) == 0:
-			continue
-		}
-		setField(&byPID[pid][len(byPID[pid])-1], field, value)
-	}
-	for _, descriptors := range byPID {
-		for i := range descriptors {
-			setEndpoints(&descriptors[i])
-		}
-	}
-	return byPID
-}
-
-func setField(d *Descriptor, field byte, value string) {
-	switch field {
-	case 't':
-		d.Type = value
-	case 'P':
-		d.Protocol = value
-	case 'n':
-		d.Name = value
-	case 'T':
-		if state, ok := strings.CutPrefix(value, "ST="); ok {
-			d.State = state
-		}
+// setEndpoints names an internet socket by its endpoints. A remote of no
+// address and no port is no peer.
+func setEndpoints(d *Descriptor, local, remote netip.AddrPort) {
+	d.LocalAddr, d.Port = endpoint(local), int(local.Port())
+	d.Name = d.LocalAddr
+	if remote.Port() != 0 || !remote.Addr().IsUnspecified() {
+		d.RemoteAddr = endpoint(remote)
+		d.Name += "->" + d.RemoteAddr
 	}
 }
 
-func setEndpoints(d *Descriptor) {
-	if d.Type != "IPv4" && d.Type != "IPv6" {
-		return
+// endpoint writes an address and port as lsof does, with * for any.
+func endpoint(addr netip.AddrPort) string {
+	host, port := "*", "*"
+	if !addr.Addr().IsUnspecified() {
+		host = addr.Addr().String()
+		if addr.Addr().Is6() {
+			host = "[" + host + "]"
+		}
 	}
-	d.LocalAddr, d.RemoteAddr, _ = strings.Cut(d.Name, "->")
-	if i := strings.LastIndexByte(d.LocalAddr, ':'); i >= 0 {
-		d.Port, _ = strconv.Atoi(d.LocalAddr[i+1:])
+	if addr.Port() != 0 {
+		port = strconv.Itoa(int(addr.Port()))
 	}
+	return host + ":" + port
 }

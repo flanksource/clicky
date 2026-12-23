@@ -18,7 +18,7 @@ var (
 	// fast cadence used during the startup window (portFastWindow), after which it
 	// relaxes to portPollIntervalSlow — so a port that only binds after a cold
 	// `go run` compile, well past the window, is still picked up without polling
-	// lsof aggressively for the process's whole life. portPromoteGrace is how long
+	// aggressively for the process's whole life. portPromoteGrace is how long
 	// a DetectPorts process may sit in "starting" with no port before it is
 	// promoted to "running" anyway, so a port-less worker doesn't look stuck while
 	// a real server still gets its port annotated whenever it eventually binds.
@@ -42,7 +42,7 @@ func detectGroupPorts(pid int32) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	return listeningPortsForPids(processPids(processes))
+	return listeningPorts(processes)
 }
 
 // Start begins (or resumes) supervising in the background. It is idempotent
@@ -431,7 +431,7 @@ func (s *SupervisedProcess) watchPorts(proc *Process, gen int, detect portDetect
 }
 
 // promoteIfStarting flips a startup-phase current run to "running" — used when
-// port detection can't continue (lsof failed) so a known server isn't left
+// port detection can't continue so a known server isn't left
 // wedged in "starting" or "compiling". The gen/proc guard ignores a stale prior
 // run.
 func (s *SupervisedProcess) promoteIfStarting(gen int, proc *Process) {
