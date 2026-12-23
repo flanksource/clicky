@@ -127,7 +127,7 @@ tidy_pinned() (
   trap 'rm -f "$scratch/go.mod" "$scratch/go.sum"; rmdir "$scratch"' EXIT
   snapshot="$scratch/go.mod"
   cp "${dirs[$i]}/go.mod" "$snapshot"
-  cp "${dirs[$i]}/go.sum" "$scratch/go.sum"
+  if [ -f "${dirs[$i]}/go.sum" ]; then cp "${dirs[$i]}/go.sum" "$scratch/go.sum"; fi
   GOWORK=off go -C "${dirs[$i]}" mod edit -modfile="$snapshot" -replace="$root=$top"
   GOWORK=off go -C "${dirs[$i]}" mod tidy "$@" -modfile="$snapshot" || return
   if [ $# -eq 0 ]; then
