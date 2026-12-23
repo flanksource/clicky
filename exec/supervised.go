@@ -34,7 +34,7 @@ type ResourceSnapshot struct {
 
 // ProcessSample is the resource usage of one process in the supervised group,
 // the per-process breakdown behind the aggregate ResourceSnapshot. OpenFiles is
-// -1 where the platform cannot report it.
+// -1 where the platform, or this user, cannot read it.
 type ProcessSample struct {
 	PID        int32   `json:"pid"`
 	PPID       int32   `json:"ppid"`
@@ -383,9 +383,9 @@ func (s *SupervisedProcess) sample() {
 		if command, err := (&gops.Process{Pid: p}).Cmdline(); err == nil && command != "" {
 			node.Command = command
 		}
-		if fds != nil {
-			node.OpenFiles = fds[p]
-			openTotal += fds[p]
+		if count, ok := fds[p]; ok {
+			node.OpenFiles = count
+			openTotal += count
 		}
 		tree = append(tree, node)
 	}
@@ -481,7 +481,7 @@ type SuperviseOptions struct {
 	MaxRestarts int
 	// StopGrace is the SIGTERM→SIGKILL window on Stop; defaults to 5s.
 	StopGrace time.Duration
-	// DetectPorts runs the lsof port-watch loop after each start.
+	// DetectPorts runs the port-watch loop after each start.
 	DetectPorts bool
 	// CaptureLimit bounds the in-memory stdout/stderr each generation retains.
 	// Zero applies defaultCaptureLimit; negative keeps the capture unbounded.

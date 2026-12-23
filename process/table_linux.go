@@ -18,7 +18,8 @@ const userHZ = 100
 
 // Table lists every process on the host from /proc/<pid>/stat: its pid,
 // parent, group, owner, start, short name and status, and nothing else. It
-// needs no permission over the processes it lists.
+// needs no permission over the processes it lists, unless /proc is mounted
+// with hidepid.
 func Table(ctx context.Context) (*Snapshot, error) {
 	boot, err := bootTime()
 	if err != nil {
@@ -37,29 +38,38 @@ func Table(ctx context.Context) (*Snapshot, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		path := "/proc/" + entry.Name()
-		stat, err := os.ReadFile(path + "/stat")
+		item, err := readEntry("/proc/"+entry.Name(), pid, boot)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read process table: %w", err)
+			return nil, fmt.Errorf("read process table: process %d: %w", pid, err)
 		}
-		item, err := parseStat(stat, boot)
-		if err != nil {
-			return nil, fmt.Errorf("process %d: %w", pid, err)
-		}
-		owner, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("owner of process %d: %w", pid, err)
-		}
-		item.UID = int(owner.Sys().(*syscall.Stat_t).Uid)
 		processes = append(processes, item)
 	}
 	return NewSnapshot(processes), nil
+}
+
+// readEntry reads the process whose /proc directory is dir. One whose stat is
+// denied, as hidepid=1 does to other users' processes, has only its pid, owner
+// and the status "hidden": it has no place in the tree, but it is there.
+func readEntry(dir string, pid int, boot time.Time) (Process, error) {
+	owner, err := os.Stat(dir)
+	if err != nil {
+		return Process{}, err
+	}
+	item := Process{PID: pid, Status: "hidden"}
+	stat, err := os.ReadFile(dir + "/stat")
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return Process{}, err
+	}
+	if err == nil {
+		if item, err = parseStat(stat, boot); err != nil {
+			return Process{}, err
+		}
+	}
+	item.UID = int(owner.Sys().(*syscall.Stat_t).Uid)
+	return item, nil
 }
 
 // parseStat reads a /proc/<pid>/stat line. The name is in parentheses and may

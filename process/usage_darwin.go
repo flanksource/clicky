@@ -32,8 +32,8 @@ type taskInfo struct {
 }
 
 type libprocFuncs struct {
-	pidInfo      uintptr
-	numer, denom uint32
+	pidInfo, pidFDInfo uintptr
+	numer, denom       uint32
 }
 
 // libproc is what libSystem, which every darwin process has loaded, reads
@@ -43,6 +43,9 @@ var libproc = sync.OnceValues(func() (libprocFuncs, error) {
 	var err error
 	if funcs.pidInfo, err = purego.Dlsym(purego.RTLD_DEFAULT, "proc_pidinfo"); err != nil {
 		return funcs, fmt.Errorf("find proc_pidinfo: %w", err)
+	}
+	if funcs.pidFDInfo, err = purego.Dlsym(purego.RTLD_DEFAULT, "proc_pidfdinfo"); err != nil {
+		return funcs, fmt.Errorf("find proc_pidfdinfo: %w", err)
 	}
 	timebase, err := purego.Dlsym(purego.RTLD_DEFAULT, "mach_timebase_info")
 	if err != nil {
@@ -56,6 +59,27 @@ var libproc = sync.OnceValues(func() (libprocFuncs, error) {
 	return funcs, nil
 })
 
+// read calls one of the proc_pid* functions, which all take three values and
+// then a buffer, and is how many bytes it wrote; with no buffer, how many it
+// would. They answer 0 both for nothing to write and for a failure, and leave
+// errno alone in the first case, so an error comes with 0 bytes only.
+func (f libprocFuncs) read(function uintptr, buffer []byte, pid, second, third uintptr) (int, error) {
+	var written, errno uintptr
+	if len(buffer) == 0 {
+		written, _, errno = purego.SyscallN(function, pid, second, third, 0, 0)
+	} else {
+		written, _, errno = purego.SyscallN(function, pid, second, third, uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)))
+	}
+	if int32(written) > 0 {
+		return int(int32(written)), nil
+	}
+	// errno is an int: the rest of the word is not it.
+	if number := syscall.Errno(uint32(errno)); number != 0 {
+		return 0, number
+	}
+	return 0, nil
+}
+
 // ReadUsage is what pid uses now. Another user's process is an
 // os.ErrPermission, and one that exited or is a zombie a syscall.ESRCH: never
 // a usage of zero.
@@ -68,14 +92,13 @@ func ReadUsage(ctx context.Context, pid int) (Usage, error) {
 		return Usage{}, err
 	}
 	var info taskInfo
-	size := unsafe.Sizeof(info)
-	read, _, errno := purego.SyscallN(funcs.pidInfo, uintptr(pid), pidTaskInfo, 0, uintptr(unsafe.Pointer(&info)), size)
-	if int32(read) <= 0 {
-		// errno is an int: the rest of the word is not it.
-		return Usage{}, fmt.Errorf("read usage of process %d: %w", pid, syscall.Errno(uint32(errno)))
+	buffer := unsafe.Slice((*byte)(unsafe.Pointer(&info)), unsafe.Sizeof(info))
+	read, err := funcs.read(funcs.pidInfo, buffer, uintptr(pid), pidTaskInfo, 0)
+	if err != nil {
+		return Usage{}, fmt.Errorf("read usage of process %d: %w", pid, err)
 	}
-	if uintptr(int32(read)) != size {
-		return Usage{}, fmt.Errorf("read usage of process %d: got %d bytes, want %d", pid, int32(read), size)
+	if read != len(buffer) {
+		return Usage{}, fmt.Errorf("read usage of process %d: got %d bytes, want %d", pid, read, len(buffer))
 	}
 	usage := Usage{
 		CPUTime:  funcs.duration(info.TotalUser + info.TotalSystem),
