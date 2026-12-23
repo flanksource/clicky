@@ -73,7 +73,8 @@ var _ = Describe("exec observers", func() {
 			events = append(events, event)
 		})
 		defer release()
-		before := time.Now().Add(-time.Second)
+		// Linux derives it from a boot time in whole seconds plus 10ms ticks.
+		before := time.Now().Add(-time.Second - 10*time.Millisecond)
 		p := NewExec("sleep", "0.2").WithProcessGroup().Run()
 		Expect(events).To(HaveLen(2))
 		start := events[0]
