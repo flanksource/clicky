@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.140](https://github.com/flanksource/clicky/compare/v1.21.139...v1.21.140) (2026-12-24)
+
+
+### ✨ Features
+
+* **api:** draw a label badge as an SVG image ([cd7ccf8](https://github.com/flanksource/clicky/commit/cd7ccf8eb225325e02d9119274000ed740f0264c))
+
 ## [1.21.139](https://github.com/flanksource/clicky/compare/v1.21.138...v1.21.139) (2026-12-24)
 
 
