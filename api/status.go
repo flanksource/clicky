@@ -91,6 +91,13 @@ func (s Status) badge() Textable {
 	return Badge(label, style.background, style.text)
 }
 
+// LabelBadge is the status as the value of a two-part badge headed label, in
+// its tone's colours. The label says what the status is of, so no symbol is drawn.
+func (s Status) LabelBadge(label string) LabelBadge {
+	style := s.Tone.style()
+	return LabelBadge{Label: label, Value: s.Label, Color: style.background, TextColor: style.text}
+}
+
 func (s Status) ANSI() string {
 	label := s.String()
 	if label == "" {
