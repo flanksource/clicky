@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.139](https://github.com/flanksource/clicky/compare/v1.21.138...v1.21.139) (2026-12-24)
+
+
+### ✨ Features
+
+* **jsonrpc:** add a JSON-RPC client, server and process host over stdio ([64f20c6](https://github.com/flanksource/clicky/commit/64f20c609500e0c4ed073de57df502d7e551e3ae))
+
 ## [1.21.138](https://github.com/flanksource/clicky/compare/v1.21.137...v1.21.138) (2026-12-23)
 
 
