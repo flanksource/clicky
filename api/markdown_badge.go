@@ -29,10 +29,7 @@ func styledBadge(classes string, icon icons.Icon, options MarkdownOptions, parts
 		if i < len(parts)-1 {
 			background = badgeLabelColor
 		}
-		color := "#ffffff"
-		if colorBrightness(background) > 0.69 { // where shields.io switches to dark text
-			color = "#333333"
-		}
+		color := badgeTextColor(background)
 		content := markdownutil.Text(strings.Join(strings.Fields(part), " "))
 		if i == 0 && options.externalImages() {
 			icon.Style = color
@@ -60,6 +57,15 @@ func badgeColor(classes string) string {
 		return "#6b7280"
 	}
 	return color
+}
+
+// badgeTextColor is the text colour that reads on background, switching to
+// dark text where shields.io does.
+func badgeTextColor(background string) string {
+	if colorBrightness(background) > 0.69 {
+		return "#333333"
+	}
+	return "#ffffff"
 }
 
 // colorBrightness is how bright a #rrggbb colour looks, from 0 to 1.
