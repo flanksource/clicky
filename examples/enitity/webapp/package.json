@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "lint:clicky-ui": "oxlint -c .oxlintrc.json src vite.config.ts --quiet",
-    "build": "tsc -b && vite build",
+    "build": "tsrs -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -40,6 +40,7 @@
     "oxlint": "catalog:",
     "react-grab": "catalog:",
     "tailwindcss": "^4.3.3",
+    "tsrs": "catalog:",
     "typescript": "~5.9.3",
     "vite": "8.3.7"
   }

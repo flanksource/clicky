@@ -14,7 +14,7 @@ const clickyUiDist = path.resolve(
 
 // `vite dev` (and `serve-ui --dev`) resolves clicky-ui from the sibling
 // checkout so local library edits show up on reload. A production `vite build`
-// must NOT: it would bundle whatever that checkout happens to hold while tsc
+// must NOT: it would bundle whatever that checkout happens to hold while tsrs
 // type-checked the installed package, shipping a different version than was
 // verified. Builds resolve @flanksource/clicky-ui from node_modules instead.
 const devClickyUiAlias = {
