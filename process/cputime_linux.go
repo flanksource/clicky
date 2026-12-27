@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"time"
 
 	gops "github.com/shirou/gopsutil/v4/process"
@@ -19,9 +18,13 @@ import (
 // second boundaries fall. A process that exited after ps listed it keeps the
 // figure ps listed; it has no later sample to be rated against.
 func (s *Snapshot) refineCPUTimes(ctx context.Context) error {
+	return s.setCPUTimes(ctx, readCPUTime)
+}
+
+func (s *Snapshot) setCPUTimes(ctx context.Context, read func(context.Context, int) (time.Duration, error)) error {
 	for pid, item := range s.processes {
-		cpuTime, err := readCPUTime(ctx, pid)
-		if errors.Is(err, gops.ErrorProcessNotRunning) || errors.Is(err, os.ErrNotExist) {
+		cpuTime, err := read(ctx, pid)
+		if errors.Is(err, gops.ErrorProcessNotRunning) || exited(err) {
 			continue
 		}
 		if err != nil {
