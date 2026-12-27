@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.142](https://github.com/flanksource/clicky/compare/v1.21.141...v1.21.142) (2026-12-27)
+
+
+### 🐛 Bug Fixes
+
+* **process:** list processes even if one exits while its CPU time is read ([#309](https://github.com/flanksource/clicky/issues/309)) ([7425fa1](https://github.com/flanksource/clicky/commit/7425fa13d88ed7195ff33018dcf73d22d7d80133))
+
 ## [1.21.141](https://github.com/flanksource/clicky/compare/v1.21.140...v1.21.141) (2026-12-25)
 
 
