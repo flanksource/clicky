@@ -86,7 +86,7 @@ func (s *MCPServer) Start(ctx context.Context) error {
 		// Stdio is a protocol session. Its client may close stderr on EOF
 		// before the process-wide task manager renders its final summary.
 		task.SetNoRender(true)
-		return s.startStdioServer(ctx)
+		return s.startStdioServer(ctx, stdioStreams{os.Stdin, os.Stdout, os.Stderr})
 	case "http", "sse":
 		return s.startSSEServer(ctx)
 	default:
@@ -94,13 +94,21 @@ func (s *MCPServer) Start(ctx context.Context) error {
 	}
 }
 
+type stdioStreams struct {
+	in               io.Reader
+	out, diagnostics io.Writer
+}
+
 // startStdioServer starts the server using stdio transport
-func (s *MCPServer) startStdioServer(ctx context.Context) error {
+func (s *MCPServer) startStdioServer(ctx context.Context, streams stdioStreams) error {
+	stopDiagnostics := task.ForwardDiagnostics(streams.diagnostics)
+	defer stopDiagnostics()
+
 	lines := make(chan string)
 	scanErr := make(chan error, 1)
 
 	go func() {
-		scanner := bufio.NewScanner(os.Stdin)
+		scanner := bufio.NewScanner(streams.in)
 		for scanner.Scan() {
 			lines <- scanner.Text()
 		}
@@ -137,7 +145,9 @@ func (s *MCPServer) startStdioServer(ctx context.Context) error {
 					continue
 				}
 
-				fmt.Println(string(responseJSON))
+				if _, err := fmt.Fprintln(streams.out, string(responseJSON)); err != nil {
+					return fmt.Errorf("writing stdio response: %w", err)
+				}
 			}
 		}
 	}
@@ -613,10 +623,7 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 			}
 
 			if cmdErr != nil {
-				if _, err := t.FailedWithError(cmdErr); err != nil {
-					// Log error but continue
-					fmt.Printf("Warning: failed to record command failure: %v\n", err)
-				}
+				_, _ = t.FailedWithError(cmdErr)
 				return nil, cmdErr
 			}
 
@@ -627,8 +634,8 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 		clicky.WithTimeout(timeout),
 	)
 
-	// Wait for task completion
-	<-task.Context().Done()
+	// The callback can cancel its context before the worker records its error.
+	taskErr := task.WaitFor().Error
 
 	// Build result
 	content := []ContentBlock{}
@@ -641,11 +648,14 @@ func (s *MCPServer) executeToolWithTaskManager(ctx context.Context, tool *ToolDe
 	}
 
 	isError := false
-	if task.Error() != nil || errorOutput.Len() > 0 {
+	if taskErr != nil || errorOutput.Len() > 0 {
 		isError = true
 		errorText := errorOutput.String()
-		if task.Error() != nil && errorText == "" {
-			errorText = task.Error().Error()
+		if taskErr != nil && strings.TrimSpace(errorText) != taskErr.Error() {
+			if errorText != "" && !strings.HasSuffix(errorText, "\n") {
+				errorText += "\n"
+			}
+			errorText += taskErr.Error()
 		}
 
 		if errorText != "" {
