@@ -507,8 +507,9 @@ func (c *Collection[T]) refresh(ctx context.Context, k Key) error {
 // observe brings L1 and the scope's index to record, which is what L2 holds
 // for k, and tells listeners when that changes what this process held. What
 // it held is the index's revision when the scope is loaded (L1 may have
-// evicted the value), else L1's. force applies a record at the revision
-// already held (a local write). A record past its L1 window is left out of
+// evicted the value), else L1's. force applies a local write at the revision
+// already held unless the complete catalog also holds the same value.
+// A record past its L1 window is left out of
 // L1 and the index, and is not a change this process holds.
 func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], force bool) error {
 	change, err := c.observeRecord(ctx, k, record, force)
@@ -519,15 +520,17 @@ func (c *Collection[T]) observe(ctx context.Context, k Key, record stored[T], fo
 }
 
 func (c *Collection[T]) observeRecord(ctx context.Context, k Key, record stored[T], force bool) (Change[T], error) {
-	if c.opts.Partitioned {
+	// The follower can observe our own commit before the writer does. Check
+	// membership and publish the change under the same lock in both paths.
+	if c.opts.Partitioned || c.opts.Prewarm.All {
 		state := c.scope(k.Scope)
 		state.publish.Lock()
 		defer state.publish.Unlock()
-		if record.found {
-			revision, err := c.revisionL2(ctx, k)
-			if err != nil || revision != record.revision {
-				return Change[T]{}, err
-			}
+	}
+	if c.opts.Partitioned && record.found {
+		revision, err := c.revisionL2(ctx, k)
+		if err != nil || revision != record.revision {
+			return Change[T]{}, err
 		}
 	}
 	held, known := c.heldRevision(ctx, k)
@@ -548,7 +551,7 @@ func (c *Collection[T]) observeRecord(ctx context.Context, k Key, record stored[
 		}
 		return Change[T]{}, nil
 	}
-	unchanged := known && held == record.revision && !force
+	unchanged := known && held == record.revision && (!force || c.opts.Prewarm.All)
 	if unchanged && c.opts.Prewarm.All {
 		var err error
 		unchanged, err = c.holdsValue(ctx, k, record.value, compareValue{residentOnly: true})
