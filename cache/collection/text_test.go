@@ -278,6 +278,24 @@ var _ = Describe("A catalog SourceAll populates", func() {
 		Expect(names(c)).To(HaveLen(3))
 	})
 
+	It("publishes a catalog write once when the follower observes it first", func() {
+		writer := openRules(h, catalogOf(source))
+		Expect(names(writer)).To(HaveLen(3))
+		caughtUp(writer)
+		var changed []string
+		writer.Listen(func(change Change[rule]) {
+			changed = append(changed, string(change.Kind)+" "+change.Key.ID)
+		})
+
+		// Pause between the batch commit and putMany's local observation.
+		added := rule{"dev", "4", "plan", "Credit Life", ""}
+		records, err := writer.writeMany(ctx, []rule{added}, batchOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		caughtUp(writer)
+		Expect(writer.observe(ctx, Key{Scope: added.Env, ID: added.ID}, records[0], true)).To(Succeed())
+		Expect(changed).To(Equal([]string{"added 4"}))
+	})
+
 	It("reconciles only what changed, in every process", func() {
 		writer, reader := openRules(h, catalogOf(source)), openRules(h, catalogOf(source))
 		Expect(names(reader)).To(HaveLen(3))
@@ -294,9 +312,11 @@ var _ = Describe("A catalog SourceAll populates", func() {
 		source.set(nil, catalogRules[0], renamed, rule{"dev", "4", "plan", "Credit Life", ""}, catalogRules[3])
 
 		Expect(writer.Reconcile(ctx, "dev")).To(Equal(ReconcileReport{Records: 3, Written: 2, Deleted: 1}))
+		caughtUp(writer)
 		mu.Lock()
-		Expect(changed).To(ConsistOf("updated 2", "added 4", "removed 3"))
+		observed := slices.Clone(changed)
 		mu.Unlock()
+		Expect(observed).To(ConsistOf("updated 2", "added 4", "removed 3"))
 		want := []string{"Credit Life", "ManageSchemeBilling", "PolicyInstall"}
 		Expect(names(writer)).To(Equal(want))
 		Eventually(func() ([]string, error) { return names(reader) }).Should(Equal(want))

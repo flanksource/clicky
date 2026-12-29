@@ -77,7 +77,6 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 		Long:  cmd.Long,
 		Run:   cmd.Run,
 		RunE:  cmd.RunE,
-		Args:  cmd.Args,
 		// The returned error is surfaced via the ExecutionResponse; let cobra not
 		// also print usage + "Error: …" into the captured stderr buffer.
 		SilenceUsage:  true,
@@ -111,18 +110,21 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 			_ = setRequestFlag(execCmd.Flags(), flag, value)
 		}
 	}
-	// BindFlag closures consult the original command. Mirror explicitness after
-	// Cobra parses args, keeping Visit registration on the request copy.
-	var changed map[*pflag.Flag]bool
-	execCmd.PreRun = func(c *cobra.Command, _ []string) {
-		changed = make(map[*pflag.Flag]bool)
-		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+	// Captured bindings consult the original command as early as Args.
+	// Mirror parsed flags before validation, keeping Visit on the request copy.
+	changed := make(map[*pflag.Flag]bool)
+	execCmd.Args = func(c *cobra.Command, args []string) error {
+		cmd.Flags().VisitAll(func(flag *pflag.Flag) {
 			explicit := c.Flags().Changed(flag.Name)
 			if flag.Name != opts.WorkingDirFlag && flag.Changed != explicit {
 				changed[flag] = flag.Changed
 				flag.Changed = explicit
 			}
 		})
+		if cmd.Args != nil {
+			return cmd.Args(c, args)
+		}
+		return cobra.ArbitraryArgs(c, args)
 	}
 	defer func() {
 		for flag, previous := range changed {

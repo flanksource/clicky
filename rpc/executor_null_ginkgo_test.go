@@ -79,6 +79,37 @@ var _ = Describe("nullable JSON request flags", func() {
 		Expect(calls).To(Equal([]assignOptions{{Notify: new(bool), Assignee: &actor{ID: "reviewer"}}, {}}))
 	})
 
+	It("mirrors local and inherited flags through validation and restores them on either exit", func() {
+		root := &cobra.Command{Use: "app"}
+		notify := root.PersistentFlags().Bool("notify", true, "send notifications")
+		cmd := &cobra.Command{Use: "assign"}
+		root.AddCommand(cmd)
+		cmd.Flags().Bool("preview", false, "preview changes")
+		var seen [][]bool
+		record := func() {
+			seen = append(seen, []bool{cmd.Flags().Changed("preview"), cmd.Flags().Changed("notify"), *notify})
+		}
+		cmd.Args = func(c *cobra.Command, args []string) error {
+			record()
+			return cobra.NoArgs(c, args)
+		}
+		cmd.Run = func(*cobra.Command, []string) { record() }
+		exec := NewCobraExecutableCommand(cmd)
+		for _, args := range [][]string{{"unexpected"}, nil} {
+			_, _, err := exec.Execute(GinkgoT().Context(), entity.ExecuteOptions{
+				Args: args, Flags: map[string]string{"preview": "false", "notify": "false"},
+			})
+			if len(args) > 0 {
+				Expect(err).To(MatchError(ContainSubstring("unexpected")))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+			record()
+		}
+		request, host := []bool{true, true, false}, []bool{false, false, true}
+		Expect(seen).To(Equal([][]bool{request, host, request, request, host}))
+	})
+
 	It("ignores a rejected format override but rejects the same request flag", func() {
 		var ran bool
 		cmd := &cobra.Command{Use: "report", Run: func(*cobra.Command, []string) { ran = true }}
