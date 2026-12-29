@@ -83,6 +83,9 @@ func (s *MCPServer) Start(ctx context.Context) error {
 
 	switch s.config.Transport.Type {
 	case "stdio":
+		// Stdio is a protocol session. Its client may close stderr on EOF
+		// before the process-wide task manager renders its final summary.
+		task.SetNoRender(true)
 		return s.startStdioServer(ctx)
 	case "http", "sse":
 		return s.startSSEServer(ctx)
