@@ -98,15 +98,37 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 		}
 		execCmd.Flags().AddFlag(&local)
 	})
-	for _, values := range []map[string]string{opts.Flags, opts.FormatOverrides} {
-		for name, value := range values {
-			if flag := execCmd.Flags().Lookup(name); flag != nil {
-				if err := setRequestFlag(execCmd.Flags(), flag, value); err != nil {
-					return "", "", fmt.Errorf("invalid value for flag %s: %w", name, err)
-				}
+	for name, value := range opts.Flags {
+		if flag := execCmd.Flags().Lookup(name); flag != nil {
+			if err := setRequestFlag(execCmd.Flags(), flag, value); err != nil {
+				return "", "", fmt.Errorf("invalid value for flag %s: %w", name, err)
 			}
 		}
 	}
+	for name, value := range opts.FormatOverrides {
+		if flag := execCmd.Flags().Lookup(name); flag != nil {
+			// Format hints are best effort. A command may reject the server's format.
+			_ = setRequestFlag(execCmd.Flags(), flag, value)
+		}
+	}
+	// BindFlag closures consult the original command. Mirror explicitness after
+	// Cobra parses args, keeping Visit registration on the request copy.
+	var changed map[*pflag.Flag]bool
+	execCmd.PreRun = func(c *cobra.Command, _ []string) {
+		changed = make(map[*pflag.Flag]bool)
+		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+			explicit := c.Flags().Changed(flag.Name)
+			if flag.Name != opts.WorkingDirFlag && flag.Changed != explicit {
+				changed[flag] = flag.Changed
+				flag.Changed = explicit
+			}
+		})
+	}
+	defer func() {
+		for flag, previous := range changed {
+			flag.Changed = previous
+		}
+	}()
 	execCmd.SetContext(clicky.ContextWithFormatFlags(ctx, lookupAnyFlag(execCmd, "format")))
 
 	return captureGlobal(execCmd, opts.Args)
@@ -280,7 +302,6 @@ func resetFlagSet(flags *pflag.FlagSet, workingDirFlag string) {
 		} else {
 			_ = flag.Value.Set(flag.DefValue)
 		}
-		flag.Changed = false
 	})
 }
 

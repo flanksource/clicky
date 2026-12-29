@@ -15,6 +15,9 @@ import (
 
 // PlainRender outputs the current task statuses in plain text without any interactive / ANSI / console features
 func (tm *Manager) PlainRender() {
+	if tm.noRender.Load() {
+		return
+	}
 	// A custom LiveRenderer owns the whole block; render it once per tick
 	// rather than the per-task dirty loop so its layout (e.g. a status table)
 	// stays coherent in non-interactive / piped output.

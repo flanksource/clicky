@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/flanksource/clicky/entity"
 	"github.com/flanksource/clicky/flags"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,8 +25,12 @@ var _ = Describe("nullable JSON request flags", func() {
 		func(body string, want *actor, wantPresent bool) {
 			fields, err := flags.ParseStructFields(reflect.TypeFor[options]())
 			Expect(err).NotTo(HaveOccurred())
-			command := &cobra.Command{Use: "assign", RunE: func(*cobra.Command, []string) error { return nil }}
+			var cli options
+			command := &cobra.Command{Use: "assign"}
 			bound := flags.BindFlag(command, fields[0])
+			command.RunE = func(*cobra.Command, []string) error {
+				return flags.AssignFieldValue(reflect.ValueOf(&cli).Elem(), bound, nil, false)
+			}
 			operation, err := NewConverter(nil).ConvertCommand(command)
 			Expect(err).NotTo(HaveOccurred())
 			executor := NewCommandExecutor(&RPCService{Operations: []RPCOperation{*operation}}, &ExecutorConfig{Enabled: true})
@@ -44,13 +49,48 @@ var _ = Describe("nullable JSON request flags", func() {
 			_, response, err := executor.ExecuteCommand(operation, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(response.Success).To(BeTrue())
-			var cli options
-			Expect(flags.AssignFieldValue(reflect.ValueOf(&cli).Elem(), bound, nil, false)).To(Succeed())
 			Expect(cli).To(Equal(decoded))
+			Expect(bound.Explicit()).To(BeFalse())
 		},
 		Entry("explicit null clears the assignee", `{"assignee":null}`, nil, true),
 		Entry("nested null clears the assignee", `{"flags":{"assignee":null}}`, nil, true),
 		Entry("an actor is assigned", `{"assignee":{"id":"reviewer"}}`, &actor{ID: "reviewer"}, true),
 		Entry("an omitted assignee stays absent", `{}`, nil, false),
 	)
+
+	It("delivers explicit false and JSON to AddCommand only on the supplying call", func() {
+		type assignOptions struct {
+			Notify   *bool  `flag:"notify"`
+			Assignee *actor `flag:"assignee"`
+		}
+		var calls []assignOptions
+		cmd := entity.AddCommand(&cobra.Command{Use: "app"}, assignOptions{}, func(opts assignOptions) (string, error) {
+			calls = append(calls, opts)
+			return "ok", nil
+		})
+		cmd.Flags().Lookup("notify").Changed = true
+		exec := NewCobraExecutableCommand(cmd)
+		for _, values := range []map[string]string{{"notify": "false", "assignee": `{"id":"reviewer"}`}, nil} {
+			_, _, err := exec.Execute(GinkgoT().Context(), entity.ExecuteOptions{Flags: values})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Flags().Changed("notify")).To(BeTrue())
+			Expect(cmd.Flags().Changed("assignee")).To(BeFalse())
+		}
+		Expect(calls).To(Equal([]assignOptions{{Notify: new(bool), Assignee: &actor{ID: "reviewer"}}, {}}))
+	})
+
+	It("ignores a rejected format override but rejects the same request flag", func() {
+		var ran bool
+		cmd := &cobra.Command{Use: "report", Run: func(*cobra.Command, []string) { ran = true }}
+		cmd.Flags().Int("format", 1, "format number")
+		exec := NewCobraExecutableCommand(cmd)
+		values := map[string]string{"format": "markdown"}
+		_, _, err := exec.Execute(GinkgoT().Context(), entity.ExecuteOptions{FormatOverrides: values})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ran).To(BeTrue())
+		ran = false
+		_, _, err = exec.Execute(GinkgoT().Context(), entity.ExecuteOptions{Flags: values})
+		Expect(err).To(MatchError(ContainSubstring("invalid value for flag format")))
+		Expect(ran).To(BeFalse())
+	})
 })

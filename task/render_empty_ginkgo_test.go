@@ -58,6 +58,22 @@ var _ = Describe("Empty task rendering", func() {
 		Expect(rendered.String()).To(BeEmpty())
 	})
 
+	It("stops printing plain deltas when rendering is disabled after startup", func() {
+		tm := newTestManager(1)
+		DeferCleanup(func() { close(tm.shutdown) })
+		output := &syncBuffer{}
+		tm.renderer = lipgloss.NewRenderer(output)
+		active := tm.newTask("active")
+		tm.tasks = append(tm.tasks, active)
+		active.Warnf("before")
+		tm.PlainRender()
+		Expect(output.String()).To(ContainSubstring("before"))
+		tm.noRender.Store(true)
+		active.Warnf("after")
+		tm.PlainRender()
+		Expect(output.String()).NotTo(ContainSubstring("after"))
+	})
+
 	It("does not print an empty plain task delta", func() {
 		tm := newTestManager(1)
 		DeferCleanup(func() { close(tm.shutdown) })

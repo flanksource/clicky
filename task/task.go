@@ -3,6 +3,8 @@ package task
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -223,15 +225,30 @@ func (t *Task) Infof(format string, args ...interface{}) {
 	t.markLogForStreaming()
 }
 
+var diagnosticLog atomic.Pointer[log.Logger]
+
+// ForwardDiagnostics mirrors process-wide task warnings and errors to w until
+// the returned function is called. Protocol servers can keep rendering off.
+func ForwardDiagnostics(w io.Writer) func() {
+	previous := diagnosticLog.Swap(log.New(w, "", 0))
+	return func() { diagnosticLog.Store(previous) }
+}
+
 // Errorf logs an error message
 func (t *Task) Errorf(format string, args ...interface{}) {
 	t.getBufferedLogger().Errorf(format, args...)
+	if sink := diagnosticLog.Load(); sink != nil && t.IsLevelEnabled(logger.Error) {
+		sink.Printf("ERROR: "+format, args...)
+	}
 	t.markLogForStreaming()
 }
 
 // Warnf logs a warning message
 func (t *Task) Warnf(format string, args ...interface{}) {
 	t.getBufferedLogger().Warnf(format, args...)
+	if sink := diagnosticLog.Load(); sink != nil && t.IsLevelEnabled(logger.Warn) {
+		sink.Printf("WARN: "+format, args...)
+	}
 	t.markLogForStreaming()
 }
 
