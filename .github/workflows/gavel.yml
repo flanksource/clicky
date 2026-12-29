@@ -8,6 +8,9 @@ on:
   workflow_dispatch:
 
 env:
+  # Where gavel sends its results. A fork's pull request gets no OIDC token, which the
+  # upload needs, so it sends none.
+  GAVEL_RESULTS_SERVER: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'https://gavel-beta.flanksource.com' || '' }}
   GO_VERSION: "1.26"
 
 jobs:
@@ -17,6 +20,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      id-token: write # gavel's upload
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -42,6 +46,7 @@ jobs:
           args: test --test-timeout 10m --timeout 20m
           comment-header: gavel-test
           artifact-name: gavel-test-results
+          gavel-server: ${{ env.GAVEL_RESULTS_SERVER }}
 
   lint:
     name: Lint
@@ -49,6 +54,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      id-token: write # gavel's upload
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -101,6 +107,7 @@ jobs:
           args:  lint --no-progress --no-color  --timeout 20m
           comment-header: gavel-lint
           artifact-name: gavel-lint-results
+          gavel-server: ${{ env.GAVEL_RESULTS_SERVER }}
 
 
   openapi:
