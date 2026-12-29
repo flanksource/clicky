@@ -68,21 +68,6 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 	}()
 	resetCommandState(cmd, opts.WorkingDirFlag)
 
-	for name, val := range opts.Flags {
-		if flag := lookupAnyFlag(cmd, name); flag != nil {
-			if err := setFlagValue(flag, val); err != nil {
-				return "", "", fmt.Errorf("invalid value for flag %s: %w", name, err)
-			}
-			flag.Changed = true
-		}
-	}
-	for name, val := range opts.FormatOverrides {
-		if flag := lookupAnyFlag(cmd, name); flag != nil {
-			_ = flag.Value.Set(val)
-			flag.Changed = true
-		}
-	}
-
 	// A child-less copy runs RunE directly (no subcommand dispatch, no inherited
 	// pre-run hooks). Flags share their parsed values except for the working
 	// directory, which has request-local metadata and receives no flag value.
@@ -105,17 +90,47 @@ func (c *CobraExecutableCommand) Execute(ctx context.Context, opts entity.Execut
 		ctx = context.Background()
 	}
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
-		if flag.Name == opts.WorkingDirFlag {
-			localFlag := *flag
-			localFlag.Changed = entity.WorkingDirFromContext(ctx) != ""
-			localFlag.Value = contextWorkingDirValue(flag.DefValue)
-			flag = &localFlag
+		local := *flag
+		local.Changed = false
+		if local.Name == opts.WorkingDirFlag {
+			local.Changed = entity.WorkingDirFromContext(ctx) != ""
+			local.Value = contextWorkingDirValue(flag.DefValue)
 		}
-		execCmd.Flags().AddFlag(flag)
+		execCmd.Flags().AddFlag(&local)
 	})
-	execCmd.SetContext(clicky.ContextWithFormatFlags(ctx, lookupAnyFlag(cmd, "format")))
+	for _, values := range []map[string]string{opts.Flags, opts.FormatOverrides} {
+		for name, value := range values {
+			if flag := execCmd.Flags().Lookup(name); flag != nil {
+				if err := setRequestFlag(execCmd.Flags(), flag, value); err != nil {
+					return "", "", fmt.Errorf("invalid value for flag %s: %w", name, err)
+				}
+			}
+		}
+	}
+	execCmd.SetContext(clicky.ContextWithFormatFlags(ctx, lookupAnyFlag(execCmd, "format")))
 
 	return captureGlobal(execCmd, opts.Args)
+}
+
+// FlagSet.Set registers the flag with Visit on the executing command. A
+// shared flag may already be marked changed by the host's own parser.
+func setRequestFlag(flags *pflag.FlagSet, flag *pflag.Flag, value string) error {
+	if flags.Changed(flag.Name) {
+		return setFlagValue(flag.Value, value)
+	}
+	if !isSliceFlag(flag) {
+		return flags.Set(flag.Name, value)
+	}
+	original := flag.Value
+	defer func() { flag.Value = original }()
+	flag.Value = requestFlagValue{original}
+	return flags.Set(flag.Name, value)
+}
+
+type requestFlagValue struct{ pflag.Value }
+
+func (v requestFlagValue) Set(value string) error {
+	return setFlagValue(v.Value, value)
 }
 
 type contextWorkingDirValue string
@@ -261,7 +276,7 @@ func resetFlagSet(flags *pflag.FlagSet, workingDirFlag string) {
 			return
 		}
 		if isSliceFlag(flag) {
-			_ = setFlagValue(flag, strings.TrimSuffix(strings.TrimPrefix(flag.DefValue, "["), "]"))
+			_ = setFlagValue(flag.Value, strings.TrimSuffix(strings.TrimPrefix(flag.DefValue, "["), "]"))
 		} else {
 			_ = flag.Value.Set(flag.DefValue)
 		}
@@ -274,10 +289,10 @@ func resetFlagSet(flags *pflag.FlagSet, workingDirFlag string) {
 // csvRecord builds from a JSON array — and replaces the flag's values outright.
 // pflag's Set would append to whatever an earlier call (or the reset to the
 // "[]" default) left behind.
-func setFlagValue(flag *pflag.Flag, value string) error {
-	slice, ok := flag.Value.(pflag.SliceValue)
+func setFlagValue(flag pflag.Value, value string) error {
+	slice, ok := flag.(pflag.SliceValue)
 	if !ok {
-		return flag.Value.Set(value)
+		return flag.Set(value)
 	}
 	items := []string{}
 	if value != "" {
