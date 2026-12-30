@@ -2,94 +2,30 @@ package exec
 
 import (
 	"os"
-	"sort"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/flanksource/clicky/exec/observe"
 	gops "github.com/shirou/gopsutil/v4/process"
 )
 
-type ExecPhase string
+type ExecPhase = observe.Phase
 
 const (
-	ExecStart ExecPhase = "start"
-	ExecExit  ExecPhase = "exit"
-	TailBytes           = 64 << 10
+	ExecStart = observe.Start
+	ExecExit  = observe.Exit
+	TailBytes = observe.TailBytes
 )
 
-// ExecEvent describes one process start or exit. PPID is this process; PGID is
-// the child's own pid when it leads a new process group and 0 when it shares
-// ours. CreatedAt is the OS create time of PID (what ps reports), so it keys
-// the child the same way a process sampler does; it is zero when the child
-// exited before it could be read. StartedAt is taken just before fork.
-type ExecEvent struct {
-	Phase          ExecPhase
-	Name, Command  string
-	Args, EnvKeys  []string
-	Dir            string
-	PID, PPID      int
-	PGID           int
-	CreatedAt      time.Time
-	StartedAt      time.Time
-	Duration       time.Duration
-	ExitCode       int
-	Err            error
-	Stdout, Stderr string
-}
+// ExecEvent describes one process start or exit (observe.Event).
+type ExecEvent = observe.Event
 
-type execObserver struct {
-	deliver  func(ExecEvent)
-	inflight sync.WaitGroup
-}
-
-var execObservers = struct {
-	mu        sync.RWMutex
-	next      uint64
-	count     atomic.Int64
-	observers map[uint64]*execObserver
-}{observers: make(map[uint64]*execObserver)}
-
-// ObserveExec registers a process-wide observer. Delivery is synchronous on
-// the publishing goroutine, so deliver must not block. Release waits for
-// in-flight deliveries and must not be called from a delivery callback.
-func ObserveExec(deliver func(ExecEvent)) (release func()) {
-	if deliver == nil {
-		panic("exec observer must not be nil")
-	}
-	observer := &execObserver{deliver: deliver}
-	execObservers.mu.Lock()
-	execObservers.next++
-	id := execObservers.next
-	execObservers.observers[id] = observer
-	execObservers.count.Add(1)
-	execObservers.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			execObservers.mu.Lock()
-			delete(execObservers.observers, id)
-			execObservers.count.Add(-1)
-			execObservers.mu.Unlock()
-			observer.inflight.Wait()
-		})
-	}
-}
+// ObserveExec registers a process-wide observer (observe.Exec) of clicky's own
+// processes and of the commands other packages report through observe.
+func ObserveExec(deliver func(ExecEvent)) (release func()) { return observe.Exec(deliver) }
 
 func publishExec(p *Process, phase ExecPhase) {
-	if execObservers.count.Load() == 0 {
-		return
-	}
-	execObservers.mu.RLock()
-	delivers := make([]*execObserver, 0, len(execObservers.observers))
-	for _, observer := range execObservers.observers {
-		observer.inflight.Add(1)
-		delivers = append(delivers, observer)
-	}
-	execObservers.mu.RUnlock()
-	if len(delivers) == 0 {
+	if !observe.Active() {
 		return
 	}
 	if phase == ExecStart {
@@ -121,32 +57,14 @@ func publishExec(p *Process, phase ExecPhase) {
 		env = p.environment()
 	}
 	p.mu.RUnlock()
-	keys := make(map[string]struct{}, len(env))
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		keys[key] = struct{}{}
-	}
-	for key := range keys {
-		event.EnvKeys = append(event.EnvKeys, key)
-	}
-	sort.Strings(event.EnvKeys)
+	event.EnvKeys = observe.EnvKeys(env)
 	if phase == ExecExit {
 		p.captureOutput.mu.Lock()
 		event.Stdout = observerTail(&p.captureOutput.stdout)
 		event.Stderr = observerTail(&p.captureOutput.stderr)
 		p.captureOutput.mu.Unlock()
 	}
-	for _, observer := range delivers {
-		func() {
-			defer observer.inflight.Done()
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					log.Errorf("exec observer panicked: %v", recovered)
-				}
-			}()
-			observer.deliver(event)
-		}()
-	}
+	observe.Publish(event)
 }
 
 // processCreatedAt is zero when pid is unknown or has already exited: a start
