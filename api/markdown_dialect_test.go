@@ -115,3 +115,35 @@ func TestMarkdownOptionsReachNestedChildren(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkdownColourAttributesAreEscaped covers style values that hold a quote:
+// arbitrary Tailwind values and caller-supplied colours reach the attribute
+// verbatim, so an unescaped quote would close it early.
+func TestMarkdownColourAttributesAreEscaped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text    Text
+		options MarkdownOptions
+		want    string
+	}{
+		"MDX className": {
+			Text{Content: "Alert", Style: `bg-red-100 text-["><b>]`},
+			MarkdownOptions{Dialect: DialectMDX},
+			`<span className="bg-red-100 text-[&#34;&gt;&lt;b&gt;]">Alert</span>`,
+		},
+		"CSS style from an arbitrary value": {
+			Text{Content: "Alert", Style: `text-[var("><b>)]`},
+			MarkdownOptions{},
+			`<span style="color: var(&#34;&gt;&lt;b&gt;)">Alert</span>`,
+		},
+		"CSS style from a resolved class": {
+			Text{Content: "Alert", Class: Class{Foreground: &Color{Hex: `red"><b>`}}},
+			MarkdownOptions{},
+			`<span style="color: red&#34;&gt;&lt;b&gt;">Alert</span>`,
+		},
+	} {
+		got := tc.text.MarkdownWithOptions(tc.options)
+		if got != tc.want {
+			t.Errorf("%s = %q, want %q", name, got, tc.want)
+		}
+	}
+}
