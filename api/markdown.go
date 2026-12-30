@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"html"
 	"strings"
 
 	"github.com/flanksource/clicky/api/tailwind"
@@ -114,7 +115,7 @@ func (t Text) markdownContent(options MarkdownOptions) string {
 	// go: the rest of the style string is already spent (see ColorClasses).
 	if options.Dialect == DialectMDX {
 		if classes := tailwind.ColorClasses(t.Style); len(classes) > 0 {
-			return fmt.Sprintf(`<span className="%s">%s</span>`, strings.Join(classes, " "), result)
+			return fmt.Sprintf(`<span className="%s">%s</span>`, html.EscapeString(strings.Join(classes, " ")), result)
 		}
 		// A Class-styled Text carries resolved colours and no source class, so
 		// there is nothing MDX-safe to emit; the text keeps its emphasis.
@@ -131,5 +132,5 @@ func (t Text) markdownContent(options MarkdownOptions) string {
 	if style.Faint {
 		styles = append(styles, "opacity: 0.6")
 	}
-	return fmt.Sprintf(`<span style="%s">%s</span>`, strings.Join(styles, "; "), result)
+	return fmt.Sprintf(`<span style="%s">%s</span>`, html.EscapeString(strings.Join(styles, "; ")), result)
 }
