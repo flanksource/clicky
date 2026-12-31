@@ -89,20 +89,20 @@ func observe(resp *http.Response, now time.Time) (Observation, error) {
 	h := resp.Header
 	seen := Observation{Resource: h.Get("X-RateLimit-Resource"), RetryAfter: retryAfter(h.Get("Retry-After"), now)}
 	if raw := h.Get("X-RateLimit-Remaining"); raw != "" {
-		values := make([]int64, 4)
+		values := make([]int, 4)
 		for i, name := range []string{"X-RateLimit-Remaining", "X-RateLimit-Limit", "X-RateLimit-Used", "X-RateLimit-Reset"} {
 			value := h.Get(name)
 			if value == "" {
 				continue
 			}
-			n, err := strconv.ParseInt(value, 10, 64)
+			n, err := strconv.Atoi(value)
 			if err != nil {
 				return seen, fmt.Errorf("limit: response header %s: %w", name, err)
 			}
 			values[i] = n
 		}
 		seen.Counted = true
-		seen.Remaining, seen.Limit, seen.Used, seen.Reset = int(values[0]), int(values[1]), int(values[2]), time.Unix(values[3], 0)
+		seen.Remaining, seen.Limit, seen.Used, seen.Reset = values[0], values[1], values[2], time.Unix(int64(values[3]), 0)
 	}
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
