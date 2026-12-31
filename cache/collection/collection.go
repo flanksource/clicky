@@ -135,6 +135,13 @@ type Options[T any] struct {
 	// Offset pushed down; its rows are returned, not stored. It requires
 	// Prewarm.
 	QuerySource QuerySource[T]
+	// Middleware runs around every source callback, outermost first: rate
+	// limits and backoff (cache/limit), tracing.
+	Middleware []SourceMiddleware
+	// ShareLoads makes processes that miss a record together read its source
+	// once, under a lease in L2, and enables RefreshIfOlder. It requires a
+	// Source. An explicit Refresh never waits for another process's load.
+	ShareLoads bool
 
 	// clock is the time source of ranking, prewarm and refresh scheduling;
 	// specs replace it. manual stops the background access flush and refresh
@@ -196,7 +203,7 @@ func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	if err := opts.validate(indexes); err != nil {
 		return nil, err
 	}
-	c := &Collection[T]{opts: opts.withDefaults(), indexes: indexes, scopes: map[string]*scopeState{}, warm: map[string]*warmScope[T]{}}
+	c := &Collection[T]{opts: opts.withDefaults().guardSources(), indexes: indexes, scopes: map[string]*scopeState{}, warm: map[string]*warmScope[T]{}}
 	if indexes.anchor != nil {
 		// Records expire by their anchor; the keys around them (scope and
 		// membership sets, snapshots, tombstones) live for ttl-l2.
@@ -291,6 +298,8 @@ func (o Options[T]) validateSources() error {
 	switch {
 	case o.RefreshAfter < 0 || (o.RefreshAfter > 0 && !sourced):
 		return fmt.Errorf("collection %s: RefreshAfter must be positive and requires a Source, SourceMany or SourceChanged", o.Namespace)
+	case o.ShareLoads && (o.Source == nil || o.WriteBack != nil):
+		return fmt.Errorf("collection %s: ShareLoads requires a Source and synchronous writes", o.Namespace)
 	case implementsFreshness[T]() && !sourced:
 		return fmt.Errorf("collection %s: %T decides its RefreshAfter, which requires a Source, SourceMany or SourceChanged", o.Namespace, *new(T))
 	}
