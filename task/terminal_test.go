@@ -173,7 +173,8 @@ func TestTerminalStatePanic(t *testing.T) {
 func startHelper(t *testing.T, mode string) (*os.File, terminalFlags, *exec.Cmd) {
 	t.Helper()
 	cmd := exec.Command(helperBinary)
-	cmd.Env = append(os.Environ(), "EXIT_MODE="+mode)
+	// The PTY has no terminal emulator to answer color and cursor queries.
+	cmd.Env = append(os.Environ(), "EXIT_MODE="+mode, "TERM=dumb")
 
 	ptmx, err := pty.Start(cmd)
 	require.NoError(t, err)
