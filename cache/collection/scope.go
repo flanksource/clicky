@@ -439,7 +439,8 @@ func (c *Collection[T]) unload(ctx context.Context) error {
 			return err
 		}
 	}
-	for e, err := range c.values.Range(ctx, memory.RangeRequest{Prefix: "{" + c.opts.Namespace + "}:r:"}) {
+	// L1 holds records alone, whose keys put the partition before the kind.
+	for e, err := range c.values.Range(ctx, memory.RangeRequest{Prefix: "{" + c.opts.Namespace + "}:"}) {
 		if err != nil {
 			return err
 		}

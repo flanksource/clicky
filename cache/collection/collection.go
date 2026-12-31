@@ -179,8 +179,9 @@ type entry[T any] struct {
 func (e *entry[T]) SizeBytes() int64 { return e.size }
 
 // New builds a collection and starts following its changelog from its tail.
-// It fails on invalid options or an ended ctx. A store that cannot answer yet
-// is reported to OnError and retried; reads and writes fail until it does.
+// It fails on invalid options or an ended ctx. A tail that cannot be read yet
+// is reported to OnError and retried; meanwhile reads and writes return the
+// store's own errors, and what they load is read again once the tail is known.
 func New[T any](ctx context.Context, opts Options[T]) (*Collection[T], error) {
 	indexes, err := buildIndexes(opts.Indexes, opts.Expiry)
 	if err == nil && opts.Ref != nil {

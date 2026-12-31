@@ -74,6 +74,19 @@ var _ = Describe("opening while the changelog cannot be read", func() {
 		Eventually(statuses(c)).Should(HaveKeyWithValue("r06", third.Status))
 	})
 
+	It("re-reads a partitioned record another process overwrote before it knew the log's tail", func() {
+		partitioned := func(o *Options[run]) { o.Partitioned = true }
+		other, c := h.open(partitioned), openStalled(partitioned)
+		mine := runs()[0]
+		put(c, mine)
+		theirs := mine
+		theirs.Status = "changed"
+		put(other, theirs)
+
+		log.stalled.Store(false)
+		Eventually(func() (run, error) { return c.Get(ctx, Key{Scope: mine.Environment, ID: mine.ID}) }).Should(Equal(theirs))
+	})
+
 	It("writes no snapshot until it knows which changes one would cover", func() {
 		put(writer, runs()[0])
 		c := openStalled(func(o *Options[run]) { o.Snapshot = SnapshotPolicy{Every: 1} })
