@@ -130,36 +130,22 @@ func (s *sourcing[T]) sharedLoad(ctx context.Context, key string, load func() (a
 func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 	l1Key := c.key("r", k)
 	loaded, err := c.source.sharedLoad(ctx, l1Key, func() (any, error) {
-		previous, err := c.revisionL2(ctx, k)
-		if err != nil {
-			return nil, err
+		if !c.opts.ShareLoads {
+			return c.loadMissing(ctx, k)
 		}
-		current, err := c.readL2(ctx, k)
-		if err != nil {
-			return nil, err
-		}
-		if current.found {
-			return current.value, c.observe(ctx, k, current, false)
-		}
-		stop := measure(ctx, "cache.source")
-		value, err := c.source.read(context.WithValue(ctx, loadReasonKey{}, LoadMissing), k)
-		stop()
-		if err != nil {
-			return nil, err
-		}
-		if ok, err := c.storeLoaded(ctx, k, value, previous, false); err != nil {
-			return nil, err
-		} else if !ok {
+		var loaded any
+		err := c.leasedLoad(ctx, k, func() (bool, error) {
 			current, err := c.readL2(ctx, k)
-			if err != nil {
-				return nil, err
+			if err != nil || !current.found {
+				return false, err
 			}
-			if !current.found {
-				return nil, ErrNotFound
-			}
-			return current.value, c.observe(ctx, k, current, false)
-		}
-		return value, nil
+			loaded = current.value
+			return true, c.observe(ctx, k, current, false)
+		}, func() (err error) {
+			loaded, err = c.loadMissing(ctx, k)
+			return err
+		})
+		return loaded, err
 	})
 	if err != nil {
 		var zero T
@@ -169,6 +155,40 @@ func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 		return zero, fmt.Errorf("collection %s: load %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
 	}
 	return loaded.(T), nil
+}
+
+// loadMissing reads k from the source and stores it, unless L2 gained it first.
+func (c *Collection[T]) loadMissing(ctx context.Context, k Key) (any, error) {
+	previous, err := c.revisionL2(ctx, k)
+	if err != nil {
+		return nil, err
+	}
+	current, err := c.readL2(ctx, k)
+	if err != nil {
+		return nil, err
+	}
+	if current.found {
+		return current.value, c.observe(ctx, k, current, false)
+	}
+	stop := measure(ctx, "cache.source")
+	value, err := c.source.read(context.WithValue(ctx, loadReasonKey{}, LoadMissing), k)
+	stop()
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := c.storeLoaded(ctx, k, value, previous, false); err != nil {
+		return nil, err
+	} else if !ok {
+		current, err := c.readL2(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		if !current.found {
+			return nil, ErrNotFound
+		}
+		return current.value, c.observe(ctx, k, current, false)
+	}
+	return value, c.markChecked(ctx, k)
 }
 
 func (c *Collection[T]) storeLoaded(ctx context.Context, k Key, value T, previous uint64, silent bool) (bool, error) {
@@ -243,9 +263,13 @@ func (c *Collection[T]) readRefreshed(ctx context.Context, k Key, reason LoadRea
 	unchanged = current.found && unchanged
 	if unchanged && reason != LoadRefresh {
 		c.reschedule(k)
-		return true, nil
+		return true, c.markChecked(ctx, k)
 	}
-	return c.storeLoaded(ctx, k, value, previous, unchanged)
+	ok, err := c.storeLoaded(ctx, k, value, previous, unchanged)
+	if err != nil || !ok {
+		return ok, err
+	}
+	return true, c.markChecked(ctx, k)
 }
 
 func (c *Collection[T]) deleteRefreshed(ctx context.Context, k Key, previous uint64, fenceAbsent bool) (bool, error) {
@@ -335,7 +359,7 @@ func (c *Collection[T]) refreshAhead(k Key, value T) {
 	state := s.state(k)
 	state.mu.Lock()
 	due := c.dueAfter(value, state.refreshState, now)
-	if state.pending || due.IsZero() || now.Before(due) {
+	if state.pending || due.IsZero() || now.Before(due) || now.Before(state.retryAt) {
 		state.mu.Unlock()
 		return
 	}
@@ -345,10 +369,17 @@ func (c *Collection[T]) refreshAhead(k Key, value T) {
 	go func() {
 		defer s.running.Done()
 		err := c.refreshFromSource(s.ctx, k, LoadScheduled)
+		var deferred *RefreshDeferred
+		skipped := errors.As(err, &deferred)
 		state.mu.Lock()
 		state.pending = false
+		if skipped {
+			state.retryAt = c.now().Add(max(deferred.After, refreshRetry))
+		} else if err != nil {
+			state.retryAt = c.now().Add(refreshRetry)
+		}
 		state.mu.Unlock()
-		if err != nil && s.ctx.Err() == nil {
+		if err != nil && !skipped && s.ctx.Err() == nil {
 			c.opts.OnError(err)
 		}
 	}()
