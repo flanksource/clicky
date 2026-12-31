@@ -390,16 +390,22 @@ func addNamedCommand[T any, R any](
 			return dataOrError(fn(optsValue.Interface().(T)))
 		})
 		if err != nil {
-			if result != nil {
-				err = errors.Join(err, RenderResult(ctx, result))
-			}
-			return renderCommandError(ctx, err)
+			return renderFailure(ctx, result, err)
 		}
 
 		return RenderResult(ctx, result)
 	}
 
 	return cmd
+}
+
+// renderFailure prints the partial result a command returned with its error, if any,
+// before the error itself.
+func renderFailure(ctx context.Context, result any, err error) error {
+	if result != nil {
+		err = errors.Join(err, RenderResult(ctx, result))
+	}
+	return renderCommandError(ctx, err)
 }
 
 func renderCommandError(ctx context.Context, err error) error {

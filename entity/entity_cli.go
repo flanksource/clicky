@@ -279,19 +279,10 @@ func generateEntitySubcommand(parent *cobra.Command, entity EntityInfo, op Entit
 // runEntityOp invokes the operation's data function on the CLI path, preferring
 // the context-aware variant (fed cmd.Context()) when present.
 func runEntityOp(c *cobra.Command, op EntityOperation, flagMap map[string]string, args []string) (any, error) {
-	var (
-		result any
-		err    error
-	)
 	if op.ContextDataFunc != nil {
-		result, err = op.ContextDataFunc(ContextWithOperationSurface(c.Context(), "cli"), flagMap, args)
-	} else {
-		result, err = op.DataFunc(flagMap, args)
+		return op.ContextDataFunc(ContextWithOperationSurface(c.Context(), "cli"), flagMap, args)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
+	return op.DataFunc(flagMap, args)
 }
 
 // storeEntityDataFuncs records the operation's data closures against the command
@@ -407,7 +398,7 @@ func generateIDCommand(parent *cobra.Command, spec idCommand) {
 			}
 			result, err := runEntityOp(c, op, flagMap, args)
 			if err != nil {
-				return renderCommandError(c.Context(), err)
+				return renderFailure(c.Context(), result, err)
 			}
 			if result != nil {
 				return RenderResult(c.Context(), result)
@@ -586,7 +577,7 @@ func generateBulkActionCommand(parent *cobra.Command, ba BulkActionInfo) {
 			}
 			result, err := execute(ContextWithOperationSurface(ctx, "cli"), flagMap, args)
 			if err != nil {
-				return renderCommandError(ctx, err)
+				return renderFailure(ctx, result, err)
 			}
 			if result != nil {
 				return RenderResult(c.Context(), result)
