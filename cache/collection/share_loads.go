@@ -36,7 +36,7 @@ func (c *Collection[T]) RefreshIfOlder(ctx context.Context, maxAge time.Duration
 func (c *Collection[T]) refreshIfOlder(ctx context.Context, maxAge time.Duration, k Key) error {
 	asked := c.now()
 	_, err := c.source.sharedLoad(ctx, fmt.Sprintf("older:%d:%s", maxAge, c.key("r", k)), func() (any, error) {
-		return nil, c.leasedLoad(ctx, k, func() (bool, error) {
+		return nil, c.leasedLoad(ctx, k, func(ctx context.Context) (bool, error) {
 			checked, err := c.checkedAt(ctx, k)
 			// A check that finished while this caller waited is always recent enough.
 			if err != nil || checked.IsZero() || (checked.Before(asked) && asked.Sub(checked) >= maxAge) {
@@ -51,14 +51,14 @@ func (c *Collection[T]) refreshIfOlder(ctx context.Context, maxAge time.Duration
 				return err == nil, err
 			}
 			return true, c.observe(ctx, k, current, false)
-		}, func() error { return c.refreshFromSource(ctx, k, LoadRefresh) })
+		}, func(ctx context.Context) error { return c.refreshFromSource(ctx, k, LoadRefresh) })
 	})
 	return err
 }
 
 // leasedLoad runs load in the one process that holds k's load lease. The others
 // wait until done reports the holder's result, or until its lease is free.
-func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func() (bool, error), load func() error) error {
+func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func(context.Context) (bool, error), load func(context.Context) error) error {
 	token, err := leaseToken()
 	if err != nil {
 		return err
@@ -66,16 +66,20 @@ func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func() (bool
 	lease := c.key("load-lease", k)
 	wait := loadWaitFirst
 	for {
-		if ok, err := done(); ok || err != nil {
+		if ok, err := done(ctx); ok || err != nil {
 			return err
 		}
+		// Count acquisition time against the lease and leave time to release it.
+		deadline := time.Now().Add(loadLeaseTTL - loadReleaseTimeout)
 		held, err := c.opts.Store.Apply(ctx, cache.ConditionalBatch{Guards: []cache.Guard{{Key: lease}},
 			Writes: []cache.Write{{Key: lease, Value: []byte(token), TTL: loadLeaseTTL}}})
 		if err != nil {
 			return fmt.Errorf("collection %s: load lease %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
 		}
 		if held {
-			return c.loadHolding(ctx, lease, token, done, load)
+			bounded, cancel := context.WithDeadline(ctx, deadline)
+			defer cancel()
+			return c.loadHolding(bounded, lease, token, done, load)
 		}
 		select {
 		case <-ctx.Done():
@@ -86,7 +90,7 @@ func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func() (bool
 	}
 }
 
-func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, done func() (bool, error), load func() error) (err error) {
+func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, done func(context.Context) (bool, error), load func(context.Context) error) (err error) {
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadReleaseTimeout)
 		defer cancel()
@@ -95,10 +99,13 @@ func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, do
 		err = errors.Join(err, released)
 	}()
 	// The previous holder may have finished between done and taking the lease.
-	if ok, err := done(); ok || err != nil {
+	if ok, err := done(ctx); ok || err != nil {
 		return err
 	}
-	return load()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return load(ctx)
 }
 
 // markChecked records that the source just confirmed k, for RefreshIfOlder.

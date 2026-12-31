@@ -76,7 +76,7 @@ func (b Bucket) merge(o Bucket) Bucket {
 	if other.Reset.After(next.Reset) {
 		next, other = other, next
 	}
-	if next.Reset.Sub(other.Reset) < sameWindow {
+	if next.Reset.Equal(other.Reset) || (next.ObservedAt.Before(other.Reset) && next.Reset.Sub(other.Reset) < sameWindow) {
 		next.Remaining, next.Used = min(next.Remaining, other.Remaining), max(next.Used, other.Used)
 	}
 	if other.BlockedUntil.After(next.BlockedUntil) {
@@ -127,8 +127,7 @@ type Options struct {
 	Store cache.ChangeStore
 	// Reserve defaults to DefaultReserve.
 	Reserve *Reserve
-	// OnError receives failures to share a bucket. The limit still holds in
-	// this process.
+	// OnError receives counter parsing and bucket sharing failures.
 	OnError func(error)
 
 	clock func() time.Time
@@ -165,7 +164,17 @@ func New(ctx context.Context, opts Options) (*Limits, error) {
 		l.now = time.Now
 	}
 	rows, err := collection.New(ctx, collection.Options[Bucket]{
-		Namespace: opts.Namespace, Store: opts.Store, TTL: bucketTTL, ID: Bucket.ID, OnError: opts.OnError,
+		Namespace: opts.Namespace, Store: opts.Store, ID: Bucket.ID, OnError: opts.OnError,
+		Expiry: collection.Expiry(func(b Bucket) time.Time {
+			at := b.ObservedAt
+			if b.Reset.After(at) {
+				at = b.Reset
+			}
+			if b.BlockedUntil.After(at) {
+				at = b.BlockedUntil
+			}
+			return at
+		}, collection.TTL{L1: bucketTTL, L2: bucketTTL}),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("limit: %w", err)

@@ -118,6 +118,60 @@ var _ = Describe("Shared loads", func() {
 		key = Key{Scope: first.Environment, ID: first.ID}
 	})
 
+	It("bounds missing and stale reads by the load lease", func(ctx SpecContext) {
+		var deadlines []time.Time
+		c := h.open(func(opts *Options[run]) {
+			opts.ShareLoads = true
+			opts.Source = func(ctx context.Context, _ Key) (run, error) {
+				deadline, ok := ctx.Deadline()
+				Expect(ok).To(BeTrue())
+				deadlines = append(deadlines, deadline)
+				return first, nil
+			}
+		})
+		Expect(c.Get(ctx, key)).To(Equal(first))
+		Expect(c.RefreshIfOlder(ctx, 0, key)).To(Succeed())
+		Expect(deadlines).To(HaveLen(2))
+		for _, deadline := range deadlines {
+			Expect(deadline).To(BeTemporally("<", time.Now().Add(loadLeaseTTL)))
+		}
+	})
+
+	DescribeTable("shares bulk confirmations", func(full bool) {
+		ctx := context.Background()
+		o := newOrigin(first)
+		a := h.open(shared(o, func(opts *Options[run]) {
+			opts.Prewarm = Prewarm{All: true}
+			opts.SourceMany = func(context.Context, string, []string) ([]run, error) { return []run{first}, nil }
+			opts.SourceChanged = func(context.Context, string, time.Time) ([]run, error) { return nil, nil }
+		})...)
+		Expect(a.Put(ctx, first)).To(Succeed())
+		Expect(a.Prewarm(ctx, key.Scope)).To(Succeed())
+		Expect(held(a, key.Scope)).To(ContainElement(key.ID))
+		if full {
+			_, err := a.refreshFull(ctx, key.Scope, a.warmScopeOf(key.Scope))
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			_, err := a.refreshSelective(ctx, key.Scope, []string{key.ID})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		b := h.open(shared(o)...)
+		Expect(b.RefreshIfOlder(ctx, time.Minute, key)).To(Succeed())
+		Expect(o.reads.Load()).To(BeZero())
+	}, Entry("SourceMany", false), Entry("unchanged after SourceChanged", true))
+
+	It("does not confirm a bulk result that lost its revision guard", func(ctx SpecContext) {
+		c := h.open(shared(newOrigin(first))...)
+		Expect(c.Put(ctx, first)).To(Succeed())
+		stale := first
+		stale.Status = "cancelled"
+		_, written, err := c.applyRefreshed(ctx, key.Scope, []run{stale}, map[string]uint64{key.ID: 0})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(written).To(BeZero())
+		Expect(c.checkedAt(ctx, key)).To(BeZero())
+		Expect(c.Get(ctx, key)).To(Equal(first))
+	})
+
 	It("reads the source once for processes that miss a record together", func(ctx SpecContext) {
 		o := newOrigin(first)
 		o.gate = make(chan struct{})

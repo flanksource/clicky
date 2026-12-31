@@ -140,7 +140,8 @@ type Options[T any] struct {
 	Middleware []SourceMiddleware
 	// ShareLoads makes processes that miss a record together read its source
 	// once, under a lease in L2, and enables RefreshIfOlder. It requires a
-	// Source. An explicit Refresh never waits for another process's load.
+	// Source that honors its context deadline (at most 28 seconds under
+	// the lease). An explicit Refresh never waits for another process's load.
 	ShareLoads bool
 
 	// clock is the time source of ranking, prewarm and refresh scheduling;
