@@ -32,6 +32,7 @@ type backoff struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	failed map[string]failure
+	swept  time.Time
 }
 
 func (b *backoff) run(ctx context.Context, call collection.SourceCall, next func(context.Context) error) error {
@@ -76,10 +77,12 @@ func (b *backoff) run(ctx context.Context, call collection.SourceCall, next func
 // prune forgets failures nobody retried long after their wait. The caller holds
 // b.mu.
 func (b *backoff) prune() {
-	if len(b.failed) < 1024 {
+	now := b.now()
+	if len(b.failed) < 1024 || now.Sub(b.swept) < time.Minute {
 		return
 	}
-	cutoff := b.now().Add(-b.config.MaxDelay)
+	b.swept = now
+	cutoff := now.Add(-b.config.MaxDelay)
 	for key, f := range b.failed {
 		if f.until.Before(cutoff) {
 			delete(b.failed, key)

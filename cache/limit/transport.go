@@ -74,7 +74,11 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		limits.Release(call)
 		return nil, err
 	}
-	seen, err := observe(resp, limits.now())
+	seen, err := counters(resp.Header, limits.now())
+	if err != nil {
+		limits.onError(err) // the response itself is good
+	}
+	seen.Refused, err = refused(resp, seen)
 	limits.Observe(req.Context(), call, seen)
 	if err != nil {
 		_ = resp.Body.Close()
@@ -83,10 +87,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// observe reads the X-RateLimit-* and Retry-After headers. A 403 is a refusal
-// only when it says so: it is also how an API denies permission.
-func observe(resp *http.Response, now time.Time) (Observation, error) {
-	h := resp.Header
+// counters reads the X-RateLimit-* and Retry-After headers.
+func counters(h http.Header, now time.Time) (Observation, error) {
 	seen := Observation{Resource: h.Get("X-RateLimit-Resource"), RetryAfter: retryAfter(h.Get("Retry-After"), now)}
 	if raw := h.Get("X-RateLimit-Remaining"); raw != "" {
 		values := make([]int, 4)
@@ -104,19 +106,21 @@ func observe(resp *http.Response, now time.Time) (Observation, error) {
 		seen.Counted = true
 		seen.Remaining, seen.Limit, seen.Used, seen.Reset = values[0], values[1], values[2], time.Unix(int64(values[3]), 0)
 	}
-	switch resp.StatusCode {
-	case http.StatusTooManyRequests:
-		seen.Refused = true
-	case http.StatusForbidden:
-		seen.Refused = seen.RetryAfter > 0 || seen.Counted && seen.Remaining == 0
-		if !seen.Refused {
-			var err error
-			if seen.Refused, err = mentionsLimit(resp); err != nil {
-				return seen, err
-			}
-		}
-	}
 	return seen, nil
+}
+
+// refused reports a refusal for rate. A 403 is one only when it says so: it is
+// also how an API denies permission.
+func refused(resp *http.Response, seen Observation) (bool, error) {
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return true, nil
+	case resp.StatusCode != http.StatusForbidden:
+		return false, nil
+	case seen.RetryAfter > 0 || seen.Counted && seen.Remaining == 0:
+		return true, nil
+	}
+	return mentionsLimit(resp)
 }
 
 // mentionsLimit looks for a secondary limit, which only the body names, and

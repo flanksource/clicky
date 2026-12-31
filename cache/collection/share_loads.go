@@ -14,6 +14,8 @@ const (
 	loadLeaseTTL  = 30 * time.Second
 	loadWaitFirst = 20 * time.Millisecond
 	loadWaitMax   = 250 * time.Millisecond
+	// A lease whose release takes longer is left to expire.
+	loadReleaseTimeout = 2 * time.Second
 )
 
 // RefreshIfOlder re-reads each key whose record is absent, or was last confirmed
@@ -86,7 +88,9 @@ func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func() (bool
 
 func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, done func() (bool, error), load func() error) (err error) {
 	defer func() {
-		_, released := c.opts.Store.Apply(context.WithoutCancel(ctx), cache.ConditionalBatch{
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadReleaseTimeout)
+		defer cancel()
+		_, released := c.opts.Store.Apply(release, cache.ConditionalBatch{
 			Guards: []cache.Guard{{Key: lease, Value: []byte(token)}}, Writes: []cache.Write{{Key: lease, Delete: true}}})
 		err = errors.Join(err, released)
 	}()
