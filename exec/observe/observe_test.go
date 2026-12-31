@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -34,8 +35,12 @@ var _ = Describe("a command run through os/exec", func() {
 
 		Expect(*events).To(HaveLen(1))
 		event := (*events)[0]
+		wantKeys := []string{"A", "TOKEN"}
+		if runtime.GOOS == "windows" {
+			wantKeys = []string{"A", "SYSTEMROOT", "TOKEN"}
+		}
 		Expect([]any{event.Phase, event.Command, event.Args, event.EnvKeys, event.ExitCode, event.Err, event.Stderr, event.PID}).
-			To(Equal([]any{observe.Exit, "sh", []string{"-c", "exit 3"}, []string{"A", "TOKEN"}, 3, err, "failed", cmd.Process.Pid}))
+			To(Equal([]any{observe.Exit, "sh", []string{"-c", "exit 3"}, wantKeys, 3, err, "failed", cmd.Process.Pid}))
 		Expect(event.Duration).To(BeNumerically(">", 0))
 		Expect(event.PGID).To(BeZero())
 	})
@@ -57,7 +62,11 @@ var _ = Describe("a command run through os/exec", func() {
 		cmd := exec.Command("true")
 		cmd.Env = []string{}
 		observe.Cmd(cmd).Exited(cmd.Run(), "")
-		Expect(*events).To(ConsistOf(HaveField("EnvKeys", BeEmpty())))
+		var wantKeys []string
+		if runtime.GOOS == "windows" {
+			wantKeys = []string{"SYSTEMROOT"}
+		}
+		Expect(*events).To(ConsistOf(HaveField("EnvKeys", ConsistOf(wantKeys))))
 	})
 
 	It("is reported when it never started", func() {
