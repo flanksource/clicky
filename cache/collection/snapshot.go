@@ -94,10 +94,17 @@ func (c *Collection[T]) snapshotSchema() string {
 }
 
 // persistSnapshot writes a loaded scope's index under the writer lease,
-// unless L2 already holds one at or past this process's cursor.
+// unless L2 already holds one at or past this process's cursor. Before the
+// follower knows the changelog's tail there is no cursor to name what a
+// snapshot covers, so none is written.
 func (c *Collection[T]) persistSnapshot(ctx context.Context, scope string) error {
-	st := c.scope(scope)
+	if !c.follower.isPositioned() {
+		return nil
+	}
+	// The cursor is read before the scope: a reposition in between would pair
+	// an index it dropped with the new tail.
 	cursor := c.follower.position()
+	st := c.scope(scope)
 	st.mu.Lock()
 	if !st.loaded || st.dropping {
 		st.mu.Unlock()

@@ -20,12 +20,15 @@ const replicationWait = 5 * time.Second
 // follower tails the collection's changelog from where it was at New, so
 // this process sees every write other processes make after that.
 type follower struct {
-	mu       sync.Mutex
-	cursor   string
-	advanced chan struct{}
-	failure  error
-	cancel   context.CancelFunc
-	done     chan struct{}
+	mu     sync.Mutex
+	cursor string
+	// positioned is false until the tail was read once: an empty cursor is
+	// then unknown, not the start of an empty changelog.
+	positioned bool
+	advanced   chan struct{}
+	failure    error
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 func (f *follower) position() string {
@@ -34,9 +37,15 @@ func (f *follower) position() string {
 	return f.cursor
 }
 
+func (f *follower) isPositioned() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.positioned
+}
+
 func (f *follower) advance(cursor string) {
 	f.mu.Lock()
-	f.cursor = cursor
+	f.cursor, f.positioned = cursor, true
 	f.failure = nil
 	if f.advanced != nil {
 		close(f.advanced)
@@ -119,13 +128,19 @@ func (f *follower) stop() {
 	<-f.done
 }
 
+// startFollower follows from the changelog's tail. A store that cannot answer
+// now is reported to OnError and retried by follow, as any later failure is;
+// only a caller that gave up is an error.
 func startFollower[T any](ctx context.Context, c *Collection[T]) (*follower, error) {
 	tail, err := c.tail(ctx)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		c.opts.OnError(err)
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	f := &follower{cursor: tail, cancel: cancel, done: make(chan struct{})}
+	f := &follower{cursor: tail, positioned: err == nil, cancel: cancel, done: make(chan struct{})}
 	c.follower = f
 	go func() {
 		defer close(f.done)
@@ -160,7 +175,14 @@ func (c *Collection[T]) tail(ctx context.Context) (string, error) {
 func (c *Collection[T]) follow(ctx context.Context, f *follower) {
 	lastSnapshot, lastAged := time.Now(), time.Now()
 	for ctx.Err() == nil {
-		entries, err := c.nextChanges(ctx, f.position())
+		var entries []cache.ChangeEntry
+		var err error
+		if !f.isPositioned() {
+			err = c.reposition(ctx, f)
+		}
+		if err == nil {
+			entries, err = c.nextChanges(ctx, f.position())
+		}
 		if errors.Is(err, cache.ErrChangeCursorExpired) {
 			err = c.resync(ctx, f)
 		}
@@ -297,9 +319,9 @@ func (c *Collection[T]) holds(ctx context.Context, k Key, revision string) bool 
 	return err == nil
 }
 
-// resync recovers from changes trimmed before this process read them:
-// every index and L1 entry is dropped and the cursor restarts at the tail.
-func (c *Collection[T]) resync(ctx context.Context, f *follower) error {
+// reposition starts the cursor at the changelog's tail and drops every index
+// and L1 entry, which may miss changes made before it.
+func (c *Collection[T]) reposition(ctx context.Context, f *follower) error {
 	tail, err := c.tail(ctx)
 	if err != nil {
 		return err
@@ -308,6 +330,14 @@ func (c *Collection[T]) resync(ctx context.Context, f *follower) error {
 		return err
 	}
 	f.advance(tail)
+	return nil
+}
+
+// resync recovers from changes trimmed before this process read them.
+func (c *Collection[T]) resync(ctx context.Context, f *follower) error {
+	if err := c.reposition(ctx, f); err != nil {
+		return err
+	}
 	c.opts.OnError(fmt.Errorf("collection %s: changelog trimmed past this process's cursor; indexes reload from L2", c.opts.Namespace))
 	return nil
 }
