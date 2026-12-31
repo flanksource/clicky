@@ -147,6 +147,7 @@ func joinSet(sets map[string]*cache.ZWrite, key, member string, score float64, t
 
 type batchOptions struct {
 	skipMoved bool
+	skipped   map[Key]bool
 	// previous pins source results to revisions captured before reading the source.
 	previous map[string]uint64
 }
@@ -171,6 +172,13 @@ func (c *Collection[T]) writeMany(ctx context.Context, values []T, opts batchOpt
 			return nil, err
 		}
 		out = append(out, records...)
+	}
+	if opts.skipped != nil {
+		for i, record := range out {
+			if !record.found {
+				opts.skipped[keys[i]] = true
+			}
+		}
 	}
 	return out, nil
 }

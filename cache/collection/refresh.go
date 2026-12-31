@@ -296,7 +296,11 @@ func (c *Collection[T]) refreshFull(ctx context.Context, scope string, w *warmSc
 	}
 	w.mu.Unlock()
 	for _, id := range unchanged {
-		c.reschedule(Key{Scope: scope, ID: id})
+		k := Key{Scope: scope, ID: id}
+		c.reschedule(k)
+		if err := c.markChecked(ctx, k); err != nil {
+			return changed, err
+		}
 	}
 	return changed, c.writeWatermark(ctx, scope, watermark{At: started.UnixMilli(), Seed: mark.Seed})
 }
@@ -333,12 +337,19 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 	if err := ctx.Err(); err != nil {
 		return seen, 0, err
 	}
-	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true, previous: previous})
+	skipped := make(map[Key]bool)
+	written, err := c.putMany(ctx, changed, batchOptions{skipMoved: true, previous: previous, skipped: skipped})
 	if err != nil {
 		return seen, written, err
 	}
 	for id := range seen {
-		c.reschedule(Key{Scope: scope, ID: id})
+		k := Key{Scope: scope, ID: id}
+		c.reschedule(k)
+		if !skipped[k] {
+			if err := c.markChecked(ctx, k); err != nil {
+				return seen, written, err
+			}
+		}
 	}
 	return seen, written, nil
 }

@@ -134,14 +134,14 @@ func (c *Collection[T]) load(ctx context.Context, k Key) (T, error) {
 			return c.loadMissing(ctx, k)
 		}
 		var loaded any
-		err := c.leasedLoad(ctx, k, func() (bool, error) {
+		err := c.leasedLoad(ctx, k, func(ctx context.Context) (bool, error) {
 			current, err := c.readL2(ctx, k)
 			if err != nil || !current.found {
 				return false, err
 			}
 			loaded = current.value
 			return true, c.observe(ctx, k, current, false)
-		}, func() (err error) {
+		}, func(ctx context.Context) (err error) {
 			loaded, err = c.loadMissing(ctx, k)
 			return err
 		})

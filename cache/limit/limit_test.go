@@ -43,6 +43,22 @@ type answer struct {
 	body              string
 }
 
+type expiryStore struct {
+	cache.ChangeStore
+	deadline time.Time
+}
+
+func (s *expiryStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (bool, error) {
+	for _, w := range batch.Writes {
+		if !w.ExpireAt.IsZero() {
+			s.deadline = w.ExpireAt
+		} else if w.TTL > 0 {
+			s.deadline = time.Now().Add(w.TTL)
+		}
+	}
+	return s.ChangeStore.Apply(ctx, batch)
+}
+
 var _ = Describe("Limits", func() {
 	var (
 		at      *clock
@@ -81,7 +97,7 @@ var _ = Describe("Limits", func() {
 	set := func(path string, a answer) { mu.Lock(); defer mu.Unlock(); answers[path] = a }
 
 	BeforeEach(func() {
-		at = &clock{at: time.Date(2026, 12, 31, 8, 40, 0, 0, time.UTC)}
+		at = &clock{at: time.Now().UTC().Truncate(time.Second)}
 		store = cache.NewMemory().(cache.ChangeStore)
 		answers, hits = map[string]answer{}, map[string]int{}
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +236,7 @@ var _ = Describe("Limits", func() {
 		DeferCleanup(l.Close)
 		malformed := map[string]string{"X-RateLimit-Remaining": "many"}
 		set("/ok", answer{header: malformed, body: "data"})
-		set("/busy", answer{status: 429, header: malformed})
+		set("/busy", answer{status: 429, header: map[string]string{"X-RateLimit-Remaining": "many", "Retry-After": "30"}})
 		c := client(l)
 
 		status, body, err := get(ctx, c, "/ok")
@@ -231,10 +247,34 @@ var _ = Describe("Limits", func() {
 		_, _, err = get(ctx, c, "/busy")
 		var blocked *ErrBlocked
 		Expect(errors.As(err, &blocked)).To(BeTrue(), "got %v", err)
+		Expect(blocked.Until).To(BeTemporally("==", at.now().Add(30*time.Second)))
 		Expect(count("/busy")).To(Equal(1))
 		Expect(reported).To(HaveLen(2))
 		Expect(reported[0]).To(MatchError(ContainSubstring("X-RateLimit-Remaining")))
 	})
+
+	It("retains shared buckets through long blocks and resets", func(ctx SpecContext) {
+		s := &expiryStore{ChangeStore: store}
+		store = s
+		l := open()
+		call := Call{Principal: "user", Class: "runs"}
+		Expect(l.Acquire(ctx, call)).To(Succeed())
+		l.Observe(ctx, call, Observation{Refused: true, RetryAfter: 48 * time.Hour})
+		Expect(s.deadline).To(BeTemporally(">=", at.now().Add(48*time.Hour)))
+		call.Class = "jobs"
+		Expect(l.Acquire(ctx, call)).To(Succeed())
+		reset := at.now().Add(72 * time.Hour)
+		l.Observe(ctx, call, Observation{Counted: true, Reset: reset})
+		Expect(s.deadline).To(BeTemporally(">=", reset))
+	})
+
+	DescribeTable("replaces exhausted counters at rollover", func(window time.Duration) {
+		now := at.now()
+		old := Bucket{Limit: 100, Used: 100, Reset: now, ObservedAt: now.Add(-window)}
+		fresh := Bucket{Limit: 100, Used: 1, Remaining: 99, Reset: now.Add(window), ObservedAt: now}
+		Expect(old.merge(fresh)).To(Equal(fresh))
+		Expect(fresh.merge(old)).To(Equal(fresh))
+	}, Entry("one second", time.Second), Entry("one minute", time.Minute))
 
 	It("merges observations the same way in either order", func() {
 		now := at.now()
