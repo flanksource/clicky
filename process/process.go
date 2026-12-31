@@ -291,12 +291,13 @@ func parseSnapshot(output []byte, location *time.Location) (*Snapshot, error) {
 }
 
 // parseProcessLine parses one row of psFormat; lstart spans five fields,
-// and user one, as owner names hold no spaces.
+// and user one, as owner names hold no spaces. A process may show no
+// command: any program can blank its own.
 func parseProcessLine(line string, location *time.Location) (Process, error) {
 	const uidField, userField, commandField = 12, 13, 14
 	fields := strings.Fields(line)
-	if len(fields) <= commandField {
-		return Process{}, fmt.Errorf("ps row has %d fields, want more than %d: %q", len(fields), commandField, line)
+	if len(fields) < commandField {
+		return Process{}, fmt.Errorf("ps row has %d fields, want at least %d: %q", len(fields), commandField, line)
 	}
 	pid, pidErr := strconv.Atoi(fields[0])
 	ppid, ppidErr := strconv.Atoi(fields[1])

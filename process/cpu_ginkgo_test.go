@@ -50,6 +50,16 @@ var _ = Describe("cumulative CPU time", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("pcpu"), ContainSubstring("x.y"))))
 	})
 
+	It("lists a process that shows no command, and those beside it", func() {
+		snapshot, err := parseSnapshot([]byte("9000 1 1.5 2.0 1024 S 0:01.00 Mon Sep  8 10:00:00 2026 501 acme   \n9001 1 1.5 2.0 1024 S 0:01.00 Mon Sep  8 10:00:00 2026 501 acme agent"), time.UTC)
+		Expect(err).NotTo(HaveOccurred())
+		commands := map[int]string{}
+		for _, process := range snapshot.All() {
+			commands[process.PID] = process.Command
+		}
+		Expect(commands).To(Equal(map[int]string{9000: "", 9001: "agent"}))
+	})
+
 	It("fails loudly on a truncated ps row", func() {
 		_, err := parseSnapshot([]byte("9000 1 1.5 2.0 1024 S"), time.UTC)
 		Expect(err).To(MatchError(ContainSubstring("9000 1 1.5")))
