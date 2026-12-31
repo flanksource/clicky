@@ -2,6 +2,7 @@ package collection
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -27,7 +28,7 @@ type SourceCall struct {
 }
 
 // SourceMiddleware runs around every source callback. It may change the context
-// next receives, or return without calling next. Returning a *RefreshDeferred
+// next receives, or return an error without calling next. Returning a *RefreshDeferred
 // postpones a scheduled refresh without reporting a failure.
 type SourceMiddleware func(ctx context.Context, call SourceCall, next func(context.Context) error) error
 
@@ -76,9 +77,10 @@ func (o Options[T]) guardSources() Options[T] {
 func guarded[T, R any](ctx context.Context, o Options[T], call SourceCall, read func(context.Context) (R, error)) (R, error) {
 	call.Namespace, call.Reason = o.Namespace, SourceReason(ctx)
 	var out R
+	var loaded bool
 	next := func(ctx context.Context) error {
 		value, err := read(ctx)
-		out = value
+		out, loaded = value, err == nil
 		return err
 	}
 	for i := len(o.Middleware) - 1; i >= 0; i-- {
@@ -88,6 +90,10 @@ func guarded[T, R any](ctx context.Context, o Options[T], call SourceCall, read 
 	if err := next(ctx); err != nil {
 		var zero R
 		return zero, err
+	}
+	// An empty result would delete the records it leaves out.
+	if !loaded {
+		return out, fmt.Errorf("collection %s: middleware reported success for a %s read that did not succeed", o.Namespace, call.Op)
 	}
 	return out, nil
 }

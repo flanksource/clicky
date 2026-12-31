@@ -60,6 +60,13 @@ var _ = Describe("Source middleware", func() {
 		Expect(order[:4]).To(Equal([]string{"outer", "inner", "outer", "inner"}))
 	})
 
+	It("rejects middleware that reports success without a successful read", func() {
+		skip := Options[string]{Namespace: "skipped", Middleware: []SourceMiddleware{
+			func(context.Context, SourceCall, func(context.Context) error) error { return nil }}}
+		_, err := guarded(context.Background(), skip, SourceCall{Op: SourceOpAll}, func(context.Context) ([]string, error) { return []string{"a"}, nil })
+		Expect(err).To(MatchError(ContainSubstring("did not succeed")))
+	})
+
 	It("keeps a refused read away from the source and reports why it ran", func(ctx SpecContext) {
 		o := newOrigin(first)
 		refused := errors.New("refused")

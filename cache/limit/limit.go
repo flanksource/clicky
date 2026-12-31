@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	bucketTTL      = 2 * time.Hour
+	bucketTTL      = 25 * time.Hour // outlives a daily limit
+	shareTimeout   = 2 * time.Second
 	writeInterval  = time.Second
 	sameWindow     = 5 * time.Second
 	secondaryLimit = time.Minute
@@ -283,7 +284,9 @@ func (l *Limits) Observe(ctx context.Context, call Call, seen Observation) {
 	if !write {
 		return
 	}
-	if err := l.share(context.WithoutCancel(ctx), out); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareTimeout)
+	defer cancel()
+	if err := l.share(ctx, out); err != nil {
 		l.onError(fmt.Errorf("limit: share %s: %w", call.Class, err))
 	}
 }

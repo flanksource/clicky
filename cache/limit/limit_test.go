@@ -213,6 +213,29 @@ var _ = Describe("Limits", func() {
 		}
 	})
 
+	It("keeps a response whose counters are malformed, and still honours a 429", func(ctx SpecContext) {
+		var reported []error
+		l, err := New(ctx, Options{Namespace: "malformed", Store: store, clock: at.now, OnError: func(err error) { reported = append(reported, err) }})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(l.Close)
+		malformed := map[string]string{"X-RateLimit-Remaining": "many"}
+		set("/ok", answer{header: malformed, body: "data"})
+		set("/busy", answer{status: 429, header: malformed})
+		c := client(l)
+
+		status, body, err := get(ctx, c, "/ok")
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{status, body}).To(Equal([]any{200, "data"}))
+		_, _, err = get(ctx, c, "/busy")
+		Expect(err).NotTo(HaveOccurred())
+		_, _, err = get(ctx, c, "/busy")
+		var blocked *ErrBlocked
+		Expect(errors.As(err, &blocked)).To(BeTrue(), "got %v", err)
+		Expect(count("/busy")).To(Equal(1))
+		Expect(reported).To(HaveLen(2))
+		Expect(reported[0]).To(MatchError(ContainSubstring("X-RateLimit-Remaining")))
+	})
+
 	It("merges observations the same way in either order", func() {
 		now := at.now()
 		old := Bucket{Limit: 5000, Remaining: 0, Used: 5000, Reset: now, BlockedUntil: now, ObservedAt: now}
