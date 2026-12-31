@@ -118,11 +118,14 @@ func (o *observer) publish(event Event) {
 // Command reports one run of an *exec.Cmd its caller starts itself.
 type Command struct {
 	cmd       *exec.Cmd
+	envKeys   []string
 	startedAt time.Time
 }
 
 // Cmd begins reporting cmd; call it just before cmd starts.
-func Cmd(cmd *exec.Cmd) Command { return Command{cmd: cmd, startedAt: time.Now()} }
+func Cmd(cmd *exec.Cmd) Command {
+	return Command{cmd: cmd, envKeys: EnvKeys(cmd.Environ()), startedAt: time.Now()}
+}
 
 // Exited reports the end of the command, or its failure to start, with err
 // from Run, Start or Wait and the error output it wrote. It is reported even
@@ -133,7 +136,7 @@ func (c Command) Exited(err error, stderr string) {
 		return
 	}
 	event := Event{Phase: Exit, Name: c.cmd.Path, Dir: c.cmd.Dir, PPID: os.Getpid(), StartedAt: c.startedAt,
-		Duration: time.Since(c.startedAt), Err: err, ExitCode: -1, EnvKeys: EnvKeys(c.cmd.Env)}
+		Duration: time.Since(c.startedAt), Err: err, ExitCode: -1, EnvKeys: c.envKeys}
 	for i, arg := range c.cmd.Args {
 		if i == 0 {
 			event.Command = arg
@@ -143,6 +146,9 @@ func (c Command) Exited(err error, stderr string) {
 	}
 	if c.cmd.Process != nil {
 		event.PID = c.cmd.Process.Pid
+		if createsProcessGroup(c.cmd.SysProcAttr) {
+			event.PGID = event.PID
+		}
 	}
 	if c.cmd.ProcessState != nil {
 		event.ExitCode = c.cmd.ProcessState.ExitCode()
@@ -155,7 +161,7 @@ func (c Command) Exited(err error, stderr string) {
 	Publish(event)
 }
 
-var urlUserInfo = regexp.MustCompile(`(://)[^/\s@]+@`)
+var urlUserInfo = regexp.MustCompile(`(://)[^/?#\s]+@`)
 
 func withoutUserInfo(text string) string { return urlUserInfo.ReplaceAllString(text, "$1") }
 

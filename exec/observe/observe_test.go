@@ -2,6 +2,7 @@ package observe_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"testing"
 
@@ -36,6 +37,27 @@ var _ = Describe("a command run through os/exec", func() {
 		Expect([]any{event.Phase, event.Command, event.Args, event.EnvKeys, event.ExitCode, event.Err, event.Stderr, event.PID}).
 			To(Equal([]any{observe.Exit, "sh", []string{"-c", "exit 3"}, []string{"A", "TOKEN"}, 3, err, "failed", cmd.Process.Pid}))
 		Expect(event.Duration).To(BeNumerically(">", 0))
+		Expect(event.PGID).To(BeZero())
+	})
+
+	It("captures inherited keys at start even for late observers", func() {
+		const key = "CLICKY_OBSERVE_INHERITED"
+		GinkgoT().Setenv(key, "inherited")
+		cmd := exec.Command("true")
+		command := observe.Cmd(cmd)
+		Expect(cmd.Start()).To(Succeed())
+		Expect(os.Unsetenv(key)).To(Succeed())
+		events := watch()
+		command.Exited(cmd.Wait(), "")
+		Expect(*events).To(ConsistOf(HaveField("EnvKeys", ContainElement(key))))
+	})
+
+	It("does not inherit keys for an explicitly empty environment", func() {
+		events := watch()
+		cmd := exec.Command("true")
+		cmd.Env = []string{}
+		observe.Cmd(cmd).Exited(cmd.Run(), "")
+		Expect(*events).To(ConsistOf(HaveField("EnvKeys", BeEmpty())))
 	})
 
 	It("is reported when it never started", func() {
@@ -67,6 +89,17 @@ var _ = Describe("a command run through os/exec", func() {
 		Expect(*events).To(ConsistOf(And(
 			HaveField("Args", []string{"https://example.com/a", "https://example.com/b"}),
 			HaveField("Stderr", "cannot read https://example.com/a"),
+		)))
+	})
+
+	It("removes userinfo through the last @ only within the authority", func() {
+		events := watch()
+		const url = "https://user:p@ss@example.com/repo@ref"
+		cmd := exec.Command("true", url, "https://example.com?q=@name", "https://example.com#@ref")
+		observe.Cmd(cmd).Exited(cmd.Run(), "cannot read "+url)
+		Expect(*events).To(ConsistOf(And(
+			HaveField("Args", []string{"https://example.com/repo@ref", "https://example.com?q=@name", "https://example.com#@ref"}),
+			HaveField("Stderr", "cannot read https://example.com/repo@ref"),
 		)))
 	})
 
