@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.143](https://github.com/flanksource/clicky/compare/v1.21.142...v1.21.143) (2026-12-31)
+
+
+### ✅ Tests
+
+* **exec:** Handle Windows SYSTEMROOT env var in observe tests ([e08a8b6](https://github.com/flanksource/clicky/commit/e08a8b6bcf0f22e87dc90bc1d699e1738db59c0a))
+
+
+### ✨ Features
+
+* **exec:** report process group and capture start-time env keys ([9b259e0](https://github.com/flanksource/clicky/commit/9b259e05d4586e5087da83bb56c858f92e4d2519))
+* **exec:** share process observers with os/exec callers ([6512af2](https://github.com/flanksource/clicky/commit/6512af2422c7d2d533c2c6927cff9a21a2c5f283))
+
+
+### 🐛 Bug Fixes
+
+* **api:** fix MDX span attribute quoting for Tailwind theme apostrophes ([e74b856](https://github.com/flanksource/clicky/commit/e74b8564111c8da663de8c4adaf7cdad3971af9d))
+* **cache:** drop partitioned records when a collection's indexes reload ([8c825f4](https://github.com/flanksource/clicky/commit/8c825f40f0ecfe0595c88f60c18fab8d92645598))
+* **cache:** fix duplicate catalog change events and mirror flags before arg validation ([59fa998](https://github.com/flanksource/clicky/commit/59fa998bf4933c3fad7b71eaddc594dab980f3fd))
+* **cache:** retry a collection's first changelog read instead of failing to open ([cc9aad5](https://github.com/flanksource/clicky/commit/cc9aad5930e970be06fea3a476da50a5d3cbb2d4))
+* **entity:** Print the partial result of an action that fails ([970860a](https://github.com/flanksource/clicky/commit/970860ac5a4c6ba4d0ea17867946b61a1b0f9ecc))
+* **markdown:** escape colour attributes in rendered spans ([7446517](https://github.com/flanksource/clicky/commit/74465170e055d4c38f7f5d6d4a3b0b344118b34b))
+* **mcp:** deliver typed action flags and keep stdio shutdown quiet ([fa95447](https://github.com/flanksource/clicky/commit/fa95447d0e0789cdaad19572c5c0ee901543b125))
+* **mcp:** keep task diagnostics off MCP stdio protocol stdout ([bfb5225](https://github.com/flanksource/clicky/commit/bfb5225d6fa3ca7b004b9fdc7030428c983d1d2b))
+* **process:** list the host's processes when one of them shows no command ([2841f76](https://github.com/flanksource/clicky/commit/2841f766bb22f2424328b6452e4e82486a03a78f))
+
+
+### 👷 CI/CD
+
+* pin the actions of the release and docs workflows to commits, which the repository requires ([11a21be](https://github.com/flanksource/clicky/commit/11a21be971db739ea0a35ae9bc8db1afe780da11))
+* pin the actions of the test workflow to commits ([ba7602c](https://github.com/flanksource/clicky/commit/ba7602c5548d8291bc9de21dfb774d19e5c09181))
+* send gavel results to the hosted gavel ([64b6c8c](https://github.com/flanksource/clicky/commit/64b6c8c54b6a3bb9afe52876cc5747f28543862a))
+
 ## [1.21.142](https://github.com/flanksource/clicky/compare/v1.21.141...v1.21.142) (2026-12-27)
 
 
