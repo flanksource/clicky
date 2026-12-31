@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -90,13 +91,15 @@ func (c *Collection[T]) leasedLoad(ctx context.Context, k Key, done func(context
 	}
 }
 
-func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, done func(context.Context) (bool, error), load func(context.Context) error) (err error) {
+func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, done func(context.Context) (bool, error), load func(context.Context) error) error {
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadReleaseTimeout)
 		defer cancel()
-		_, released := c.opts.Store.Apply(release, cache.ConditionalBatch{
+		_, err := c.opts.Store.Apply(release, cache.ConditionalBatch{
 			Guards: []cache.Guard{{Key: lease, Value: []byte(token)}}, Writes: []cache.Write{{Key: lease, Delete: true}}})
-		err = errors.Join(err, released)
+		if err != nil {
+			c.opts.OnError(fmt.Errorf("collection %s: release %s: %w", c.opts.Namespace, lease, err))
+		}
 	}()
 	// The previous holder may have finished between done and taking the lease.
 	if ok, err := done(ctx); ok || err != nil {
@@ -108,16 +111,29 @@ func (c *Collection[T]) loadHolding(ctx context.Context, lease, token string, do
 	return load(ctx)
 }
 
-// markChecked records that the source just confirmed k, for RefreshIfOlder.
-func (c *Collection[T]) markChecked(ctx context.Context, k Key) error {
-	if !c.opts.ShareLoads {
-		return nil
+// A failed marker write costs a future refresh but leaves the loaded value valid.
+func (c *Collection[T]) markChecked(ctx context.Context, keys ...Key) {
+	if !c.opts.ShareLoads || len(keys) == 0 {
+		return
 	}
-	at := strconv.FormatInt(c.now().UnixMilli(), 10)
-	if err := c.opts.Store.Set(ctx, c.key("checked", k), []byte(at), c.opts.TTL); err != nil {
-		return fmt.Errorf("collection %s: record check of %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err)
+	at := []byte(strconv.FormatInt(c.now().UnixMilli(), 10))
+	if len(keys) == 1 {
+		k := keys[0]
+		if err := c.opts.Store.Set(ctx, c.key("checked", k), at, c.opts.TTL); err != nil {
+			c.opts.OnError(fmt.Errorf("collection %s: record check of %s/%s: %w", c.opts.Namespace, k.Scope, k.ID, err))
+		}
+		return
 	}
-	return nil
+	for chunk := range slices.Chunk(keys, recordsPerBatch) {
+		writes := make([]cache.Write, len(chunk))
+		for i, k := range chunk {
+			writes[i] = cache.Write{Key: c.key("checked", k), Value: at, TTL: c.opts.TTL}
+		}
+		if err := cache.SetAll(ctx, c.opts.Store, writes); err != nil {
+			c.opts.OnError(fmt.Errorf("collection %s: record %d checks in %q: %w", c.opts.Namespace, len(chunk), chunk[0].Scope, err))
+			return
+		}
+	}
 }
 
 func (c *Collection[T]) checkedAt(ctx context.Context, k Key) (time.Time, error) {

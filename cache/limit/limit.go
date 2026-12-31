@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,6 +61,22 @@ type Bucket struct {
 	ObservedAt   time.Time `json:"observedAt,omitzero"`
 	// Failures counts consecutive refusals that named no retry time.
 	Failures int `json:"failures,omitempty"`
+	// Counters preserves each contributing reset when reported windows overlap.
+	Counters []Counter `json:"counters,omitempty"`
+}
+
+// Counter keeps the most conservative counts reported for one reset time.
+type Counter struct {
+	Reset     time.Time `json:"reset"`
+	Remaining int       `json:"remaining"`
+	Used      int       `json:"used"`
+}
+
+func (b Bucket) counters() []Counter {
+	if len(b.Counters) != 0 {
+		return b.Counters
+	}
+	return []Counter{{Reset: b.Reset, Remaining: b.Remaining, Used: b.Used}}
 }
 
 // ID names the bucket in its collection.
@@ -76,9 +93,6 @@ func (b Bucket) merge(o Bucket) Bucket {
 	if other.Reset.After(next.Reset) {
 		next, other = other, next
 	}
-	if next.Reset.Equal(other.Reset) || (next.ObservedAt.Before(other.Reset) && next.Reset.Sub(other.Reset) < sameWindow) {
-		next.Remaining, next.Used = min(next.Remaining, other.Remaining), max(next.Used, other.Used)
-	}
 	if other.BlockedUntil.After(next.BlockedUntil) {
 		next.BlockedUntil = other.BlockedUntil
 	}
@@ -87,7 +101,40 @@ func (b Bucket) merge(o Bucket) Bucket {
 		latest = o
 	}
 	next.ObservedAt, next.Failures = latest.ObservedAt, latest.Failures
+	if len(next.Counters) == 0 && len(other.Counters) == 0 && next.Reset.Equal(other.Reset) {
+		next.Remaining, next.Used = min(next.Remaining, other.Remaining), max(next.Used, other.Used)
+		return next
+	}
+	if len(next.Counters) == 0 && next.Reset.Sub(other.Reset) >= sameWindow {
+		return next
+	}
+	next.mergeCounters(other)
 	return next
+}
+
+func (b *Bucket) mergeCounters(other Bucket) {
+	all := slices.Concat(b.counters(), other.counters())
+	slices.SortFunc(all, func(a, b Counter) int { return b.Reset.Compare(a.Reset) })
+	active := all[:0]
+	for _, c := range all {
+		if !c.Reset.Equal(b.Reset) && (!c.Reset.After(b.ObservedAt) || b.Reset.Sub(c.Reset) >= sameWindow) {
+			break
+		}
+		if n := len(active); n > 0 && active[n-1].Reset.Equal(c.Reset) {
+			active[n-1].Remaining = min(active[n-1].Remaining, c.Remaining)
+			active[n-1].Used = max(active[n-1].Used, c.Used)
+		} else {
+			active = append(active, c)
+		}
+	}
+	b.Remaining, b.Used = active[0].Remaining, active[0].Used
+	b.Counters = nil
+	if len(active) > 1 {
+		b.Counters = active
+		for _, c := range active[1:] {
+			b.Remaining, b.Used = min(b.Remaining, c.Remaining), max(b.Used, c.Used)
+		}
+	}
 }
 
 // ErrBlocked is returned instead of sending a request the limit forbids.
@@ -277,6 +324,7 @@ func (l *Limits) Observe(ctx context.Context, call Call, seen Observation) {
 		next.Resource, next.Limit, next.Remaining, next.Used, next.Reset = seen.Resource, seen.Limit, seen.Remaining, seen.Used, seen.Reset
 	} else {
 		next.Resource, next.Limit, next.Remaining, next.Used, next.Reset = before.Resource, before.Limit, before.Remaining, before.Used, before.Reset
+		next.Counters = before.Counters
 	}
 	if seen.Refused {
 		next.BlockedUntil, next.Failures = refusedUntil(seen, before.Failures, now)
@@ -306,7 +354,7 @@ func refusedUntil(seen Observation, failures int, now time.Time) (time.Time, int
 	switch {
 	case seen.RetryAfter > 0:
 		return now.Add(seen.RetryAfter), 0
-	case seen.Counted && seen.Remaining == 0 && seen.Reset.Unix() > 0:
+	case seen.Counted && seen.Remaining == 0 && seen.Reset.After(now):
 		return seen.Reset, 0
 	}
 	failures++

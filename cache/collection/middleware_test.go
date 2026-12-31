@@ -3,10 +3,13 @@ package collection
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/flanksource/clicky/cache"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -103,6 +106,31 @@ var _ = Describe("Source middleware", func() {
 	})
 })
 
+type checkStore struct {
+	cache.ChangeStore
+	batches []int
+	failure error
+}
+
+func (s *checkStore) SetBatch(ctx context.Context, writes []cache.Write) error {
+	s.batches = append(s.batches, len(writes))
+	return cache.SetAll(ctx, s.ChangeStore, writes)
+}
+
+func (s *checkStore) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if s.failure != nil && strings.Contains(key, ":checked:") {
+		return s.failure
+	}
+	return s.ChangeStore.Set(ctx, key, value, ttl)
+}
+
+func (s *checkStore) Apply(ctx context.Context, batch cache.ConditionalBatch) (bool, error) {
+	if s.failure != nil && batch.Writes[0].Delete && strings.Contains(batch.Writes[0].Key, ":load-lease:") {
+		return false, s.failure
+	}
+	return s.ChangeStore.Apply(ctx, batch)
+}
+
 var _ = Describe("Shared loads", func() {
 	var (
 		h     *harness
@@ -116,6 +144,56 @@ var _ = Describe("Shared loads", func() {
 		h = newHarness()
 		first = runs()[0]
 		key = Key{Scope: first.Environment, ID: first.ID}
+	})
+
+	It("reports marker and release failures without discarding the stored result", func(ctx SpecContext) {
+		failure := errors.New("bookkeeping unavailable")
+		h.store = &checkStore{ChangeStore: h.store, failure: failure}
+		c := h.open(shared(newOrigin(first))...)
+		Expect(c.Get(ctx, key)).To(Equal(first))
+		Expect(h.errors).To(Receive(MatchError(failure)))
+		Expect(h.errors).To(Receive(MatchError(failure)))
+		Expect(c.Get(ctx, key)).To(Equal(first))
+	})
+
+	It("releases the lease when a nested refresh waiter is canceled", func(ctx SpecContext) {
+		o := newOrigin(first)
+		o.gate = make(chan struct{})
+		c := h.open(shared(o)...)
+		release := sync.OnceFunc(func() { close(o.gate) })
+		defer release()
+		leader := make(chan error, 1)
+		go func() { leader <- c.Refresh(ctx, key) }()
+		Eventually(o.reads.Load).Should(Equal(int32(1)))
+		wait, cancel := context.WithCancel(ctx)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- c.RefreshIfOlder(wait, 0, key) }()
+		lease := func() error {
+			_, err := h.store.Get(ctx, c.key("load-lease", key))
+			return err
+		}
+		Eventually(lease).Should(Succeed())
+		cancel()
+		Eventually(result).Should(Receive(MatchError(context.Canceled)))
+		Eventually(lease).Should(MatchError(cache.ErrKeyNotFound))
+		Expect(o.reads.Load()).To(Equal(int32(1)))
+		release()
+		Eventually(leader).Should(Receive(BeNil()))
+	})
+
+	It("pipelines bulk confirmations in bounded batches", func(ctx SpecContext) {
+		store := &checkStore{ChangeStore: h.store}
+		h.store = store
+		c := h.open(shared(newOrigin(first))...)
+		rows := make([]run, recordsPerBatch+1)
+		for i := range rows {
+			rows[i] = first
+			rows[i].ID = strconv.Itoa(i)
+		}
+		_, _, err := c.applyRefreshed(ctx, key.Scope, rows, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.batches).To(Equal([]int{recordsPerBatch, 1}))
 	})
 
 	It("bounds missing and stale reads by the load lease", func(ctx SpecContext) {
