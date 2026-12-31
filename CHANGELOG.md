@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.144](https://github.com/flanksource/clicky/compare/v1.21.143...v1.21.144) (2026-12-31)
+
+
+### ✨ Features
+
+* **cache:** add source middleware, shared loads and shared rate limits ([f1413e7](https://github.com/flanksource/clicky/commit/f1413e762ffaf64bdebd6540832d673e97623bf4))
+
+
+### 🐛 Bug Fixes
+
+* **cache:** batch checked markers and preserve overlapping limit windows ([e22bd9c](https://github.com/flanksource/clicky/commit/e22bd9cd3f97e90218b16e58f18d12b8235c5c64))
+* **cache:** bound shared loads by lease and fix limit bucket expiry and merging ([cf7f190](https://github.com/flanksource/clicky/commit/cf7f190965f4e4532b3837d5c6210b30b41ebb2a))
+* **cache:** keep responses with malformed limit headers and bound detached writes ([c9bb2bd](https://github.com/flanksource/clicky/commit/c9bb2bd9a297ad225e8daff607bc44e915cb6449))
+* **cache:** read rate limit headers at the width they are stored ([73a5d89](https://github.com/flanksource/clicky/commit/73a5d89f2f727f0258e3c78f052eb7d582152b63))
+
 ## [1.21.143](https://github.com/flanksource/clicky/compare/v1.21.142...v1.21.143) (2026-12-31)
 
 
