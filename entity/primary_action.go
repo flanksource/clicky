@@ -39,7 +39,7 @@ func generatePrimaryAction(entityCmd *cobra.Command, action ActionInfo) {
 		})
 		result, err := runEntityOp(c, op, flagMap, args)
 		if err != nil {
-			return err
+			return renderFailure(c.Context(), result, err)
 		}
 		if result != nil {
 			return RenderResult(c.Context(), result)
