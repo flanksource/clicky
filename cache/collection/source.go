@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/cache"
@@ -109,18 +110,32 @@ func (s *sourcing[T]) sharedLoad(ctx context.Context, key string, load func() (a
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		value, err, _ := s.loads.Do(key, func() (any, error) {
+		var leader atomic.Bool
+		result := s.loads.DoChan(key, func() (any, error) {
+			leader.Store(true)
+			if err := ctx.Err(); err != nil {
+				return nil, interrupted{err}
+			}
 			value, err := load()
 			if err != nil && ctx.Err() != nil {
 				return nil, interrupted{ctx.Err()}
 			}
 			return value, err
 		})
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
+			// Only the leader owns the load and its cleanup, including any lease.
+			if leader.Load() {
+				<-result
+			}
 			return nil, ctx.Err()
-		}
-		if _, retry := err.(interrupted); !retry {
-			return value, err
+		case r := <-result:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if _, retry := r.Err.(interrupted); !retry {
+				return r.Val, r.Err
+			}
 		}
 	}
 }
@@ -188,7 +203,8 @@ func (c *Collection[T]) loadMissing(ctx context.Context, k Key) (any, error) {
 		}
 		return current.value, c.observe(ctx, k, current, false)
 	}
-	return value, c.markChecked(ctx, k)
+	c.markChecked(ctx, k)
+	return value, nil
 }
 
 func (c *Collection[T]) storeLoaded(ctx context.Context, k Key, value T, previous uint64, silent bool) (bool, error) {
@@ -263,13 +279,15 @@ func (c *Collection[T]) readRefreshed(ctx context.Context, k Key, reason LoadRea
 	unchanged = current.found && unchanged
 	if unchanged && reason != LoadRefresh {
 		c.reschedule(k)
-		return true, c.markChecked(ctx, k)
+		c.markChecked(ctx, k)
+		return true, nil
 	}
 	ok, err := c.storeLoaded(ctx, k, value, previous, unchanged)
 	if err != nil || !ok {
 		return ok, err
 	}
-	return true, c.markChecked(ctx, k)
+	c.markChecked(ctx, k)
+	return true, nil
 }
 
 func (c *Collection[T]) deleteRefreshed(ctx context.Context, k Key, previous uint64, fenceAbsent bool) (bool, error) {

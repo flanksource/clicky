@@ -276,12 +276,39 @@ var _ = Describe("Limits", func() {
 		Expect(fresh.merge(old)).To(Equal(fresh))
 	}, Entry("one second", time.Second), Entry("one minute", time.Minute))
 
+	It("backs off when a refusal names an expired reset", func() {
+		now := at.now()
+		for _, reset := range []time.Time{now, now.Add(-time.Second)} {
+			until, failures := refusedUntil(Observation{Refused: true, Counted: true, Reset: reset}, 1, now)
+			Expect(until).To(Equal(now.Add(2 * secondaryLimit)))
+			Expect(failures).To(Equal(2))
+		}
+	})
+
+	It("discards only expired counters across overlapping resets in any order", func(ctx SpecContext) {
+		now := at.now()
+		a := Bucket{Limit: 100, Reset: now.Add(10 * time.Second), ObservedAt: now.Add(9 * time.Second), Used: 100}
+		b := Bucket{Limit: 100, Reset: now.Add(11 * time.Second), ObservedAt: now.Add(9500 * time.Millisecond), Remaining: 10, Used: 90}
+		c := Bucket{Limit: 100, Reset: now.Add(12 * time.Second), ObservedAt: now.Add(10500 * time.Millisecond), Remaining: 99, Used: 1}
+		l := open()
+		for i, order := range [][]Bucket{{a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+			for _, bucket := range order {
+				bucket.Principal, bucket.Class = "user", strconv.Itoa(i)
+				Expect(l.share(ctx, bucket)).To(Succeed())
+			}
+			got, err := l.rows.Get(ctx, collection.Key{ID: "user/" + strconv.Itoa(i)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect([]int{got.Remaining, got.Used}).To(Equal([]int{10, 90}))
+		}
+	})
+
 	It("merges observations the same way in either order", func() {
 		now := at.now()
 		old := Bucket{Limit: 5000, Remaining: 0, Used: 5000, Reset: now, BlockedUntil: now, ObservedAt: now}
 		low := Bucket{Limit: 5000, Remaining: 10, Used: 4990, Reset: now.Add(time.Hour), ObservedAt: now.Add(time.Second)}
 		high := Bucket{Limit: 5000, Remaining: 90, Used: 4910, Reset: now.Add(time.Hour + time.Second), ObservedAt: now.Add(2 * time.Second)}
 		want := Bucket{Limit: 5000, Remaining: 10, Used: 4990, Reset: high.Reset, BlockedUntil: now, ObservedAt: high.ObservedAt}
+		want.Counters = []Counter{{Reset: high.Reset, Remaining: 90, Used: 4910}, {Reset: low.Reset, Remaining: 10, Used: 4990}}
 		Expect(old.merge(low).merge(high)).To(Equal(want))
 		Expect(high.merge(low).merge(old)).To(Equal(want))
 	})

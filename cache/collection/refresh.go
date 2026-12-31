@@ -288,20 +288,17 @@ func (c *Collection[T]) refreshFull(ctx context.Context, scope string, w *warmSc
 		return changed, err
 	}
 	w.mu.Lock()
-	var unchanged []string
+	var unchanged []Key
 	for id := range w.entries {
 		if !seen[id] {
-			unchanged = append(unchanged, id)
+			unchanged = append(unchanged, Key{Scope: scope, ID: id})
 		}
 	}
 	w.mu.Unlock()
-	for _, id := range unchanged {
-		k := Key{Scope: scope, ID: id}
+	for _, k := range unchanged {
 		c.reschedule(k)
-		if err := c.markChecked(ctx, k); err != nil {
-			return changed, err
-		}
 	}
+	c.markChecked(ctx, unchanged...)
 	return changed, c.writeWatermark(ctx, scope, watermark{At: started.UnixMilli(), Seed: mark.Seed})
 }
 
@@ -342,15 +339,15 @@ func (c *Collection[T]) applyRefreshed(ctx context.Context, scope string, rows [
 	if err != nil {
 		return seen, written, err
 	}
+	var confirmed []Key
 	for id := range seen {
 		k := Key{Scope: scope, ID: id}
 		c.reschedule(k)
-		if !skipped[k] {
-			if err := c.markChecked(ctx, k); err != nil {
-				return seen, written, err
-			}
+		if c.opts.ShareLoads && !skipped[k] {
+			confirmed = append(confirmed, k)
 		}
 	}
+	c.markChecked(ctx, confirmed...)
 	return seen, written, nil
 }
 
